@@ -8,6 +8,7 @@ Ver evidencias en `docs/VALIDATION.md`.
 | 0 — Especificación | Arquitectura, contratos, formato, plan de pruebas | **Hecho** (docs/01–05) |
 | 1 — Core | Modelo v2 (migra v1), transporte, WASAPI, render WAV, API+MCP | **Hecho** (170 checks + subprocess + dispositivo real) |
 | 2 — MIDI | API completa + piano roll GUI | **Hecho base**: CRUD, cuantizar, transponer, escalar velocity, split/move/duplicate; GUI añadir/mover/borrar notas. Sin zoom/calendario avanzado |
+| F2 — Núcleo profesional mínimo | PDC, EQ/compresor/delay, Recording, MP3, LUFS BS.1770 | **Hecho** (241 checks): ver `PHASE_2_REPORT.md`. MP3 vía Media Foundation; LUFS con vectores derivados del estándar |
 | 3 — Plugin Host | CLAP real; VST3 escaneo | **Parcial**: host CLAP verificado de punta a punta con fixture propio (scan, params persistidos, process con notas). VST3 solo se indexa (loadable=false). Sin plugins de terceros probados: no hay ninguno instalado en la máquina de desarrollo |
 | 4 — Arrangement/Mixer/Automation | Clips, marcadores, regiones, grupos, buses/sends, automatización gain/pan (lineal/suave) | **Hecho base** con pruebas de suma en buses y automatización en render |
 | 5 — Interfaz | GUI Win32: transporte, listas, piano roll, guardar/cargar/render | **Base hecha y capturada en pantalla**. Sin docking, temas, editores de audio/plugin ni biblioteca visual (la biblioteca sí existe por API: library.index/search) |

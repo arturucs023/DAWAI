@@ -1301,7 +1301,13 @@ static void testRecording() {
     CHECK(st.ok, "recording.start ok en dispositivo real");
     auto status = exec(d, "recording.status", "{}");
     CHECK(status.ok && status.result.find("active")->asBool(), "status activo durante la grabacion");
-    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    // Esperar a que el contador avance (la latencia de arranque del
+    // dispositivo varía entre ejecuciones; no dormir una cantidad fija).
+    for (int i = 0; i < 40; ++i) {
+        auto s2 = exec(d, "recording.status", "{}");
+        if (s2.ok && s2.result.find("framesWritten") && s2.result.find("framesWritten")->asInt() > 12000) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     auto stop = exec(d, "recording.stop", "{\"trackId\":" + std::to_string(tid) + ",\"startTick\":0}");
     CHECK(stop.ok, "recording.stop ok: " + (stop.ok ? std::string("") : stop.error.message));
     if (!stop.ok) return;

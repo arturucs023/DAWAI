@@ -380,10 +380,10 @@ std::string capabilitiesJson(const Dispatcher& d) {
     phase("phase1_core", true, "Project Engine + transporte + WASAPI + render WAV + API/MCP");
     phase("phase2_midi_piano_roll_gui", true, "edición MIDI completa por API + piano roll GUI base (añadir/mover/borrar notas)");
     phase("phase3_plugin_host_vst3_clap", false, "CLAP: host real verificado con fixture propio; VST3: solo escaneo/indexación, sin carga. Sin compatibilidad de terceros demostrada");
-    phase("phase4_arrangement_mixer_automation", true, "arrangement (clips/marcadores/regiones/grupos) + mixer (buses/sends) + automatización gain/pan");
+    phase("phase4_arrangement_mixer_automation", true, "arrangement + mixer (buses/sends) + automatizacion gain/pan + PDC por rutas + cadenas EQ/compresor/delay");
     phase("phase5_gui", true, "GUI Win32 base (transporte, pistas, piano roll, guardar/cargar/render); sin editores avanzados ni docking");
     phase("phase6_ai_control", true, "registro, permisos, dry-run, lotes atómicos, MCP stdio, API local JSONL, SDK = dispatcher embebido");
-    phase("phase7_analysis_rendering", true, "render WAV (PCM16/24/float) + stems + análisis FFT/RMS/clipping; LUFS es estimación etiquetada; MP3 pendiente");
+    phase("phase7_analysis_rendering", true, "render WAV (PCM16/24/float) + MP3 (Media Foundation) + stems + LUFS BS.1770 real verificado");
     phase("phase8_specialized_agents", true, "examples/agents.py: compositor, productor, mezcla y análisis sobre la API pública");
     phase("phase9_stability", false, "escritura atómica + backup .bak + prueba de estrés; aislamiento de plugins por proceso y journal pendientes");
     caps.set("phases", std::move(phases));
@@ -2220,6 +2220,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                                               : 0));
             j.set("deviceName", Value::str(recorder_->deviceName()));
             j.set("error", Value::str(recorder_->lastError()));
+            if (recorder_->ring()) j.set("droppedFrames", Value::integer(recorder_->ring()->droppedFrames()));
         }
         return okOut(std::move(j));
     }
