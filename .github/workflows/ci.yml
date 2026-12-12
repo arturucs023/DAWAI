@@ -25,9 +25,11 @@ jobs:
           if ($cl) { cmd /c "cl 2>&1" | Select-Object -First 2 }
           else { Write-Host "cl no esta en PATH: CMake localizara MSVC al configurar" }
 
-      - name: Configurar CMake (Visual Studio 2022, x64)
+      - name: Configurar CMake (generador del runner, x64)
         shell: pwsh
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+        run: |
+          cmake -S . -B build -A x64 2>&1 | Tee-Object -FilePath ci-configure-output.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Compilar (Release)
         shell: pwsh
@@ -54,6 +56,7 @@ jobs:
         with:
           name: ci-failure-logs
           path: |
+            ci-configure-output.txt
             ci-test-output.txt
             ci-info-output.json
           if-no-files-found: ignore
