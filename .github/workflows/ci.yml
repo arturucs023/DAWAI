@@ -21,7 +21,9 @@ jobs:
         shell: pwsh
         run: |
           cmake --version
-          cl 2>&1 | Select-Object -First 2
+          $cl = Get-Command cl -ErrorAction SilentlyContinue
+          if ($cl) { cmd /c "cl 2>&1" | Select-Object -First 2 }
+          else { Write-Host "cl no esta en PATH: CMake localizara MSVC al configurar" }
 
       - name: Configurar CMake (Visual Studio 2022, x64)
         shell: pwsh
