@@ -58,6 +58,54 @@ int64_t Project::secondsToTicks(double seconds) const {
 
 double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
 
+const std::vector<EffectParamSpec>& effectParamSpecs(const std::string& kind) {
+    static const std::vector<EffectParamSpec> kEq = {
+        {"hpFreq", 0, 1000, 0}, {"lpFreq", 0, 20000, 0},
+        {"f1", 20, 20000, 100}, {"g1", -15, 15, 0}, {"q1", 0.1, 10, 1.0},
+        {"f2", 20, 20000, 1000}, {"g2", -15, 15, 0}, {"q2", 0.1, 10, 1.0},
+        {"f3", 20, 20000, 4000}, {"g3", -15, 15, 0}, {"q3", 0.1, 10, 1.0},
+        {"f4", 20, 20000, 12000}, {"g4", -15, 15, 0}, {"q4", 0.1, 10, 1.0},
+    };
+    static const std::vector<EffectParamSpec> kCompressor = {
+        {"thresholdDb", -60, 0, -18}, {"ratio", 1, 20, 4}, {"attackMs", 0.01, 100, 10},
+        {"releaseMs", 10, 1000, 100}, {"kneeDb", 0, 40, 6}, {"makeupDb", 0, 24, 0},
+        {"lookaheadMs", 0, 50, 0},
+    };
+    static const std::vector<EffectParamSpec> kDelay = {
+        {"delayMs", 0.1, 2000, 250}, {"feedback", 0, 0.9, 0.3}, {"mix", 0, 1, 0.3},
+    };
+    static const std::vector<EffectParamSpec> kEmpty;
+    if (kind == "eq") return kEq;
+    if (kind == "compressor") return kCompressor;
+    if (kind == "delay") return kDelay;
+    return kEmpty;
+}
+
+bool isKnownEffectKind(const std::string& kind) {
+    return kind == "eq" || kind == "compressor" || kind == "delay";
+}
+
+namespace {
+std::optional<Error> validateEffect(const EffectDef& e) {
+    if (!isKnownEffectKind(e.kind))
+        return validationError("VALIDATION_OUT_OF_RANGE", "kind de efecto no soportado: " + e.kind, "kind");
+    const auto& specs = effectParamSpecs(e.kind);
+    for (size_t i = 0; i < e.params.size(); ++i) {
+        const auto& kv = e.params[i];
+        const EffectParamSpec* spec = nullptr;
+        for (const auto& s : specs) if (kv.first == s.name) spec = &s;
+        if (!spec)
+            return validationError("VALIDATION_UNKNOWN_FIELD", "parámetro no admitido para " + e.kind + ": " + kv.first, kv.first);
+        if (!(kv.second >= spec->minValue && kv.second <= spec->maxValue))
+            return validationError("VALIDATION_OUT_OF_RANGE", "parámetro fuera de rango: " + kv.first, kv.first);
+        for (size_t j = 0; j < i; ++j)
+            if (e.params[j].first == kv.first)
+                return validationError("CONFLICT", "parámetro duplicado: " + kv.first, kv.first);
+    }
+    return std::nullopt;
+}
+} // namespace
+
 double Project::automationValueAt(Id trackId, const std::string& target, int64_t tick, double fallback) const {
     const AutomationLane* lane = nullptr;
     for (const auto& l : automationLanes) {
@@ -124,6 +172,8 @@ std::optional<Error> validate(const Project& p) {
             if (!bus || bus->kind != TrackKind::Bus)
                 return validationError("CONFLICT", "send hacia un bus inexistente o que no es bus", "busTrackId");
         }
+        for (const auto& e : t.effects)
+            if (auto ve = validateEffect(e)) return ve;
         if (t.groupId != kInvalidId) {
             bool exists = false;
             for (const auto& g : p.groups) if (g.id == t.groupId) exists = true;
@@ -189,6 +239,21 @@ Value trackToJson(const Track& t) {
         j.set("instrument", Value::null());
     }
     j.set("groupId", Value::integer(t.groupId));
+    j.set("monitor", Value::boolean(t.monitor));
+    {
+        Value effs = Value::array();
+        for (const auto& e : t.effects) {
+            Value ej = Value::object();
+            ej.set("id", Value::integer(e.id));
+            ej.set("kind", Value::str(e.kind));
+            ej.set("enabled", Value::boolean(e.enabled));
+            Value ps = Value::object();
+            for (const auto& kv : e.params) ps.set(kv.first, Value::number(kv.second));
+            ej.set("params", std::move(ps));
+            effs.push(std::move(ej));
+        }
+        j.set("effects", std::move(effs));
+    }
     {
         Value sends = Value::array();
         for (const auto& s : t.sends) {
@@ -298,7 +363,7 @@ bool optBool(const Value& obj, const char* key, bool& out, Error& err) {
 
 bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
     if (!tj.isObject()) { err = validationError("PARSE_ERROR", "track no es objeto"); return false; }
-    if (!checkKeys(tj, {"id","kind","name","gainDb","pan","mute","solo","color","instrument","groupId","sends","midiClips","audioClips"}, err, "track")) return false;
+    if (!checkKeys(tj, {"id","kind","name","gainDb","pan","mute","solo","color","instrument","groupId","monitor","effects","sends","midiClips","audioClips"}, err, "track")) return false;
     int64_t id = 0; std::string kindStr, name, color;
     if (!reqInt(tj, "id", id, err) || !reqStr(tj, "kind", kindStr, err) || !reqStr(tj, "name", name, err)) return false;
     auto kind = parseTrackKind(kindStr);
@@ -328,6 +393,25 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
         int64_t gid = 0;
         if (!optInt(tj, "groupId", gid, err)) return false;
         out.groupId = gid;
+        if (!optBool(tj, "monitor", out.monitor, err)) return false;
+        if (const Value* effs = tj.find("effects")) {
+            if (!effs->isArray()) { err = validationError("PARSE_ERROR", "effects no es array", "effects"); return false; }
+            for (const auto& ej : effs->asArray()) {
+                if (!checkKeys(ej, {"id","kind","enabled","params"}, err, "effect")) return false;
+                EffectDef e; int64_t eid = 0;
+                if (!reqInt(ej, "id", eid, err) || !reqStr(ej, "kind", e.kind, err)) return false;
+                e.id = eid;
+                if (!optBool(ej, "enabled", e.enabled, err)) return false;
+                if (const Value* ps = ej.find("params")) {
+                    if (!ps->isObject()) { err = validationError("PARSE_ERROR", "params de efecto no es objeto", "params"); return false; }
+                    for (const auto& kv : ps->asObject()) {
+                        if (!kv.second.isNumber()) { err = validationError("PARSE_ERROR", "valor de parámetro no numérico", kv.first); return false; }
+                        e.params.push_back({kv.first, kv.second.asDouble()});
+                    }
+                }
+                out.effects.push_back(std::move(e));
+            }
+        }
         const Value* sends = tj.find("sends");
         if (sends) {
             if (!sends->isArray()) { err = validationError("PARSE_ERROR", "sends no es array", "sends"); return false; }
@@ -394,6 +478,7 @@ json::Value projectToJson(const Project& p) {
     j.set("sampleRate", Value::integer(p.sampleRate));
     j.set("ppq", Value::integer(kPpq));
     j.set("loopEndTick", Value::integer(p.loopEndTick));
+    j.set("pdcEnabled", Value::boolean(p.pdcEnabled));
     Value tracks = Value::array();
     for (const auto& t : p.tracks) tracks.push(trackToJson(t));
     j.set("tracks", std::move(tracks));
@@ -468,7 +553,7 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
         return validationError("UNSUPPORTED", "formatVersion no soportada: " + std::to_string(ver->asInt()), "formatVersion");
     const Value* pj = doc.find("project");
     if (!pj || !pj->isObject()) return validationError("PARSE_ERROR", "falta project", "project");
-    if (!checkKeys(*pj, {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","tracks","markers","automationLanes","regions","groups"}, err, "project")) return err;
+    if (!checkKeys(*pj, {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","pdcEnabled","tracks","markers","automationLanes","regions","groups"}, err, "project")) return err;
 
     Project tmp;
     int64_t id = 0, nextId = 0, sr = 0, ppq = 0, loop = 0;
@@ -480,6 +565,7 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     if (!reqNum(*pj, "tempoBpm", tmp.tempoBpm, err)) return err;
     if (!optInt(*pj, "loopEndTick", loop, err)) return err;
     tmp.loopEndTick = loop;
+    if (!optBool(*pj, "pdcEnabled", tmp.pdcEnabled, err)) return err;
     const Value* ts = pj->find("timeSignature");
     if (!ts || !ts->isObject()) return validationError("VALIDATION_MISSING_FIELD", "falta timeSignature", "timeSignature");
     int64_t num = 4, den = 4;
@@ -565,6 +651,7 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     for (const auto& g : tmp.groups) see(g.id);
     for (const auto& r : tmp.regions) see(r.id);
     for (const auto& l : tmp.automationLanes) { see(l.id); for (const auto& pt : l.points) see(pt.id); }
+    for (const auto& t : tmp.tracks) for (const auto& e : t.effects) see(e.id);
     if (tmp.nextId <= maxId) return validationError("CONFLICT", "nextId no es mayor que los ids existentes", "nextId");
     out = std::move(tmp);
     return std::nullopt;

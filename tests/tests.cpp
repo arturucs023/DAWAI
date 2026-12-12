@@ -673,8 +673,8 @@ static void testStemsAndAnalysis() {
     CHECK(sv.ok, "guardado tras migración ok");
     std::ifstream in(v2);
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(content.find("\"formatVersion\": 2") != std::string::npos || content.find("\"formatVersion\":2") != std::string::npos,
-          "el archivo guardado es formatVersion 2");
+    CHECK(content.find("\"formatVersion\": 3") != std::string::npos || content.find("\"formatVersion\":3") != std::string::npos,
+          "el archivo guardado es formatVersion 3 (migra v1/v2)");
     CHECK(content.find("automationLanes") != std::string::npos, "el v2 incluye automationLanes");
 }
 
@@ -846,6 +846,143 @@ static void testLibrary() {
     CHECK(!srch3.ok && srch3.error.code == "INVALID_OPERATION", "search sin índice -> INVALID_OPERATION");
 }
 
+static void testEffects() {
+    g_current = "efectos-eq/comp/delay";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"FX"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":1920}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":127}");
+
+    auto renderPeak = [&](const char* fname) {
+        auto rr = exec(d, "render.offline",
+                       "{\"outputPath\":\"" + (g_tmp / fname).string() + "\"}");
+        return rr.ok ? rr.result.find("stats")->find("peak")->asDouble() : -1;
+    };
+    double peakBase = renderPeak("fx-base.wav");
+    CHECK(peakBase > 0.1, "señal base del test de efectos");
+
+    // EQ: +12 dB a 440 Hz sobre la nota (pitch 69)
+    auto eq = exec(d, "effects.add", "{\"trackId\":" + std::to_string(tid) + ",\"kind\":\"eq\"}");
+    CHECK(eq.ok, "eq añadido");
+    int64_t eqId = eq.result.find("id")->asInt();
+    auto up = exec(d, "effects.update",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(eqId) +
+                       ",\"params\":{\"f1\":440,\"g1\":12,\"q1\":2}}");
+    CHECK(up.ok, "eq actualizado");
+    double peakEq = renderPeak("fx-eq.wav");
+    CHECK(peakEq > peakBase * 1.7, "EQ +12dB a 440Hz sube el peak real (>x1.7)");
+
+    auto resp = exec(d, "effects.response",
+                     "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(eqId) + "}");
+    CHECK(resp.ok, "effects.response ok");
+    double at440 = -99, at4000 = -99;
+    if (resp.ok) {
+        auto& fsArr = resp.result.find("frequenciesHz")->asArray();
+        auto& gsArr = resp.result.find("gainDb")->asArray();
+        for (size_t i = 0; i < fsArr.size(); ++i) {
+            double f = fsArr[i].asDouble();
+            if (std::fabs(f - 440) < 60) at440 = gsArr[i].asDouble();
+            if (std::fabs(f - 4000) < 600) at4000 = gsArr[i].asDouble();
+        }
+    }
+    CHECK(at440 > 8.0 && at440 < 15.0, "la curva medida en 440 Hz refleja ~+12 dB");
+    CHECK(std::fabs(at4000) < 3.0, "la curva en 4000 Hz sigue ~0 dB");
+
+    // Compresor tras el EQ: threshold bajo y ratio alto deben reducir
+    auto comp = exec(d, "effects.add",
+                     "{\"trackId\":" + std::to_string(tid) + ",\"kind\":\"compressor\"}");
+    int64_t compId = comp.result.find("id")->asInt();
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(compId) +
+             ",\"params\":{\"thresholdDb\":-30,\"ratio\":10,\"attackMs\":1,\"kneeDb\":0,\"makeupDb\":0}}");
+    double peakComp = renderPeak("fx-comp.wav");
+    CHECK(peakComp > 0 && peakComp < peakEq * 0.6, "el compresor reduce el peak real (<60% del pre-comp)");
+
+    // Makeup gain recupera nivel
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(compId) +
+             ",\"params\":{\"makeupDb\":12}}");
+    double peakMakeup = renderPeak("fx-makeup.wav");
+    CHECK(peakMakeup > peakComp * 2.5, "makeup +12dB multiplica el peak >x2.5");
+
+    // Bypass del EQ: vuelve cerca del nivel base (el comp sigue; se desactiva también)
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(eqId) + ",\"enabled\":false}");
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(compId) + ",\"enabled\":false}");
+    double peakBypass = renderPeak("fx-bypass.wav");
+    CHECK(std::fabs(peakBypass - peakBase) / peakBase < 0.2, "bypass de la cadena: peak ~ base (±20%)");
+
+    // Validaciones
+    auto bad = exec(d, "effects.add",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"kind\":\"reverb-inventada\"}");
+    CHECK(!bad.ok && bad.error.code == "VALIDATION_OUT_OF_RANGE", "kind inexistente rechazado");
+    bad = exec(d, "effects.update",
+               "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(eqId) +
+                   ",\"params\":{\"foo\":1}}");
+    CHECK(!bad.ok && bad.error.code == "VALIDATION_UNKNOWN_FIELD", "parámetro desconocido rechazado");
+    bad = exec(d, "effects.update",
+               "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(compId) +
+                   ",\"params\":{\"thresholdDb\":10}}");
+    CHECK(!bad.ok && bad.error.code == "VALIDATION_OUT_OF_RANGE", "threshold fuera de rango rechazado");
+    bad = exec(d, "effects.remove",
+               "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(eqId) + "}", false);
+    CHECK(!bad.ok && bad.error.code == "CONFIRMATION_REQUIRED", "remove sin confirm rechazado");
+
+    // Persistencia de la cadena
+    fs::path pf = g_tmp / "fx.daw.json";
+    auto sv = exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(sv.ok, "guardar con efectos");
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    auto ld = exec(d2, "project.load", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(ld.ok, "recargar con efectos");
+    auto lst = exec(d2, "effects.list", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(lst.ok && lst.result.asArray().size() == 2, "la cadena de 2 efectos sobrevive al guardado");
+}
+
+static void testDelayEcho() {
+    g_current = "efecto-delay";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Eco"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":1920}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":120,\"velocity\":127}");
+    auto dl = exec(d, "effects.add", "{\"trackId\":" + std::to_string(tid) + ",\"kind\":\"delay\"}");
+    int64_t did = dl.result.find("id")->asInt();
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(did) +
+             ",\"params\":{\"delayMs\":500,\"feedback\":0,\"mix\":0.8}}");
+    fs::path wavPath = g_tmp / "echo.wav";
+    auto rr = exec(d, "render.offline", "{\"outputPath\":\"" + wavPath.string() + "\"}");
+    CHECK(rr.ok, "render con delay ok");
+    daw::audio::WavData w;
+    std::string err;
+    CHECK(daw::audio::readWav(wavPath.string(), w, err), "wav del eco legible");
+    auto peakWindow = [&](int64_t fromFr, int64_t toFr) {
+        double pk = 0;
+        for (int64_t f = fromFr; f < toFr && f < w.frames(); ++f)
+            for (int c = 0; c < w.channels; ++c)
+                pk = std::max(pk, static_cast<double>(std::fabs(w.samples[static_cast<size_t>(f * w.channels + c)])));
+        return pk;
+    };
+    double first = peakWindow(0, 4800);            // 0–100 ms
+    double eco = peakWindow(22000, 28000);         // ~460–580 ms (eco a 500 ms)
+    CHECK(first > 0.1, "nota directa presente");
+    CHECK(eco > first * 0.3, "el eco a 500 ms se repite en la señal real");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -873,6 +1010,8 @@ int main() {
     testClapHost();
     testBackupAndStress();
     testLibrary();
+    testEffects();
+    testDelayEcho();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

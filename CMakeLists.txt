@@ -16,6 +16,7 @@ add_library(dawlib STATIC
     src/audio/Render.cpp
     src/audio/Wasapi.cpp
     src/audio/Analysis.cpp
+    src/audio/Effects.cpp
     src/ai/McpServer.cpp
     src/plugins/ClapHost.cpp
 )

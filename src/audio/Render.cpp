@@ -73,6 +73,16 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
             busTrackIdxs.push_back(static_cast<int>(i));
         }
     }
+    trackChains.clear();
+    trackChains.resize(proj.tracks.size());
+    for (size_t i = 0; i < proj.tracks.size(); ++i) {
+        std::string eerr;
+        if (!trackChains[i].init(proj.tracks[i].effects, sr, ch, eerr)) {
+            error = "cadena de efectos inválida (" + proj.tracks[i].name + "): " + eerr;
+            return false;
+        }
+    }
+    trackScratch.assign(proj.tracks.size(), {});
     sendsByTrack.assign(proj.tracks.size(), {});
     for (size_t i = 0; i < proj.tracks.size(); ++i) {
         for (const auto& s : proj.tracks[i].sends) {
@@ -166,9 +176,8 @@ void BlockRenderer::seekSample(int64_t sampleAbs) {
         if (ev.endSample <= sampleAbs) continue;
         const Track& t = project.tracks[static_cast<size_t>(ev.trackIdx)];
         double gl = 1.0, gr = 1.0;
-        int64_t evTick = samplesToTicks(project, ev.startSample, sampleRate);
-        panGains(project.automationValueAt(t.id, "pan", evTick, t.pan), gl, gr);
-        double gain = dbToGain(project.automationValueAt(t.id, "gainDb", evTick, t.gainDb));
+        (void)t; // ganancia/pan de pista se aplican tras la cadena (Fase 2)
+        double gain = 1.0;
         for (auto& v : voices) {
             if (v.active) continue;
             v.active = true;
@@ -230,18 +239,21 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
     if (busScratch.size() < busNeed) busScratch.assign(busNeed, 0.0f);
     if (busNeed > 0) std::fill(busScratch.begin(), busScratch.begin() + static_cast<long>(busNeed), 0.0f);
 
-    // Escribe una contribución L/R de una pista: salida directa + sends a buses.
+    // Buffers internos por pista (estéreo), a cero para este bloque.
+    const size_t trackNeed = static_cast<size_t>(frames) * 2;
+    for (size_t ti = 0; ti < trackScratch.size(); ++ti) {
+        if (trackScratch[ti].size() < trackNeed) trackScratch[ti].assign(trackNeed, 0.0f);
+        else std::fill(trackScratch[ti].begin(), trackScratch[ti].begin() + static_cast<long>(trackNeed), 0.0f);
+    }
+
+    // Fase 2: las contribuciones se acumulan en el buffer de su pista (sin
+    // ganancia/pan todavía). Tras procesar la cadena de efectos de la pista
+    // se aplican fader+pan+automatización y se reparte a salida y sends.
     auto addSample = [&](int trackIdx, int f, float l, float r) {
-        float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
-        if (channels >= 2) { dst[0] += l; dst[1] += r; }
-        else dst[0] += (l + r) * 0.5f;
-        if (trackIdx >= 0 && trackIdx < static_cast<int>(sendsByTrack.size())) {
-            for (const auto& snd : sendsByTrack[static_cast<size_t>(trackIdx)]) {
-                float* b = busScratch.data() + (static_cast<size_t>(snd.first) * static_cast<size_t>(frames) + static_cast<size_t>(f)) * 2;
-                b[0] += l * static_cast<float>(snd.second);
-                b[1] += r * static_cast<float>(snd.second);
-            }
-        }
+        if (trackIdx < 0 || trackIdx >= static_cast<int>(trackScratch.size())) return;
+        float* dst = trackScratch[static_cast<size_t>(trackIdx)].data() + static_cast<size_t>(f) * 2;
+        dst[0] += l;
+        dst[1] += r;
     };
 
     // Pistas con plugin CLAP: process() por bloque con eventos de nota.
@@ -283,15 +295,9 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         if (ps.scratch.size() < need) ps.scratch.assign(need, 0.0f);
         std::string perr;
         if (!ps.inst->processStereo(ps.scratch.data(), frames, evts, perr)) ps.lastError = perr;
-        const Track& t = project.tracks[static_cast<size_t>(ps.trackIdx)];
-        int64_t blkTick = samplesToTicks(project, startSampleAbs, sampleRate);
-        double gl2 = 1.0, gr2 = 1.0;
-        panGains(project.automationValueAt(t.id, "pan", blkTick, t.pan), gl2, gr2);
-        double gainLin = dbToGain(project.automationValueAt(t.id, "gainDb", blkTick, t.gainDb));
         for (int f = 0; f < frames; ++f) {
-            float l = ps.scratch[static_cast<size_t>(f) * 2] * static_cast<float>(gainLin * gl2);
-            float r = ps.scratch[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gainLin * gr2);
-            addSample(ps.trackIdx, f, l, r);
+            addSample(ps.trackIdx, f, ps.scratch[static_cast<size_t>(f) * 2],
+                      ps.scratch[static_cast<size_t>(f) * 2 + 1]);
         }
     }
 
@@ -301,9 +307,8 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         if (ev.endSample <= startSampleAbs) continue;
         const Track& t = project.tracks[static_cast<size_t>(ev.trackIdx)];
         double gl = 1.0, gr = 1.0;
-        int64_t evTick = samplesToTicks(project, ev.startSample, sampleRate);
-        panGains(project.automationValueAt(t.id, "pan", evTick, t.pan), gl, gr);
-        double gain = dbToGain(project.automationValueAt(t.id, "gainDb", evTick, t.gainDb));
+        (void)t; // ganancia/pan de pista se aplican tras la cadena (Fase 2)
+        double gain = 1.0;
         int64_t delay = std::max<int64_t>(0, ev.startSample - startSampleAbs);
         for (auto& v : voices) {
             if (v.active) continue;
@@ -356,10 +361,7 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         const double ratio = static_cast<double>(w.sampleRate) / std::max(1, sampleRate);
         const int64_t from = std::max<int64_t>(startSampleAbs, seg.startSample);
         const int64_t to = std::min<int64_t>(blockEnd, segEnd);
-        double gl = 1.0, gr = 1.0;
-        int64_t blkTick = samplesToTicks(project, from, sampleRate);
-        panGains(project.automationValueAt(t.id, "pan", blkTick, t.pan), gl, gr);
-        double gain = dbToGain(project.automationValueAt(t.id, "gainDb", blkTick, t.gainDb));
+        (void)t; // ganancia/pan tras la cadena de efectos
         for (int64_t sAbs = from; sAbs < to; ++sAbs) {
             int64_t rel = sAbs - seg.startSample;
             double srcPos = static_cast<double>(seg.offsetSample) * ratio + static_cast<double>(rel) * ratio;
@@ -377,8 +379,35 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             float lIn = static_cast<float>(sampleAt(srcFrame, 0) * (1.0 - frac) + sampleAt(srcFrame + 1, 0) * frac);
             float rIn = static_cast<float>(sampleAt(srcFrame, 1) * (1.0 - frac) + sampleAt(srcFrame + 1, 1) * frac);
             if (w.channels == 1) rIn = lIn;
-            float lg = static_cast<float>(gain * gl), rg = static_cast<float>(gain * gr);
-            addSample(seg.trackIdx, static_cast<int>(sAbs - startSampleAbs), lIn * lg, rIn * rg);
+            addSample(seg.trackIdx, static_cast<int>(sAbs - startSampleAbs), lIn, rIn);
+        }
+    }
+
+    // Pistas: cadena de efectos -> fader/pan/automatización -> salida + sends.
+    {
+        int64_t blkTick0 = samplesToTicks(project, startSampleAbs, sampleRate);
+        for (size_t ti = 0; ti < project.tracks.size(); ++ti) {
+            if (busOrdinalByTrack[ti] >= 0) continue; // los buses se mezclan abajo
+            if (!trackAudible[ti]) continue;
+            float* buf = trackScratch[ti].data();
+            if (buf == nullptr || trackScratch[ti].size() < trackNeed) continue;
+            if (ti < trackChains.size()) trackChains[ti].process(buf, frames, 2);
+            const Track& t = project.tracks[ti];
+            double gl = 1.0, gr = 1.0;
+            panGains(project.automationValueAt(t.id, "pan", blkTick0, t.pan), gl, gr);
+            double gain = dbToGain(project.automationValueAt(t.id, "gainDb", blkTick0, t.gainDb));
+            for (int f = 0; f < frames; ++f) {
+                float l = buf[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
+                float r = buf[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
+                float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
+                if (channels >= 2) { dst[0] += l; dst[1] += r; }
+                else dst[0] += (l + r) * 0.5f;
+                for (const auto& snd : sendsByTrack[ti]) {
+                    float* b = busScratch.data() + (static_cast<size_t>(snd.first) * static_cast<size_t>(frames) + static_cast<size_t>(f)) * 2;
+                    b[0] += l * static_cast<float>(snd.second);
+                    b[1] += r * static_cast<float>(snd.second);
+                }
+            }
         }
     }
 
@@ -393,7 +422,9 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             double gl = 1.0, gr = 1.0;
             panGains(project.automationValueAt(bt.id, "pan", blkTick, bt.pan), gl, gr);
             double gain = dbToGain(project.automationValueAt(bt.id, "gainDb", blkTick, bt.gainDb));
-            const float* src = busScratch.data() + ord * static_cast<size_t>(frames) * 2;
+            float* src = busScratch.data() + ord * static_cast<size_t>(frames) * 2;
+            if (static_cast<size_t>(tidx) < trackChains.size())
+                trackChains[static_cast<size_t>(tidx)].process(src, frames, 2);
             for (int f = 0; f < frames; ++f) {
                 float l = src[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
                 float r = src[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);

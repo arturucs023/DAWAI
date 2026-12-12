@@ -12,7 +12,7 @@ namespace daw::core {
 using Id = int64_t;
 inline constexpr Id kInvalidId = 0;
 inline constexpr int64_t kPpq = 960;
-inline constexpr int kFormatVersion = 2; // v1 se migra al cargar (ver VALIDATION)
+inline constexpr int kFormatVersion = 3; // v1/v2 se migran al cargar (ver VALIDATION)
 
 struct Error {
     std::string code;
@@ -96,6 +96,32 @@ struct TrackGroup {
     std::string color;
 };
 
+// Cadena de efectos internos (Fase 2). Parámetros por nombre, validados
+// contra effectParamSpecs(); el audio los ejecuta en audio/Effects.
+struct EffectParamSpec {
+    const char* name = "";
+    double minValue = 0.0;
+    double maxValue = 0.0;
+    double defaultValue = 0.0;
+};
+const std::vector<EffectParamSpec>& effectParamSpecs(const std::string& kind);
+bool isKnownEffectKind(const std::string& kind);
+
+struct EffectDef {
+    Id id = kInvalidId;
+    std::string kind; // eq | compressor | delay
+    bool enabled = true;
+    std::vector<std::pair<std::string, double>> params;
+    const double* param(const std::string& name) const {
+        for (const auto& kv : params) if (kv.first == name) return &kv.second;
+        return nullptr;
+    }
+    double paramOr(const std::string& name, double dflt) const {
+        const double* v = param(name);
+        return v ? *v : dflt;
+    }
+};
+
 struct Track {
     Id id = kInvalidId;
     TrackKind kind = TrackKind::Midi;
@@ -107,6 +133,8 @@ struct Track {
     std::string color;
     std::optional<InstrumentRef> instrument;
     Id groupId = kInvalidId; // 0 = sin grupo
+    bool monitor = false;    // entrada en vivo (Recording, Fase 2)
+    std::vector<EffectDef> effects;
     std::vector<SendRef> sends;
     std::vector<MidiClip> midiClips;
     std::vector<AudioClip> audioClips;
@@ -127,6 +155,7 @@ struct Project {
     int timeSigDenominator = 4;
     int sampleRate = 48000;                     // 8000..384000
     int64_t loopEndTick = 0;                    // 0 = auto (fin del último clip)
+    bool pdcEnabled = true;                     // compensación de latencia (Fase 2)
     std::vector<Track> tracks;
     std::vector<Marker> markers;
     std::vector<AutomationLane> automationLanes;

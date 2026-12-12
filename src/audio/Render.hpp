@@ -4,7 +4,9 @@
 // clips de audio WAV precargados. Sin plugins (Fase 3).
 #include "core/Project.hpp"
 #include "audio/Wav.hpp"
+#include "audio/Effects.hpp"
 #include "plugins/ClapHost.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -96,6 +98,14 @@ struct BlockRenderer {
     std::vector<int> busTrackIdxs; // ordinal -> índice de pista
     std::vector<std::vector<std::pair<int, double>>> sendsByTrack; // [trackIdx] -> (busOrdinal, ganancia lineal)
     std::vector<float> busScratch; // frames * 2 por bus (reutilizado entre bloques)
+    // Cadenas de efectos y buffers internos por pista (Fase 2)
+    std::vector<EffectChain> trackChains;                    // por índice de pista
+    std::vector<std::vector<float>> trackScratch;            // por pista: frames*2
+    double maxGainReductionDb() const {
+        double m = 0;
+        for (const auto& c : trackChains) m = std::max(m, c.maxGainReductionDb());
+        return m;
+    }
 
     bool init(const daw::core::Project& proj, int sr, int ch, const std::string& baseDir, std::string& error,
               int64_t onlyTrackId = -1);

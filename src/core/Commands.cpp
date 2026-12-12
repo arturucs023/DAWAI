@@ -1,6 +1,7 @@
 #include "Commands.hpp"
 #include "audio/Analysis.hpp"
 #include "audio/Wav.hpp"
+#include "audio/Effects.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
 #include <cctype>
@@ -310,6 +311,16 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"directories", "array", true, "Array de rutas permitidas"}}),
         S("library.search", "Busca en el último índice por texto en el nombre.", "read", false, false,
           {P{"query", "string", true, ""}}),
+        S("effects.list", "Cadena de efectos de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("effects.add", "Añade un efecto interno (eq|compressor|delay) a la cadena.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"kind", "string", true, "eq|compressor|delay"}, P{"enabled", "boolean", false, ""}}),
+        S("effects.remove", "Elimina un efecto de la cadena (destructivo).", "delete", true, true,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", true, ""}}),
+        S("effects.update", "Activa/desactiva y fija parámetros (objeto nombre->valor validado).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", true, ""}, P{"enabled", "boolean", false, ""},
+           P{"params", "object", false, ""}}),
+        S("effects.response", "Curva de magnitud (dB) de un EQ en frecuencias logarítmicas.", "read", false, false,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", true, ""}}),
     };
 }
 
@@ -1974,6 +1985,97 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (q.empty() || low.find(q) != std::string::npos) hits.push(e);
         }
         return okOut(hits);
+    }
+    // ---- Fase 2 Bloque 1: cadenas de efectos internos
+    if (name == "effects.list" || name == "effects.add" || name == "effects.remove" ||
+        name == "effects.update" || name == "effects.response") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        auto effectJson = [](const EffectDef& e) {
+            Value j = Value::object();
+            j.set("id", Value::integer(e.id));
+            j.set("kind", Value::str(e.kind));
+            j.set("enabled", Value::boolean(e.enabled));
+            Value ps = Value::object();
+            for (const auto& s : effectParamSpecs(e.kind))
+                ps.set(s.name, Value::number(e.paramOr(s.name, s.defaultValue)));
+            j.set("params", std::move(ps));
+            return j;
+        };
+        if (name == "effects.list") {
+            Value arr = Value::array();
+            for (const auto& e : t->effects) arr.push(effectJson(e));
+            return okOut(arr);
+        }
+        if (name == "effects.add") {
+            std::string kind;
+            if (auto e = reqStr(params, "kind", kind)) return errOut(*e);
+            if (!isKnownEffectKind(kind))
+                return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser eq|compressor|delay", "kind");
+            bool enabled = true;
+            if (auto e = optBool(params, "enabled", enabled)) return errOut(*e);
+            EffectDef def;
+            def.id = p.allocId();
+            def.kind = kind;
+            def.enabled = enabled;
+            for (const auto& s : effectParamSpecs(kind)) def.params.push_back({s.name, s.defaultValue});
+            t->effects.push_back(std::move(def));
+            return okOut(effectJson(t->effects.back()));
+        }
+        int64_t eid = 0;
+        if (auto e = reqInt(params, "effectId", eid, *spec)) return errOut(*e);
+        EffectDef* found = nullptr;
+        for (auto& e : t->effects) if (e.id == eid) found = &e;
+        if (!found) return errOut("NOT_FOUND", "efecto no encontrado en la pista", "effectId");
+        if (name == "effects.remove") {
+            t->effects.erase(std::remove_if(t->effects.begin(), t->effects.end(),
+                                             [&](const EffectDef& e) { return e.id == eid; }),
+                             t->effects.end());
+            Value j = Value::object();
+            j.set("removedEffectId", Value::integer(eid));
+            return okOut(std::move(j));
+        }
+        if (name == "effects.response") {
+            if (found->kind != "eq") return errOut("INVALID_OPERATION", "effects.response solo aplica a eq");
+            daw::audio::EqProcessor eq(*found, p.sampleRate, 2);
+            Value freqs = Value::array();
+            Value gains = Value::array();
+            for (int i = 0; i < 24; ++i) {
+                double f = 20.0 * std::pow(1000.0, i / 23.0); // 20..20000 log
+                freqs.push(Value::number(f));
+                gains.push(Value::number(eq.responseDbAt(f)));
+            }
+            Value j = Value::object();
+            j.set("frequenciesHz", std::move(freqs));
+            j.set("gainDb", std::move(gains));
+            return okOut(std::move(j));
+        }
+        // effects.update
+        if (params.has("enabled")) {
+            bool en = false;
+            if (auto e = optBool(params, "enabled", en)) return errOut(*e);
+            found->enabled = en;
+        }
+        if (const Value* ps = params.find("params")) {
+            if (!ps->isObject()) return errOut("VALIDATION_INVALID_TYPE", "params debe ser un objeto", "params");
+            const auto& specs = effectParamSpecs(found->kind);
+            for (const auto& kv : ps->asObject()) {
+                const EffectParamSpec* sp = nullptr;
+                for (const auto& s : specs) if (kv.first == s.name) sp = &s;
+                if (!sp) return errOut("VALIDATION_UNKNOWN_FIELD", "parámetro no admitido: " + kv.first, kv.first);
+                if (!kv.second.isNumber()) return errOut("VALIDATION_INVALID_TYPE", "valor debe ser número", kv.first);
+                double v = kv.second.asDouble();
+                if (!rangeCheckNum(v, sp->minValue, sp->maxValue, kv.first.c_str(), err)) return errOut(err);
+                bool replaced = false;
+                for (auto& cur : found->params) {
+                    if (cur.first == kv.first) { cur.second = v; replaced = true; }
+                }
+                if (!replaced) found->params.push_back({kv.first, v});
+            }
+        }
+        return okOut(effectJson(*found));
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
 }
