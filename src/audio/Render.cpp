@@ -96,6 +96,25 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
     events.clear();
     audioSegs.clear();
     pluginTracks.clear();
+    // PDC: calcular retardos por ruta y crear las líneas de retardo.
+    pdc_ = computePdc(proj, sr, onlyTrackId);
+    directDelays_.assign(proj.tracks.size(), DelayLine{});
+    for (size_t i = 0; i < proj.tracks.size() && i < pdc_.tracks.size(); ++i)
+        directDelays_[i].init(pdc_.tracks[i].directDelaySamples);
+    sendDelays_.assign(proj.tracks.size(), {});
+    for (size_t i = 0; i < proj.tracks.size(); ++i) {
+        sendDelays_[i].assign(busTrackIdxs.size(), DelayLine{});
+        if (i < pdc_.sendDelays.size()) {
+            for (size_t o = 0; o < busTrackIdxs.size() && o < pdc_.sendDelays[i].size(); ++o) {
+                int64_t d = pdc_.sendDelays[i][o];
+                if (d > 0) sendDelays_[i][o].init(d);
+            }
+        }
+    }
+    busDelays_.assign(busTrackIdxs.size(), DelayLine{});
+    for (const auto& b : pdc_.buses)
+        if (b.outputDelaySamples > 0) busDelays_[static_cast<size_t>(b.busOrdinal)].init(b.outputDelaySamples);
+
     std::map<Id, std::shared_ptr<const WavData>> wavCache;
     for (size_t ti = 0; ti < proj.tracks.size(); ++ti) {
         if (!trackAudible[ti]) continue;
@@ -168,6 +187,10 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
 
 void BlockRenderer::seekSample(int64_t sampleAbs) {
     for (auto& v : voices) v = Voice{};
+    for (auto& c : trackChains) c.reset();
+    for (auto& d : directDelays_) d.reset();
+    for (auto& row : sendDelays_) for (auto& d : row) d.reset();
+    for (auto& d : busDelays_) d.reset();
     nextEvent = 0;
     while (nextEvent < events.size() && events[nextEvent].endSample <= sampleAbs) ++nextEvent;
     // Notas solapadas en el destino: arrancar con fase y envolvente avanzadas.
@@ -396,6 +419,40 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             double gl = 1.0, gr = 1.0;
             panGains(project.automationValueAt(t.id, "pan", blkTick0, t.pan), gl, gr);
             double gain = dbToGain(project.automationValueAt(t.id, "gainDb", blkTick0, t.gainDb));
+            int64_t directDelay = (ti < directDelays_.size()) ? directDelays_[ti].delay : 0;
+            bool anySendDelay = false;
+            for (const auto& snd : sendsByTrack[ti])
+                if (ti < sendDelays_.size() && static_cast<size_t>(snd.first) < sendDelays_[ti].size() &&
+                    sendDelays_[ti][static_cast<size_t>(snd.first)].delay > 0)
+                    anySendDelay = true;
+            if (directDelay > 0 || anySendDelay) {
+                // Ruta con retardo PDC: materializar la señal post-fader.
+                if (pdcTmp_.size() < trackNeed) pdcTmp_.assign(trackNeed, 0.0f);
+                for (int f = 0; f < frames; ++f) {
+                    pdcTmp_[static_cast<size_t>(f) * 2] = buf[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
+                    pdcTmp_[static_cast<size_t>(f) * 2 + 1] = buf[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
+                }
+                for (const auto& snd : sendsByTrack[ti]) {
+                    if (sendTmp_.size() < trackNeed) sendTmp_.assign(trackNeed, 0.0f);
+                    std::copy(pdcTmp_.begin(), pdcTmp_.begin() + static_cast<long>(trackNeed), sendTmp_.begin());
+                    if (ti < sendDelays_.size() && static_cast<size_t>(snd.first) < sendDelays_[ti].size())
+                        sendDelays_[ti][static_cast<size_t>(snd.first)].process(sendTmp_.data(), frames);
+                    for (int f = 0; f < frames; ++f) {
+                        float* b = busScratch.data() + (static_cast<size_t>(snd.first) * static_cast<size_t>(frames) + static_cast<size_t>(f)) * 2;
+                        b[0] += sendTmp_[static_cast<size_t>(f) * 2] * static_cast<float>(snd.second);
+                        b[1] += sendTmp_[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(snd.second);
+                    }
+                }
+                if (ti < directDelays_.size()) directDelays_[ti].process(pdcTmp_.data(), frames);
+                for (int f = 0; f < frames; ++f) {
+                    float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
+                    float l = pdcTmp_[static_cast<size_t>(f) * 2];
+                    float r = pdcTmp_[static_cast<size_t>(f) * 2 + 1];
+                    if (channels >= 2) { dst[0] += l; dst[1] += r; }
+                    else dst[0] += (l + r) * 0.5f;
+                }
+                continue;
+            }
             for (int f = 0; f < frames; ++f) {
                 float l = buf[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
                 float r = buf[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
@@ -425,6 +482,22 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             float* src = busScratch.data() + ord * static_cast<size_t>(frames) * 2;
             if (static_cast<size_t>(tidx) < trackChains.size())
                 trackChains[static_cast<size_t>(tidx)].process(src, frames, 2);
+            if (ord < busDelays_.size() && busDelays_[ord].delay > 0) {
+                if (busTmp_.size() < trackNeed) busTmp_.assign(trackNeed, 0.0f);
+                for (int f = 0; f < frames; ++f) {
+                    busTmp_[static_cast<size_t>(f) * 2] = src[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
+                    busTmp_[static_cast<size_t>(f) * 2 + 1] = src[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
+                }
+                busDelays_[ord].process(busTmp_.data(), frames);
+                for (int f = 0; f < frames; ++f) {
+                    float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
+                    float l = busTmp_[static_cast<size_t>(f) * 2];
+                    float r = busTmp_[static_cast<size_t>(f) * 2 + 1];
+                    if (channels >= 2) { dst[0] += l; dst[1] += r; }
+                    else dst[0] += (l + r) * 0.5f;
+                }
+                continue;
+            }
             for (int f = 0; f < frames; ++f) {
                 float l = src[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
                 float r = src[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);

@@ -39,6 +39,7 @@ $libSources = @(
     'src\audio\Wasapi.cpp',
     'src\audio\Analysis.cpp',
     'src\audio\Effects.cpp',
+    'src\audio\Pdc.cpp',
     'src\ai\McpServer.cpp',
     'src\plugins\ClapHost.cpp'
 ) | ForEach-Object { Join-Path $root $_ }

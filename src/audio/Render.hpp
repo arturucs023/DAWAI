@@ -5,6 +5,7 @@
 #include "core/Project.hpp"
 #include "audio/Wav.hpp"
 #include "audio/Effects.hpp"
+#include "audio/Pdc.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -101,6 +102,42 @@ struct BlockRenderer {
     // Cadenas de efectos y buffers internos por pista (Fase 2)
     std::vector<EffectChain> trackChains;                    // por índice de pista
     std::vector<std::vector<float>> trackScratch;            // por pista: frames*2
+    // PDC (Fase 2): líneas de retardo por ruta, calculadas en init().
+    struct DelayLine {
+        std::vector<float> buf; // frames*2 (tamaño == retardo, o vacío si 0)
+        size_t writePos = 0;
+        int64_t delay = 0;
+        void init(int64_t d) {
+            delay = d;
+            writePos = 0;
+            buf.assign(d > 0 ? static_cast<size_t>(d) * 2 : 0, 0.0f);
+        }
+        void reset() {
+            writePos = 0;
+            std::fill(buf.begin(), buf.end(), 0.0f);
+        }
+        void process(float* data, int frames) {
+            if (delay <= 0 || buf.empty()) return;
+            size_t n = buf.size() / 2;
+            for (int f = 0; f < frames; ++f) {
+                float inL = data[static_cast<size_t>(f) * 2];
+                float inR = data[static_cast<size_t>(f) * 2 + 1];
+                float outL = buf[writePos * 2];
+                float outR = buf[writePos * 2 + 1];
+                buf[writePos * 2] = inL;
+                buf[writePos * 2 + 1] = inR;
+                data[static_cast<size_t>(f) * 2] = outL;
+                data[static_cast<size_t>(f) * 2 + 1] = outR;
+                writePos = (writePos + 1) % n;
+            }
+        }
+    };
+    PdcInfo pdc_;
+    std::vector<DelayLine> directDelays_;                          // por pista
+    std::vector<std::vector<DelayLine>> sendDelays_;               // [track][busOrdinal]
+    std::vector<DelayLine> busDelays_;                             // por bus
+    std::vector<float> pdcTmp_, sendTmp_, busTmp_;
+    const PdcInfo& pdcInfo() const { return pdc_; }
     double maxGainReductionDb() const {
         double m = 0;
         for (const auto& c : trackChains) m = std::max(m, c.maxGainReductionDb());

@@ -41,6 +41,7 @@ class IEffect {
 public:
     virtual ~IEffect() = default;
     virtual void process(float* interleaved, int frames, int channels) = 0;
+    virtual void reset() {}
     virtual int64_t latencySamples() const { return 0; }
     virtual std::string kind() const = 0;
 };
@@ -49,6 +50,7 @@ class EqProcessor final : public IEffect {
 public:
     EqProcessor(const daw::core::EffectDef& def, int sampleRate, int channels);
     void process(float* interleaved, int frames, int channels) override;
+    void reset() override;
     std::string kind() const override { return "eq"; }
     double responseDbAt(double freqHz) const;
 private:
@@ -64,6 +66,7 @@ class CompressorProcessor final : public IEffect {
 public:
     CompressorProcessor(const daw::core::EffectDef& def, int sampleRate);
     void process(float* interleaved, int frames, int channels) override;
+    void reset() override;
     std::string kind() const override { return "compressor"; }
     int64_t latencySamples() const override { return lookaheadSamples_; }
     double lastGainReductionDb() const { return lastGrDb_; }
@@ -84,6 +87,7 @@ class DelayProcessor final : public IEffect {
 public:
     DelayProcessor(const daw::core::EffectDef& def, int sampleRate);
     void process(float* interleaved, int frames, int channels) override;
+    void reset() override;
     std::string kind() const override { return "delay"; }
     // La vía seca no se retrasa: el retardo es el tiempo del eco (diseño).
     int64_t latencySamples() const override { return 0; }
@@ -106,6 +110,7 @@ class EffectChain {
 public:
     bool init(const std::vector<daw::core::EffectDef>& defs, int sampleRate, int channels, std::string& error);
     void process(float* interleaved, int frames, int channels);
+    void reset();
     int64_t latencySamples() const;
     double maxGainReductionDb() const { return maxGrDb_; }
     const std::vector<ChainEntry>& entries() const { return entries_; }

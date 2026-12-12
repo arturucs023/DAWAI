@@ -983,6 +983,117 @@ static void testDelayEcho() {
     CHECK(eco > first * 0.3, "el eco a 500 ms se repite en la señal real");
 }
 
+static void testPdc() {
+    g_current = "pdc";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto mkTrack = [&](const char* name, double pan) {
+        auto tr = exec(d, "track.create", "{\"kind\":\"midi\",\"name\":\"" + std::string(name) + "\"}");
+        int64_t tid = trackIdOf(tr);
+        exec(d, "mixer.set_pan", "{\"trackId\":" + std::to_string(tid) + ",\"pan\":" + std::to_string(pan) + "}");
+        auto cl = exec(d, "midi.create_clip",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":1920}");
+        exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(clipIdOf(cl)) +
+                 ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":120,\"velocity\":127}");
+        return tid;
+    };
+    int64_t a = mkTrack("A-con-lookahead", -1);
+    int64_t b = mkTrack("B-plana", 1);
+    auto comp = exec(d, "effects.add", "{\"trackId\":" + std::to_string(a) + ",\"kind\":\"compressor\"}");
+    int64_t compId = comp.result.find("id")->asInt();
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(a) + ",\"effectId\":" + std::to_string(compId) +
+             ",\"params\":{\"thresholdDb\":-60,\"ratio\":1,\"lookaheadMs\":10}}");
+
+    auto getInfo = [&]() { return exec(d, "pdc.get", "{}"); };
+    auto findTrack = [&](const json::Value& info, int64_t tid) {
+        for (const auto& t : info.find("tracks")->asArray())
+            if (t.find("trackId")->asInt() == tid) return t;
+        return json::Value::null();
+    };
+    auto info = getInfo();
+    CHECK(info.ok && info.result.find("globalMaxLatencySamples")->asInt() == 480, "globalMax = 480 (10 ms @48k)");
+    CHECK(findTrack(info.result, a).find("directDelaySamples")->asInt() == 0, "A (latente) sin retardo directo");
+    CHECK(findTrack(info.result, b).find("directDelaySamples")->asInt() == 480, "B compensada +480");
+
+    auto renderWav = [&](const char* fname) {
+        fs::path p = g_tmp / fname;
+        auto rr = exec(d, "render.offline", "{\"outputPath\":\"" + p.string() + "\"}");
+        daw::audio::WavData w;
+        std::string err;
+        bool ok = rr.ok && daw::audio::readWav(p.string(), w, err);
+        return std::pair<bool, daw::audio::WavData>(ok, w);
+    };
+    auto firstCross = [](const daw::audio::WavData& w, int ch, double frac) {
+        double pk = 0;
+        for (int64_t f = 0; f < std::min<int64_t>(w.frames(), 4800); ++f)
+            pk = std::max(pk, static_cast<double>(std::fabs(w.samples[static_cast<size_t>(f * w.channels + ch)])));
+        for (int64_t f = 0; f < w.frames(); ++f)
+            if (std::fabs(w.samples[static_cast<size_t>(f * w.channels + ch)]) > frac * pk) return static_cast<int64_t>(f);
+        return static_cast<int64_t>(-1);
+    };
+
+    auto [ok1, w1] = renderWav("pdc-on.wav");
+    CHECK(ok1, "render PDC on legible");
+    int64_t xl = firstCross(w1, 0, 0.1), xr = firstCross(w1, 1, 0.1);
+    CHECK(std::llabs(xl - xr) <= 2, "PDC activa: L y R alineadas (<=2 muestras)");
+
+    exec(d, "pdc.set_enabled", R"({"enabled":false})");
+    auto [ok2, w2] = renderWav("pdc-off.wav");
+    int64_t xl2 = firstCross(w2, 0, 0.1), xr2 = firstCross(w2, 1, 0.1);
+    CHECK(xl2 - xr2 >= 400, "PDC desactivada: L (con lookahead) llega ~480 muestras despues que R");
+    exec(d, "pdc.set_enabled", R"({"enabled":true})");
+
+    // Cambio de latencia en caliente: lookahead 20 ms -> global 960
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(a) + ",\"effectId\":" + std::to_string(compId) +
+             ",\"params\":{\"lookaheadMs\":20}}");
+    info = getInfo();
+    CHECK(info.result.find("globalMaxLatencySamples")->asInt() == 960, "lookahead 20ms -> global 960");
+
+    // Ruta por bus: bus con su propio lookahead de 5 ms (240)
+    auto busTr = exec(d, "track.create", R"({"kind":"bus","name":"Sala"})");
+    int64_t busId = trackIdOf(busTr);
+    exec(d, "mixer.create_send", "{\"trackId\":" + std::to_string(a) + ",\"busTrackId\":" + std::to_string(busId) + "}");
+    exec(d, "mixer.create_send", "{\"trackId\":" + std::to_string(b) + ",\"busTrackId\":" + std::to_string(busId) + "}");
+    auto bcomp = exec(d, "effects.add", "{\"trackId\":" + std::to_string(busId) + ",\"kind\":\"compressor\"}");
+    exec(d, "effects.update",
+         "{\"trackId\":" + std::to_string(busId) + ",\"effectId\":" +
+             std::to_string(bcomp.result.find("id")->asInt()) +
+             ",\"params\":{\"thresholdDb\":-60,\"ratio\":1,\"lookaheadMs\":5}}");
+    info = getInfo();
+    CHECK(info.result.find("globalMaxLatencySamples")->asInt() == 1200, "global = busInputMax 960 + bus 240");
+    CHECK(findTrack(info.result, b).find("directDelaySamples")->asInt() == 1200, "B directa compensada a 1200");
+    auto& buses = info.result.find("buses")->asArray();
+    CHECK(!buses.empty() && buses[0].find("inputMaxLatencySamples")->asInt() == 960 &&
+              buses[0].find("outputDelaySamples")->asInt() == 0,
+          "bus: inputMax=960, outputDelay=0");
+
+    // Independencia del tamaño de bloque (BlockRenderer directo: 64 vs 4096)
+    auto runBlocks = [&](int block) {
+        daw::audio::BlockRenderer br;
+        std::string err;
+        if (!br.init(d.project(), 48000, 2, "", err)) return std::pair<int64_t, int64_t>(-1, -1);
+        std::vector<float> out(static_cast<size_t>(block) * 2);
+        std::vector<float> all;
+        all.reserve(48000 * 2);
+        br.seekSample(0);
+        for (int64_t done = 0; done < 48000; done += block) {
+            int n = static_cast<int>(std::min<int64_t>(block, 48000 - done));
+            br.renderBlock(out.data(), n, done);
+            all.insert(all.end(), out.begin(), out.begin() + static_cast<long>(n) * 2);
+        }
+        daw::audio::WavData w;
+        w.sampleRate = 48000; w.channels = 2; w.samples = all;
+        return std::pair<int64_t, int64_t>(firstCross(w, 0, 0.1), firstCross(w, 1, 0.1));
+    };
+    auto p64 = runBlocks(64);
+    auto p4096 = runBlocks(4096);
+    CHECK(p64 == p4096, "la alineación no depende del tamaño de bloque (64 vs 4096)");
+    CHECK(std::llabs(p64.first - p64.second) <= 2, "canales alineados también vía BlockRenderer");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1012,6 +1123,7 @@ int main() {
     testLibrary();
     testEffects();
     testDelayEcho();
+    testPdc();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

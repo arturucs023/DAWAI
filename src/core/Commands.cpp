@@ -2,6 +2,7 @@
 #include "audio/Analysis.hpp"
 #include "audio/Wav.hpp"
 #include "audio/Effects.hpp"
+#include "audio/Pdc.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
 #include <cctype>
@@ -321,6 +322,10 @@ std::vector<CommandSpec> buildSpecs() {
            P{"params", "object", false, ""}}),
         S("effects.response", "Curva de magnitud (dB) de un EQ en frecuencias logarítmicas.", "read", false, false,
           {P{"trackId", "integer", true, ""}, P{"effectId", "integer", true, ""}}),
+        S("pdc.get", "Latencias por ruta y retardos de compensacion calculados (muestras).", "read", false, false,
+          {P{"sampleRate", "integer", false, "defecto: el del proyecto"}}),
+        S("pdc.set_enabled", "Activa/desactiva la compensacion de latencia del proyecto.", "edit", false, true,
+          {P{"enabled", "boolean", true, ""}}),
     };
 }
 
@@ -2076,6 +2081,49 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             }
         }
         return okOut(effectJson(*found));
+    }
+    // ---- Fase 2 Bloque 2: PDC
+    if (name == "pdc.get") {
+        int64_t sr = p.sampleRate;
+        if (auto e = optInt(params, "sampleRate", sr)) return errOut(*e);
+        if (!rangeCheckInt(sr, 8000, 384000, "sampleRate", err)) return errOut(err);
+        audio::PdcInfo info = audio::computePdc(p, static_cast<int>(sr));
+        Value j = Value::object();
+        j.set("enabled", Value::boolean(info.enabled));
+        j.set("sampleRate", Value::integer(sr));
+        j.set("globalMaxLatencySamples", Value::integer(info.globalMaxLatencySamples));
+        j.set("globalMaxLatencyMs", Value::number(sr > 0 ? info.globalMaxLatencySamples * 1000.0 / sr : 0));
+        Value trs = Value::array();
+        for (const auto& ti : info.tracks) {
+            Value tj = Value::object();
+            tj.set("trackId", Value::integer(ti.trackId));
+            tj.set("isBus", Value::boolean(ti.isBus));
+            tj.set("chainLatencySamples", Value::integer(ti.chainLatencySamples));
+            tj.set("directDelaySamples", Value::integer(ti.directDelaySamples));
+            trs.push(std::move(tj));
+        }
+        j.set("tracks", std::move(trs));
+        Value bss = Value::array();
+        for (const auto& bi : info.buses) {
+            Value bj = Value::object();
+            bj.set("trackId", Value::integer(bi.trackId));
+            bj.set("busOrdinal", Value::integer(bi.busOrdinal));
+            bj.set("inputMaxLatencySamples", Value::integer(bi.inputMaxLatencySamples));
+            bj.set("chainLatencySamples", Value::integer(bi.chainLatencySamples));
+            bj.set("outputDelaySamples", Value::integer(bi.outputDelaySamples));
+            bss.push(std::move(bj));
+        }
+        j.set("buses", std::move(bss));
+        return okOut(std::move(j));
+    }
+    if (name == "pdc.set_enabled") {
+        bool en = false;
+        if (auto e = optBool(params, "enabled", en)) return errOut(*e);
+        if (!params.has("enabled")) return errOut("VALIDATION_MISSING_FIELD", "falta enabled", "enabled");
+        p.pdcEnabled = en;
+        Value j = Value::object();
+        j.set("enabled", Value::boolean(en));
+        return okOut(std::move(j));
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
 }

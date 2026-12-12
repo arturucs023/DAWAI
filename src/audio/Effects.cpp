@@ -100,6 +100,14 @@ double EqProcessor::responseDbAt(double freqHz) const {
     return m > 0 ? 20.0 * std::log10(m) : -120.0;
 }
 
+void EqProcessor::reset() {
+    auto zero = [](BiquadState& b) { b.x1 = b.x2 = b.y1 = b.y2 = 0; };
+    for (auto& c : ch_) {
+        zero(c.hp); zero(c.lp);
+        for (auto& b : c.bands) zero(b);
+    }
+}
+
 // ---------------- Compresor ----------------
 CompressorProcessor::CompressorProcessor(const daw::core::EffectDef& def, int sampleRate)
     : thresholdDb_(paramOr(def, "thresholdDb", -18)),
@@ -159,6 +167,14 @@ void CompressorProcessor::process(float* data, int frames, int channels) {
     }
 }
 
+void CompressorProcessor::reset() {
+    gainDbState_ = 0.0;
+    lastGrDb_ = 0.0;
+    maxGrDb_ = 0.0;
+    delayWrite_ = 0;
+    std::fill(delayBuf_.begin(), delayBuf_.end(), 0.0f);
+}
+
 // ---------------- Delay ----------------
 DelayProcessor::DelayProcessor(const daw::core::EffectDef& def, int sampleRate) {
     double ms = paramOr(def, "delayMs", 250);
@@ -181,6 +197,11 @@ void DelayProcessor::process(float* data, int frames, int channels) {
         frame[0] = static_cast<float>(dryL + wetL * mix_);
         if (channels >= 2) frame[1] = static_cast<float>(dryR + wetR * mix_);
     }
+}
+
+void DelayProcessor::reset() {
+    write_ = 0;
+    std::fill(buf_.begin(), buf_.end(), 0.0f);
 }
 
 // ---------------- Cadena ----------------
@@ -210,6 +231,12 @@ void EffectChain::process(float* data, int frames, int channels) {
             if (cp) maxGrDb_ = std::max(maxGrDb_, cp->maxGainReductionDb());
         }
     }
+}
+
+void EffectChain::reset() {
+    maxGrDb_ = 0.0;
+    for (auto& e : entries_)
+        if (e.proc) e.proc->reset();
 }
 
 int64_t EffectChain::latencySamples() const {
