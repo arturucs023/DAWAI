@@ -1728,7 +1728,12 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("rms", Value::number(a.rms));
         j.set("rmsDbfs", Value::number(a.rmsDbfs));
         j.set("loudnessEstimateLufs", Value::number(a.loudnessEstimateLufs));
-        j.set("loudnessNote", Value::str("estimación no-gated sin ponderación K completa (no es BS.1770)"));
+        j.set("loudnessIntegratedLufs", Value::number(a.loudnessIntegratedLufs));
+        j.set("loudnessMomentaryMaxLufs", Value::number(a.loudnessMomentaryMaxLufs));
+        j.set("loudnessShortTermMaxLufs", Value::number(a.loudnessShortTermMaxLufs));
+        j.set("loudnessRangeLu", Value::number(a.loudnessRangeLu));
+        j.set("truePeakDbTp", Value::number(a.truePeakDbTp));
+        j.set("loudnessNote", Value::str("ITU-R BS.1770 con gating absoluto/relativo; LRA segun EBU Tech 3342; true peak 4x"));
         j.set("dominantFrequencyHz", Value::number(a.dominantFrequencyHz));
         j.set("silenceRatio", Value::number(a.silenceRatio));
         j.set("clippedSamples", Value::integer(a.clippedSamples));

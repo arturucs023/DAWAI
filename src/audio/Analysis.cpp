@@ -1,4 +1,5 @@
 #include "Analysis.hpp"
+#include "audio/Loudness.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -70,9 +71,16 @@ WavAnalysis analyzeWav(const std::string& path) {
     r.rms = std::sqrt(sumSq / static_cast<double>(w.samples.size()));
     r.peakDbfs = r.peak > 0 ? 20.0 * std::log10(r.peak) : -120.0;
     r.rmsDbfs = r.rms > 0 ? 20.0 * std::log10(r.rms) : -120.0;
-    // Estimación LUFS no-gated: RMS dBFS con corrección K aprox. (-0.691 dB
-    // para seno). NO es BS.1770 completo; se etiqueta como estimación.
-    r.loudnessEstimateLufs = r.rms > 0 ? (r.rmsDbfs - 0.691) : -120.0;
+    // Loudness BS.1770 real (ponderación K + gating) y true peak 4x.
+    {
+        LoudnessResult lr = measureLoudness(w.samples.data(), r.frames, w.channels, w.sampleRate);
+        r.loudnessIntegratedLufs = lr.integratedLufs;
+        r.loudnessEstimateLufs = lr.integratedLufs; // compatibilidad de campo
+        r.loudnessMomentaryMaxLufs = lr.momentaryMaxLufs;
+        r.loudnessShortTermMaxLufs = lr.shortTermMaxLufs;
+        r.loudnessRangeLu = lr.loudnessRangeLu;
+        r.truePeakDbTp = lr.truePeakDbTp;
+    }
 
     // Pico espectral: FFT (tamaño potencia de 2 <= 16384) con Hann sobre el inicio.
     size_t fftSize = 1024;

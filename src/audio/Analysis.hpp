@@ -17,7 +17,12 @@ struct WavAnalysis {
     double peakDbfs = 0.0;
     double rms = 0.0;
     double rmsDbfs = 0.0;
-    double loudnessEstimateLufs = 0.0; // estimación no-gated (ver docs)
+    double loudnessEstimateLufs = 0.0; // = integrado BS.1770 (compatibilidad)
+    double loudnessIntegratedLufs = 0.0;
+    double loudnessMomentaryMaxLufs = 0.0;
+    double loudnessShortTermMaxLufs = 0.0;
+    double loudnessRangeLu = 0.0;
+    double truePeakDbTp = 0.0;
     double dominantFrequencyHz = 0.0;  // pico espectral (FFT Hann, mono mix)
     double silenceRatio = 0.0;         // fracción de frames < -60 dBFS
     int64_t clippedSamples = 0;        // |x| >= 0.999

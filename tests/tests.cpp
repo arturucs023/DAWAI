@@ -1,6 +1,7 @@
 // Pruebas Fase 1: unitarias + integración + aceptación (§21) sin GUI.
 // Código de salida != 0 si algo falla. Cada CHECK roto se imprime con línea.
 #include "ai/McpServer.hpp"
+#include "audio/Loudness.hpp"
 #include "audio/Render.hpp"
 #include "audio/Wav.hpp"
 #include "core/Commands.hpp"
@@ -1094,6 +1095,83 @@ static void testPdc() {
     CHECK(std::llabs(p64.first - p64.second) <= 2, "canales alineados también vía BlockRenderer");
 }
 
+static void testLoudness() {
+    g_current = "lufs-bs1770";
+    const int sr = 48000;
+    auto sine = [&](int64_t frames, int channels, double freq, double amp, double phase = 0) {
+        std::vector<float> out(static_cast<size_t>(frames) * static_cast<size_t>(channels));
+        for (int64_t f = 0; f < frames; ++f) {
+            float s = static_cast<float>(amp * std::sin(2.0 * 3.141592653589793 * freq * f / sr + phase));
+            for (int c = 0; c < channels; ++c) out[static_cast<size_t>(f) * channels + c] = s;
+        }
+        return out;
+    };
+    auto dbAmp = [](double db) { return std::pow(10.0, db / 20.0); };
+
+    // Caso EBU 3341 nº1: seno estéreo 1 kHz a -23 dBFS -> -23 LUFS integrado.
+    {
+        auto buf = sine(10LL * sr, 2, 1000, dbAmp(-23));
+        auto r = daw::audio::measureLoudness(buf.data(), 10LL * sr, 2, sr);
+        std::cout << "  [lufs] estereo 1kHz -23dBFS -> " << r.integratedLufs << " LUFS (esperado -23)\n";
+        CHECK(std::fabs(r.integratedLufs + 23.0) < 0.6, "1 kHz estéreo a -23 dBFS integra -23 LUFS (±0.6)");
+    }
+    // Mono 1 kHz amplitud 0.5: respecto al caso estéreo de referencia,
+    // 10log10(z_mono/z_estereo) = 10log10(0.125/0.00502) ≈ +13.96 -> ≈ -9.04 LUFS.
+    {
+        auto buf = sine(5LL * sr, 1, 1000, 0.5);
+        auto r = daw::audio::measureLoudness(buf.data(), 5LL * sr, 1, sr);
+        std::cout << "  [lufs] mono 1kHz amp0.5 -> " << r.integratedLufs << " LUFS (esperado -9.04)\n";
+        CHECK(std::fabs(r.integratedLufs + 9.04) < 0.6, "mono 1 kHz 0.5 -> -9.04 LUFS (±0.6)");
+    }
+    // Puerta relativa: 10 s a -50 dBFS deben excluirse; queda el tramo a -23.
+    {
+        std::vector<float> buf;
+        auto a = sine(10LL * sr, 2, 1000, dbAmp(-50));
+        auto b = sine(10LL * sr, 2, 1000, dbAmp(-23));
+        buf.insert(buf.end(), a.begin(), a.end());
+        buf.insert(buf.end(), b.begin(), b.end());
+        auto r = daw::audio::measureLoudness(buf.data(), 20LL * sr, 2, sr);
+        std::cout << "  [lufs] gate relativo (-50 seguido de -23) -> " << r.integratedLufs << " LUFS (esperado ~-23)\n";
+        CHECK(r.integratedLufs > -24.5, "la puerta relativa excluye el tramo silencioso (sin gate sería ~-26)");
+    }
+    // Silencio absoluto: sin señal integrada.
+    {
+        std::vector<float> buf(static_cast<size_t>(2LL * sr) * 2, 0.0f);
+        auto r = daw::audio::measureLoudness(buf.data(), 2LL * sr, 2, sr);
+        CHECK(!r.hasSignal && std::isinf(r.integratedLufs), "silencio -> sin loudness integrado");
+    }
+    // True peak: seno a fs/4 con fase 60°; las muestras pierden la cresta.
+    {
+        auto buf = sine(sr, 1, sr / 4.0, 0.5, 3.141592653589793 / 3.0);
+        double samplePeak = 0;
+        for (float s : buf) samplePeak = std::max(samplePeak, static_cast<double>(std::fabs(s)));
+        auto r = daw::audio::measureLoudness(buf.data(), sr, 1, sr);
+        double samplePeakDb = 20.0 * std::log10(samplePeak);
+        std::cout << "  [lufs] truepeak fs/4 fase60 -> " << r.truePeakDbTp << " dBTP (muestra: " << samplePeakDb << ", esperado ~-6.02)\n";
+        CHECK(std::fabs(r.truePeakDbTp + 6.02) < 0.5, "true peak recupera la cresta (~-6.02 dBTP)");
+        CHECK(r.truePeakDbTp > samplePeakDb + 0.5, "true peak supera al sample peak (que pierde la cresta)");
+    }
+    // LRA: 10 s a -36 y 10 s a -18 -> rango ~18 LU.
+    {
+        std::vector<float> buf;
+        auto a = sine(10LL * sr, 2, 1000, dbAmp(-36));
+        auto b = sine(10LL * sr, 2, 1000, dbAmp(-18));
+        buf.insert(buf.end(), a.begin(), a.end());
+        buf.insert(buf.end(), b.begin(), b.end());
+        auto r = daw::audio::measureLoudness(buf.data(), 20LL * sr, 2, sr);
+        std::cout << "  [lufs] LRA (-36/-18) -> " << r.loudnessRangeLu << " LU (esperado ~18)\n";
+        CHECK(r.loudnessRangeLu > 14 && r.loudnessRangeLu < 22, "LRA ≈ 18 LU (±4)");
+        CHECK(r.shortTermMaxLufs > -20, "short-term max cerca del tramo alto (-18)");
+    }
+    // Señal corta (<400 ms): un solo bloque con toda la señal.
+    {
+        auto buf = sine(sr / 5, 2, 1000, dbAmp(-23));
+        auto r = daw::audio::measureLoudness(buf.data(), sr / 5, 2, sr);
+        std::cout << "  [lufs] 200ms -23dBFS -> " << r.integratedLufs << " LUFS\n";
+        CHECK(std::fabs(r.integratedLufs + 23.0) < 1.5, "señal corta integrada ≈ -23 LUFS");
+    }
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1124,6 +1202,7 @@ int main() {
     testEffects();
     testDelayEcho();
     testPdc();
+    testLoudness();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";
