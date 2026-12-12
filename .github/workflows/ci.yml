@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test-windows:
+    name: Build y tests (Windows x64, Release)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Mostrar herramientas
+        shell: pwsh
+        run: |
+          cmake --version
+          cl 2>&1 | Select-Object -First 2
+
+      - name: Configurar CMake (Visual Studio 2022, x64)
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Compilar (Release)
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Ejecutar pruebas
+        shell: pwsh
+        run: |
+          & .\build\Release\daw_tests.exe > ci-test-output.txt 2>&1
+          $code = $LASTEXITCODE
+          Get-Content ci-test-output.txt
+          if ($code -ne 0) { exit $code }
+
+      - name: Smoke test daw.exe info
+        shell: pwsh
+        run: |
+          & .\build\Release\daw.exe info > ci-info-output.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content ci-info-output.json | Select-Object -First 5
+
+      - name: Publicar logs si hay fallo
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-logs
+          path: |
+            ci-test-output.txt
+            ci-info-output.json
+          if-no-files-found: ignore
