@@ -48,8 +48,12 @@ GitHub Actions, `windows-latest`: checkout → mostrar herramientas →
 CMake (VS 2022 x64) → build Release → `daw_tests.exe` → smoke `daw.exe info`
 → subida de logs si hay fallo. YAML validado localmente (parseo OK, 7 pasos).
 **No hay jobs Linux/macOS: no se declara compatibilidad sin pruebas reales.**
-El CI remoto se ejecuta al publicar en `origin`; hasta ese momento queda
-configurado pero no ejecutado en remoto (declarado, no simulado).
+Ejecución remota real (API de GitHub Actions, repo `arturucs023/DAWAI`):
+run 49010108505 **falló** en el paso informativo (`cl` no está en PATH;
+corregido en `c43de51`), run 49010300598 **falló** en la configuración
+(generador «Visual Studio 17 2022» fijado a mano, inexistente en la imagen
+actual del runner; corregido en `2856079` usando el generador por defecto),
+run **49010617037: success** (todos los pasos, commit `2856079`).
 
 ## 6. Resultados de compilación (entorno limpio, sin artefactos previos)
 
@@ -85,7 +89,8 @@ Compilador: MSVC 19.44.35230, estándar C++20 (`CMakeLists.txt`: 3.20+).
 
 ## 9. Limitaciones
 
-- CI remoto aún no ejecutado en el momento de redactar (se estrena con el push).
+- El CI remoto ya se ejecutó: verde en el run 49010617037 tras dos fallos
+  de configuración corregidos (ver §5). Sin jobs Linux/macOS.
 - La verificación WASAPI es de protocolo/dispositivo, no de escucha.
 - El escaneo de plugins sigue siendo en proceso (riesgo preexistente, Fase 3).
 - No se declara compatibilidad Linux/macOS.
@@ -98,7 +103,9 @@ formato, dispatcher ni interfaz. Artefactos: ignorados, no eliminados.
 
 ## 11. Estado final del repositorio
 
-- HEAD: tercer commit (este informe) sobre `80bd64d` (CI) y `487f86e` (inicial).
-- Árbol limpio tras el commit; 117+ archivos versionados.
+- Commits: `487f86e` inicial → `80bd64d` CI → `525bde6` este informe →
+  `c43de51` y `2856079` correcciones de CI tras los runs fallidos.
+- Publicado en `origin` (`arturucs023/DAWAI`, rama `main`, que estaba vacío).
+- Árbol limpio tras el commit; CI remoto en verde (run 49010617037).
 - Copia de seguridad íntegra y verificable fuera del repo (ruta en §2).
-- Listo para publicar en `origin` (`DAWAI`, vacío) y para la autorización de Fase 2.
+- Fase 1 cerrada a la espera de autorización para la Fase 2.
