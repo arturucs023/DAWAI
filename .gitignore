@@ -1,0 +1,46 @@
+# AI-Native DAW — artefactos generados (Fase 1). Nunca código, docs ni recursos.
+
+# Directorios de compilación
+/build/*
+!/build/verify_subprocess.py
+!/build/debug_stem.py
+/build-cmake/
+cmake-build-*/
+out/
+
+# CMake generado
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+
+# Objetos y binarios generados (MSVC/GNU)
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.exe
+*.dll
+!*.dll.tmp
+
+# Visual Studio / IDEs
+.vs/
+*.user
+*.suo
+*.sln.docstates
+.vscode/
+.idea/
+
+# Logs y temporales
+*.log
+*.tmp
+*~
+*.swp
+.DS_Store
+Thumbs.db
+
+# Salidas generadas de ejemplos y pruebas (NO muestras/recursos del proyecto)
+examples/out/
+__pycache__/
+*.pyc

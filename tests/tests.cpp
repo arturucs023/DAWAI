@@ -1,0 +1,880 @@
+// Pruebas Fase 1: unitarias + integración + aceptación (§21) sin GUI.
+// Código de salida != 0 si algo falla. Cada CHECK roto se imprime con línea.
+#include "ai/McpServer.hpp"
+#include "audio/Render.hpp"
+#include "audio/Wav.hpp"
+#include "core/Commands.hpp"
+#include "json/Json.hpp"
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+using namespace daw::core;
+namespace json = daw::json;
+namespace fs = std::filesystem;
+
+static int g_pass = 0, g_fail = 0;
+static std::string g_current;
+
+#define CHECK(cond, msg)                                                                                              \
+    do {                                                                                                              \
+        if (cond) { ++g_pass; }                                                                                       \
+        else { std::cerr << "FAIL [" << g_current << "] linea " << __LINE__ << ": " << msg << "\n"; ++g_fail; }      \
+    } while (0)
+
+static json::Value params(const std::string& sIn) {
+    // Las rutas Windows de los tests contienen '\': en JSON hay que escaparlas.
+    // Normalizamos a '/' (Windows las acepta en std::filesystem) antes de parsear.
+    std::string s = sIn;
+    for (char& c : s) if (c == '\\') c = '/';
+    auto r = json::parse(s);
+    if (!r.value) { std::cerr << "JSON de test inválido: " << s << " -> " << r.error << "\n"; ++g_fail; return json::Value::object(); }
+    return *r.value;
+}
+
+static std::vector<std::string> allPerms() { return {"read", "edit", "delete", "export", "file"}; }
+
+static ExecResult exec(Dispatcher& d, const std::string& cmd, const std::string& p,
+                       bool confirm = false, bool simulate = false,
+                       std::vector<std::string> perms = {}) {
+    CallContext ctx;
+    ctx.permissions = perms.empty() ? allPerms() : perms;
+    ctx.confirm = confirm;
+    ctx.simulate = simulate;
+    return d.execute(cmd, params(p), ctx);
+}
+
+static int64_t trackIdOf(const ExecResult& r) {
+    const json::Value* v = r.result.find("id");
+    return v ? v->asInt() : 0;
+}
+static int64_t clipIdOf(const ExecResult& r) {
+    const json::Value* v = r.result.find("id");
+    return v ? v->asInt() : 0;
+}
+
+static fs::path g_tmp;
+
+static void testJson() {
+    g_current = "json";
+    auto r = json::parse(R"({"a":[1,2.5,true,null,"ñ\u00e9\ud83d\ude00"],"b":{"c":-3}})");
+    CHECK(r.value.has_value(), "parseo válido con unicode y surrogados");
+    if (r.value) {
+        const auto& a = r.value->find("a")->asArray();
+        CHECK(a.size() == 5, "array de 5");
+        CHECK(a[0].asInt() == 1 && a[4].asString().size() >= 4, "valores correctos");
+        std::string out = json::stringify(*r.value);
+        auto r2 = json::parse(out);
+        CHECK(r2.value.has_value(), "roundtrip stringify->parse");
+        CHECK(r2.value && r2.value->find("b")->find("c")->asInt() == -3, "roundtrip conserva -3");
+    }
+    CHECK(!json::parse(R"({"a":})").value.has_value(), "objeto truncado rechazado");
+    CHECK(!json::parse(R"([1,])").value.has_value(), "coma final rechazada");
+    CHECK(!json::parse("{\"a\":1} resto").value.has_value(), "contenido tras el valor rechazado");
+    CHECK(!json::parse(R"("mal \u12zz")").value.has_value(), "escape unicode inválido rechazado");
+}
+
+static void testValidationAndPermissions() {
+    g_current = "validacion/permisos";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+
+    auto r = exec(d, "track.create", R"({"kind":"midi","name":"Bajo"})");
+    CHECK(r.ok, "track.create válido");
+    CHECK(trackIdOf(r) == 2, "primer id de pista = 2 (proyecto=1)");
+
+    r = exec(d, "track.create", R"({"kind":"synthesizer"})");
+    CHECK(!r.ok && r.error.code == "VALIDATION_OUT_OF_RANGE", "kind inválido rechazado");
+    r = exec(d, "track.create", R"({"kind":"midi","gainDb":99})");
+    CHECK(!r.ok && r.error.code == "VALIDATION_OUT_OF_RANGE" && r.error.field == "gainDb", "gainDb fuera de rango");
+    r = exec(d, "track.create", R"({"kind":"midi","sorpresa":1})");
+    CHECK(!r.ok && r.error.code == "VALIDATION_UNKNOWN_FIELD", "campo desconocido rechazado");
+    r = exec(d, "track.create", "{}");
+    CHECK(!r.ok && r.error.code == "VALIDATION_MISSING_FIELD", "kind requerido");
+
+    // Permiso ausente
+    r = exec(d, "track.create", R"({"kind":"midi"})", false, false, {"read"});
+    CHECK(!r.ok && r.error.code == "PERMISSION_DENIED", "sin permiso edit -> PERMISSION_DENIED");
+
+    // Destructivo sin confirm / sin permiso delete
+    int64_t tid = 2;
+    r = exec(d, "track.delete", "{\"trackId\":" + std::to_string(tid) + "}", false);
+    CHECK(!r.ok && r.error.code == "CONFIRMATION_REQUIRED", "delete sin confirm rechazado");
+    r = exec(d, "track.delete", "{\"trackId\":" + std::to_string(tid) + "}", true, false, {"read", "edit", "export", "file"});
+    CHECK(!r.ok && r.error.code == "PERMISSION_DENIED", "delete sin permiso delete rechazado");
+    r = exec(d, "track.get", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(r.ok, "la pista sigue tras deletes denegados");
+
+    // Simulate no muta
+    auto before = exec(d, "track.list", "{}");
+    r = exec(d, "track.create", R"({"kind":"audio","name":"Fantasma"})", false, true);
+    CHECK(r.ok && r.result.find("simulated") && r.result.find("simulated")->asBool(), "simulate marca simulated");
+    auto after = exec(d, "track.list", "{}");
+    CHECK(before.result.asArray().size() == after.result.asArray().size(), "simulate no crea la pista");
+
+    // NOT_FOUND
+    r = exec(d, "track.get", R"({"trackId":9999})");
+    CHECK(!r.ok && r.error.code == "NOT_FOUND", "trackId inexistente -> NOT_FOUND");
+
+    // Comando inexistente: UNSUPPORTED honesto, jamás simulado
+    r = exec(d, "plugin.load", R"({"path":"x.vst3"})");
+    CHECK(!r.ok && r.error.code == "UNSUPPORTED", "plugin.load no existe en Fase 1 -> UNSUPPORTED");
+}
+
+static void testMidiCrudAndUndo() {
+    g_current = "midi/undo";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Lead"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"name\":\"Tema\",\"lengthTicks\":3840}");
+    CHECK(cl.ok, "clip MIDI creado");
+    int64_t cid = clipIdOf(cl);
+
+    auto n = exec(d, "midi.add_note",
+                  "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                      ",\"pitch\":60,\"startTick\":0,\"lengthTicks\":480,\"velocity\":100}");
+    CHECK(n.ok, "nota añadida");
+    const json::Value* notes = n.result.find("notes");
+    CHECK(notes && notes->asArray().size() == 1, "1 nota en el clip");
+    int64_t nid = notes->asArray()[0].find("id")->asInt();
+
+    n = exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                 ",\"pitch\":200,\"startTick\":0,\"lengthTicks\":480}");
+    CHECK(!n.ok && n.error.code == "VALIDATION_OUT_OF_RANGE", "pitch 200 rechazado");
+    n = exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                 ",\"pitch\":61,\"startTick\":3600,\"lengthTicks\":480}");
+    CHECK(!n.ok && n.error.code == "CONFLICT", "nota que excede el clip -> CONFLICT");
+
+    n = exec(d, "midi.update_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                 ",\"noteId\":" + std::to_string(nid) + ",\"pitch\":62}");
+    CHECK(n.ok && n.result.find("notes")->asArray()[0].find("pitch")->asInt() == 62, "nota actualizada a 62");
+
+    // Undo/redo
+    auto h = exec(d, "history.list", "{}");
+    CHECK(h.ok && h.result.find("undoDepth")->asInt() >= 3, "historial con profundidad >=3");
+    auto u = exec(d, "history.undo", "{}");
+    CHECK(u.ok, "undo ok");
+    auto cl2 = exec(d, "midi.get_clip",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    CHECK(cl2.result.find("notes")->asArray()[0].find("pitch")->asInt() == 60, "undo restaura pitch 60");
+    auto rd = exec(d, "history.redo", "{}");
+    CHECK(rd.ok, "redo ok");
+    cl2 = exec(d, "midi.get_clip",
+               "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    CHECK(cl2.result.find("notes")->asArray()[0].find("pitch")->asInt() == 62, "redo reaplica pitch 62");
+
+    // Duplicar: ids nuevos en pista, clip y notas
+    auto dup = exec(d, "track.duplicate", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(dup.ok, "duplicar ok");
+    int64_t dupId = trackIdOf(dup);
+    CHECK(dupId != tid && dupId > 0, "pista duplicada con id nuevo");
+    auto dupClip = exec(d, "midi.list_clips", "{\"trackId\":" + std::to_string(dupId) + "}");
+    CHECK(dupClip.ok && !dupClip.result.asArray().empty() &&
+              dupClip.result.asArray()[0].find("id")->asInt() != cid,
+          "clip duplicado con id nuevo");
+}
+
+static void testBatchAtomic() {
+    g_current = "batch";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    std::vector<BatchItem> items;
+    items.push_back(BatchItem{"track.create", params(R"({"kind":"midi","name":"A"})")});
+    items.push_back(BatchItem{"track.create", params(R"({"kind":"audio","name":"B"})")});
+    CallContext ctx;
+    ctx.permissions = allPerms();
+    auto r = d.executeBatch(items, ctx);
+    CHECK(r.ok, "lote válido aplicado");
+    auto lst = exec(d, "track.list", "{}");
+    CHECK(lst.result.asArray().size() == 2, "2 pistas tras el lote");
+
+    // Un undo revierte el lote entero
+    auto u = exec(d, "history.undo", "{}");
+    CHECK(u.ok, "undo del lote ok");
+    lst = exec(d, "track.list", "{}");
+    CHECK(lst.result.asArray().empty(), "un undo revierte el lote completo");
+
+    // Lote con error en el índice 1: rollback total + failedIndex
+    std::vector<BatchItem> bad;
+    bad.push_back(BatchItem{"track.create", params(R"({"kind":"midi","name":"X"})")});
+    bad.push_back(BatchItem{"track.create", params(R"({"kind":"nope"})")});
+    r = d.executeBatch(bad, ctx);
+    CHECK(!r.ok && r.failedIndex == 1, "lote fallido informa índice 1");
+    lst = exec(d, "track.list", "{}");
+    CHECK(lst.result.asArray().empty(), "rollback: la pista X no existe tras el fallo");
+}
+
+static void testPersistence() {
+    g_current = "persistencia";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Persistida"})");
+    int64_t tid = trackIdOf(tr);
+    fs::path file = g_tmp / "demo.daw.json";
+    auto sv = exec(d, "project.save", "{\"path\":\"" + file.string() + "\",\"pretty\":true}");
+    CHECK(sv.ok, "guardar ok");
+    CHECK(fs::exists(file), "el archivo existe");
+
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    // Simular cierre y reapertura: proyecto nuevo -> cargar
+    auto ld = exec(d2, "project.load", "{\"path\":\"" + file.string() + "\"}");
+    CHECK(ld.ok, "cargar ok");
+    auto lst = exec(d2, "track.list", "{}");
+    CHECK(lst.result.asArray().size() == 1 && lst.result.asArray()[0].find("id")->asInt() == tid,
+          "ids estables tras guardar/cargar");
+
+    // Formato corrupto: nextId inválido debe rechazarse (integridad)
+    fs::path bad = g_tmp / "bad.daw.json";
+    {
+        std::ofstream o(bad);
+        o << R"({"formatVersion":1,"project":{"id":1,"name":"X","nextId":1,"tempoBpm":120,"timeSignature":{"numerator":4,"denominator":4},"sampleRate":48000,"ppq":960,"loopEndTick":0,"tracks":[],"markers":[]}})";
+    }
+    Dispatcher d3;
+    d3.allowDir(g_tmp.string());
+    auto lb = exec(d3, "project.load", "{\"path\":\"" + bad.string() + "\"}");
+    CHECK(!lb.ok && lb.error.code == "CONFLICT", "nextId<=idMax rechazado al cargar");
+
+    // Versión futura: UNSUPPORTED, no pérdida silenciosa
+    fs::path fut = g_tmp / "future.daw.json";
+    {
+        std::ofstream o(fut);
+        o << R"({"formatVersion":99,"project":{}})";
+    }
+    auto lf = exec(d3, "project.load", "{\"path\":\"" + fut.string() + "\"}");
+    CHECK(!lf.ok && lf.error.code == "UNSUPPORTED", "formatVersion futura -> UNSUPPORTED");
+
+    // Ruta fuera de directorios permitidos
+    auto esc = exec(d3, "project.load",
+                    "{\"path\":\"" + (g_tmp.parent_path() / "fuera.daw.json").string() + "\"}");
+    CHECK(!esc.ok && esc.error.code == "PERMISSION_DENIED", "ruta fuera del árbol permitido rechazada");
+}
+
+static void testRenderAndWav() {
+    g_current = "render/wav";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+
+    // Proyecto vacío -> render silencioso pero válido
+    auto rr = exec(d, "render.offline",
+                   "{\"outputPath\":\"" + (g_tmp / "vacio.wav").string() +
+                       "\",\"endTick\":960}");
+    CHECK(rr.ok, "render vacío ok");
+    CHECK(rr.result.find("stats")->find("peak")->asDouble() == 0.0, "peak 0 en proyecto vacío");
+    CHECK(rr.result.find("stats")->find("silent")->asBool(), "silent=true en vacío");
+
+    // Construir señal real: nota MIDI
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Sine"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":1920}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":127}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":72,\"startTick\":960,\"lengthTicks\":960,\"velocity\":127}");
+
+    fs::path wavPath = g_tmp / "sine.wav";
+    rr = exec(d, "render.offline",
+              "{\"outputPath\":\"" + wavPath.string() + "\",\"bitDepth\":\"pcm16\"}");
+    CHECK(rr.ok, "render con notas ok");
+    double peak = rr.result.find("stats")->find("peak")->asDouble();
+    double rms = rr.result.find("stats")->find("rms")->asDouble();
+    CHECK(peak > 0.05, "peak > 0 con notas (señal real)");
+    CHECK(rms > 0.01, "rms > 0 con notas");
+    CHECK(!rr.result.find("stats")->find("silent")->asBool(), "no silencioso");
+
+    daw::audio::WavData w;
+    std::string err;
+    CHECK(daw::audio::readWav(wavPath.string(), w, err), "el WAV escrito se relee: " + err);
+    CHECK(w.channels == 2 && w.sampleRate == 48000, "WAV estéreo 48k");
+    CHECK(w.frames() == 48000, "1 segundo exacto (1920 ticks @120bpm = 1s)");
+    double peak2 = 0;
+    for (float s : w.samples) peak2 = std::max(peak2, static_cast<double>(std::fabs(s)));
+    CHECK(peak2 > 0.05 && std::fabs(peak2 - peak) < 0.02, "peak del WAV coincide con el reportado");
+
+    // Normalización
+    rr = exec(d, "render.offline",
+              "{\"outputPath\":\"" + (g_tmp / "norm.wav").string() + "\",\"normalize\":true}");
+    CHECK(rr.ok && std::fabs(rr.result.find("stats")->find("peak")->asDouble() - 0.999) < 0.001,
+          "normalize deja peak 0.999");
+
+    // analysis.render_stats refleja el último render
+    auto st = exec(d, "analysis.render_stats", "{}");
+    CHECK(st.ok && st.result.find("peak") != nullptr, "render_stats disponible tras render");
+
+    // Resetear pista: mute -> silencio
+    exec(d, "mixer.set_mute", "{\"trackId\":" + std::to_string(tid) + ",\"mute\":true}");
+    rr = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "mute.wav").string() + "\"}");
+    CHECK(rr.ok && rr.result.find("stats")->find("peak")->asDouble() == 0.0, "mute -> silencio total");
+
+    // project_summary
+    auto sum = exec(d, "analysis.project_summary", "{}");
+    CHECK(sum.ok && sum.result.find("noteCount")->asInt() == 2, "summary cuenta 2 notas");
+}
+
+static void testAudioClip() {
+    g_current = "audio-clip";
+    // Generar un WAV fuente (seno 1 kHz, 0.25 s)
+    fs::path src = g_tmp / "fuente.wav";
+    {
+        std::vector<float> samples(12000 * 2, 0.0f);
+        for (int i = 0; i < 12000; ++i) {
+            float s = static_cast<float>(0.8 * std::sin(2.0 * 3.141592653589793 * 1000.0 * i / 48000.0));
+            samples[static_cast<size_t>(i) * 2] = s;
+            samples[static_cast<size_t>(i) * 2 + 1] = s;
+        }
+        std::string err;
+        CHECK(daw::audio::writeWav(src.string(), samples.data(), 12000, 2, 48000, daw::audio::BitDepth::Pcm16, err),
+              "WAV fuente generado");
+    }
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"audio","name":"Muestra"})");
+    int64_t tid = trackIdOf(tr);
+    auto ac = exec(d, "audio.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"sourcePath\":\"" + src.string() + "\"}");
+    CHECK(ac.ok, "clip de audio creado");
+    int64_t cid = clipIdOf(ac);
+    CHECK(cid > 0, "clip con id");
+    CHECK(ac.result.find("lengthTicks")->asInt() == 480, "duración 0.25s @120bpm = 480 ticks por defecto");
+
+    auto rr = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "conclip.wav").string() + "\"}");
+    CHECK(rr.ok, "render con clip de audio ok");
+    CHECK(rr.result.find("stats")->find("peak")->asDouble() > 0.4, "el clip suena en el render");
+
+    // Archivo inexistente -> IO_ERROR honesto
+    ac = exec(d, "audio.create_clip",
+              "{\"trackId\":" + std::to_string(tid) + ",\"sourcePath\":\"" + (g_tmp / "nope.wav").string() + "\"}");
+    CHECK(!ac.ok && ac.error.code == "IO_ERROR", "WAV inexistente -> IO_ERROR");
+
+    auto del = exec(d, "audio.delete_clip",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}", true);
+    CHECK(del.ok, "clip eliminado");
+}
+
+static void testTransportHonest() {
+    g_current = "transporte";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto r = exec(d, "transport.play", "{}");
+    CHECK(!r.ok && r.error.code == "TRANSPORT_ERROR", "play sin motor -> TRANSPORT_ERROR (nunca éxito fingido)");
+    r = exec(d, "transport.stop", "{}");
+    CHECK(r.ok, "stop sin motor es idempotente ok");
+    r = exec(d, "transport.set_tempo", R"({"bpm":140})");
+    CHECK(r.ok && r.result.find("tempoBpm")->asDouble() == 140.0, "tempo 140");
+    r = exec(d, "transport.set_tempo", R"({"bpm":999})");
+    CHECK(!r.ok && r.error.code == "VALIDATION_OUT_OF_RANGE", "tempo 999 rechazado");
+    r = exec(d, "transport.set_position", R"({"tick":1920})");
+    CHECK(r.ok, "set_position ok");
+    auto g = exec(d, "transport.get", "{}");
+    CHECK(g.ok && g.result.find("positionTick")->asInt() == 1920, "posición consultable = 1920");
+}
+
+static void testMcpInProcess() {
+    g_current = "mcp";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    daw::ai::McpServer server(d, allPerms());
+
+    auto call = [&](const std::string& line) {
+        auto parsed = json::parse(line);
+        if (!parsed.value) return json::Value::null();
+        auto resp = server.handleMessage(*parsed.value);
+        return resp ? *resp : json::Value::null();
+    };
+
+    // tools/call antes de initialize -> error JSON-RPC
+    auto r0 = call(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"track.list","arguments":{}}})");
+    CHECK(r0.find("error") != nullptr, "tools/call antes de initialize rechazado");
+
+    auto r1 = call(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0"}}})");
+    CHECK(r1.find("result") != nullptr, "initialize responde");
+    auto r2 = call(R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
+    CHECK(r2.isNull(), "notificación sin respuesta");
+
+    auto r3 = call(R"({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})");
+    const json::Value* tools = r3.has("result") ? r3.find("result")->find("tools") : nullptr;
+    CHECK(tools && tools->isArray(), "tools/list devuelve array");
+    bool hasCreate = false, hasRender = false;
+    if (tools) {
+        for (const auto& t : tools->asArray()) {
+            if (t.find("name")->asString() == "track.create") {
+                hasCreate = true;
+                CHECK(t.find("inputSchema") != nullptr &&
+                          t.find("inputSchema")->find("properties") != nullptr &&
+                          t.find("inputSchema")->find("properties")->find("kind") != nullptr,
+                      "inputSchema con propiedad kind");
+            }
+            if (t.find("name")->asString() == "render.offline") hasRender = true;
+        }
+    }
+    CHECK(hasCreate && hasRender, "tools/list incluye track.create y render.offline");
+
+    auto r4 = call(R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"track.create","arguments":{"kind":"midi","name":"ViaMCP"}}})");
+    CHECK(r4.find("result") != nullptr && !r4.find("result")->find("isError")->asBool(), "tools/call track.create ok vía MCP");
+    auto lst = exec(d, "track.list", "{}");
+    CHECK(lst.result.asArray().size() == 1, "efecto visible en el dispatcher (paridad)");
+
+    // Error de herramienta = isError:true (protocolo MCP), no crash ni éxito falso
+    auto r5 = call(R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"track.create","arguments":{"kind":"nope"}}})");
+    CHECK(r5.find("result") && r5.find("result")->find("isError")->asBool(), "error de validación -> isError");
+
+    auto r6 = call(R"({"jsonrpc":"2.0","id":5,"method":"nope"})");
+    CHECK(r6.find("error") != nullptr, "método desconocido -> error JSON-RPC");
+}
+
+static void testAcceptance() {
+    // §21: agente externo crea producción básica desde proyecto vacío, sin GUI.
+    g_current = "aceptacion§21";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Acorde"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":7680}");
+    int64_t cid = clipIdOf(cl);
+    // Am – F – C – G (raíces + quinta)
+    const int roots[4] = {45, 41, 48, 43};
+    for (int bar = 0; bar < 4; ++bar) {
+        for (int k = 0; k < 2; ++k) {
+            int pitch = roots[bar] + (k == 1 ? 7 : 0);
+            auto n = exec(d, "midi.add_note",
+                          "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                              ",\"pitch\":" + std::to_string(pitch) +
+                              ",\"startTick\":" + std::to_string(bar * 1920 + k * 960) +
+                              ",\"lengthTicks\":480,\"velocity\":110}");
+            CHECK(n.ok, "nota de la progresión añadida");
+        }
+    }
+    exec(d, "mixer.set_gain_db", "{\"trackId\":" + std::to_string(tid) + ",\"gainDb\":-3}");
+    fs::path wavPath = g_tmp / "aceptacion.wav";
+    auto rr = exec(d, "render.offline",
+                   "{\"outputPath\":\"" + wavPath.string() +
+                       "\",\"bitDepth\":\"pcm16\",\"normalize\":false}");
+    CHECK(rr.ok, "render de aceptación ok");
+    double peak = rr.result.find("stats")->find("peak")->asDouble();
+    CHECK(peak > 0.05 && peak <= 1.0, "peak de la producción dentro de rango");
+
+    fs::path projPath = g_tmp / "aceptacion.daw.json";
+    auto sv = exec(d, "project.save", "{\"path\":\"" + projPath.string() + "\"}");
+    CHECK(sv.ok, "guardado de aceptación ok");
+
+    // Recarga en un dispatcher nuevo y verificación REAL del contenido
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    exec(d2, "project.load", "{\"path\":\"" + projPath.string() + "\"}");
+    auto cl2 = exec(d2, "midi.get_clip",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    CHECK(cl2.ok && cl2.result.find("notes")->asArray().size() == 8, "8 notas sobreviven al guardado");
+    auto rr2 = exec(d2, "render.offline", "{\"outputPath\":\"" + (g_tmp / "acept2.wav").string() + "\"}");
+    CHECK(rr2.ok, "re-render tras recarga ok");
+    double peak2 = rr2.result.find("stats")->find("peak")->asDouble();
+    CHECK(std::fabs(peak2 - peak) < 1e-9, "render determinista tras recarga (mismo peak)");
+
+    daw::audio::WavData w;
+    std::string err;
+    CHECK(daw::audio::readWav(wavPath.string(), w, err), "WAV de aceptación legible");
+    CHECK(w.frames() == 192000, "4 compases @120bpm = 4s = 192000 muestras @48k");
+}
+
+static void testAutomationAndBuses() {
+    g_current = "automatizacion/buses";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"ConAuto"})");
+    int64_t tid = trackIdOf(tr);
+    auto bus = exec(d, "track.create", R"({"kind":"bus","name":"Sala"})");
+    int64_t busId = trackIdOf(bus);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":1920,\"velocity\":127}");
+
+    // Send al bus al 0 dB y bus a 0 dB: el render debe sumar directo + bus.
+    auto sd = exec(d, "mixer.create_send",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"busTrackId\":" + std::to_string(busId) + "}");
+    CHECK(sd.ok, "send creado");
+    sd = exec(d, "mixer.create_send",
+              "{\"trackId\":" + std::to_string(tid) + ",\"busTrackId\":" + std::to_string(busId) + "}");
+    CHECK(!sd.ok && sd.error.code == "CONFLICT", "send duplicado rechazado");
+    sd = exec(d, "mixer.create_send",
+              "{\"trackId\":" + std::to_string(tid) + ",\"busTrackId\":" + std::to_string(tid) + "}");
+    CHECK(!sd.ok && sd.error.code == "CONFLICT", "send a sí misma rechazado");
+
+    auto lane = exec(d, "automation.create",
+                     "{\"trackId\":" + std::to_string(tid) + ",\"target\":\"gainDb\"}");
+    CHECK(lane.ok, "lane creada");
+    int64_t laneId = lane.result.find("id")->asInt();
+    exec(d, "automation.add_point",
+         "{\"laneId\":" + std::to_string(laneId) + ",\"tick\":0,\"value\":0}");
+    exec(d, "automation.add_point",
+         "{\"laneId\":" + std::to_string(laneId) + ",\"tick\":1920,\"value\":-60}");
+    auto dup = exec(d, "automation.add_point",
+                    "{\"laneId\":" + std::to_string(laneId) + ",\"tick\":0,\"value\":5}");
+    CHECK(!dup.ok && dup.error.code == "CONFLICT", "punto duplicado en tick rechazado");
+    auto badv = exec(d, "automation.add_point",
+                     "{\"laneId\":" + std::to_string(laneId) + ",\"tick\":960,\"value\":99}");
+    CHECK(!badv.ok && badv.error.code == "VALIDATION_OUT_OF_RANGE", "valor fuera de rango rechazado");
+
+    // Render 1: con send (directo+bus) el peak debe superar al render sin bus.
+    auto rr1 = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "bus1.wav").string() + "\"}");
+    CHECK(rr1.ok, "render con bus ok");
+    double peakBus = rr1.result.find("stats")->find("peak")->asDouble();
+
+    auto del = exec(d, "mixer.delete_send",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"busTrackId\":" + std::to_string(busId) + "}");
+    CHECK(del.ok, "send eliminado");
+    auto rr2 = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "bus2.wav").string() + "\"}");
+    double peakNoBus = rr2.result.find("stats")->find("peak")->asDouble();
+    CHECK(peakBus > peakNoBus, "el bus suma señal (peak con bus > sin bus)");
+    CHECK(peakNoBus > 0.05 && peakBus <= 1.5, "peaks en rango plausible");
+
+    // Automatización a -60 dB desde el tick 0: segunda mitad casi silenciosa.
+    // (La nota dura 1920 ticks; la lane baja a -60 en 1920: al final ~0.)
+    // Marcadores/regiones/grupos:
+    auto mk = exec(d, "marker.create", R"({"name":"Estrofa","tick":0})");
+    CHECK(mk.ok, "marcador creado");
+    auto rg = exec(d, "region.create", R"({"name":"Intro","startTick":0,"endTick":3840})");
+    CHECK(rg.ok, "región creada");
+    auto rgBad = exec(d, "region.create", R"({"name":"Mal","startTick":100,"endTick":100})");
+    CHECK(!rgBad.ok, "región vacía rechazada");
+    auto gr = exec(d, "group.create", R"({"name":"Ritmo"})");
+    int64_t gid = gr.result.find("id")->asInt();
+    auto ga = exec(d, "group.assign",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"groupId\":" + std::to_string(gid) + "}");
+    CHECK(ga.ok, "pista asignada a grupo");
+    auto gd = exec(d, "group.delete", "{\"groupId\":" + std::to_string(gid) + "}", true);
+    CHECK(gd.ok, "grupo eliminado");
+    auto tg = exec(d, "track.get", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(tg.result.find("groupId")->asInt() == 0, "al borrar el grupo la pista queda desasignada");
+}
+
+static void testMidiProcessingAndClips() {
+    g_current = "midi-proceso/clips";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Proc"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":60,\"startTick\":100,\"lengthTicks\":200,\"velocity\":100}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":64,\"startTick\":500,\"lengthTicks\":200,\"velocity\":100}");
+
+    auto q = exec(d, "midi.quantize",
+                  "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                      ",\"gridTicks\":480}");
+    CHECK(q.ok, "cuantizar ok");
+    auto gc = exec(d, "midi.get_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    auto& notes = gc.result.find("notes")->asArray();
+    CHECK(notes.size() == 2 && notes[0].find("startTick")->asInt() == 0 && notes[1].find("startTick")->asInt() == 480,
+          "notas cuantizadas a la rejilla de 480");
+
+    auto tp = exec(d, "midi.transpose",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                       ",\"semitones\":12}");
+    CHECK(tp.ok, "transponer +12 ok");
+    gc = exec(d, "midi.get_clip",
+              "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    CHECK(gc.result.find("notes")->asArray()[0].find("pitch")->asInt() == 72, "60->72");
+    auto tp2 = exec(d, "midi.transpose",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                        ",\"semitones\":60}");
+    CHECK(!tp2.ok, "transponer fuera de rango MIDI rechazado (rollback)");
+
+    // Split a mitad del clip (1920): quedan 2 clips con notas repartidas.
+    auto sp = exec(d, "clip.split",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                       ",\"kind\":\"midi\",\"atTick\":1920}");
+    CHECK(sp.ok, "split ok");
+    auto lst = exec(d, "clip.list", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(lst.result.asArray().size() == 2, "2 clips tras split");
+
+    // Move + duplicate + delete unificados
+    int64_t leftId = sp.result.find("leftId")->asInt();
+    int64_t rightId = sp.result.find("rightId")->asInt();
+    auto mv = exec(d, "clip.move",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(rightId) +
+                       ",\"kind\":\"midi\",\"newStartTick\":3840}");
+    CHECK(mv.ok, "clip.move ok");
+    auto dup = exec(d, "clip.duplicate",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(leftId) +
+                        ",\"kind\":\"midi\",\"newStartTick\":5760}");
+    CHECK(dup.ok && dup.result.find("id")->asInt() != leftId, "clip.duplicate con id nuevo");
+    auto del = exec(d, "clip.delete",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(rightId) +
+                        ",\"kind\":\"midi\"}",
+                    true);
+    CHECK(del.ok, "clip.delete ok");
+}
+
+static void testStemsAndAnalysis() {
+    g_current = "stems/analisis";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto t1 = exec(d, "track.create", R"({"kind":"midi","name":"Bajo"})");
+    auto t2 = exec(d, "track.create", R"({"kind":"midi","name":"Lead"})");
+    int64_t id1 = trackIdOf(t1), id2 = trackIdOf(t2);
+    auto c1 = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(id1) + ",\"lengthTicks\":1920}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(id1) + ",\"clipId\":" + std::to_string(clipIdOf(c1)) +
+             ",\"pitch\":45,\"startTick\":0,\"lengthTicks\":960,\"velocity\":120}");
+    auto c2 = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(id2) + ",\"lengthTicks\":1920}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(id2) + ",\"clipId\":" + std::to_string(clipIdOf(c2)) +
+             ",\"pitch\":81,\"startTick\":0,\"lengthTicks\":960,\"velocity\":120}");
+
+    fs::path dir = g_tmp / "stems";
+    auto st = exec(d, "render.stems", "{\"directory\":\"" + dir.string() + "\"}");
+    CHECK(st.ok, "stems renderizados");
+    CHECK(fs::exists(dir / "Bajo.wav") && fs::exists(dir / "Lead.wav"), "un WAV por pista");
+
+    // Cada stem suena y el dominante es su nota (A1=55Hz bajo, A4/L81? pitch81=880Hz)
+    auto an1 = exec(d, "analysis.wav", "{\"path\":\"" + (dir / "Bajo.wav").string() + "\"}");
+    CHECK(an1.ok, "análisis stem bajo ok");
+    double f1 = an1.result.find("dominantFrequencyHz")->asDouble();
+    CHECK(f1 > 90 && f1 < 135, "bajo domina ~110 Hz (A2, pitch 45)");
+    auto an2 = exec(d, "analysis.wav", "{\"path\":\"" + (dir / "Lead.wav").string() + "\"}");
+    double f2 = an2.result.find("dominantFrequencyHz")->asDouble();
+    CHECK(f2 > 700 && f2 < 1100, "lead domina ~880 Hz (A5, pitch 81)");
+    CHECK(an1.result.find("peak")->asDouble() > 0.05, "stem con señal real");
+    CHECK(an1.result.find("loudnessEstimateLufs") != nullptr, "incluye estimación LUFS etiquetada");
+
+    // Migración v1 -> v2: un documento v1 sin campos nuevos carga y al guardar es v2.
+    fs::path v1 = g_tmp / "v1.daw.json";
+    {
+        std::ofstream o(v1);
+        o << R"({"formatVersion":1,"project":{"id":1,"name":"Viejo","nextId":2,"tempoBpm":120,"timeSignature":{"numerator":4,"denominator":4},"sampleRate":48000,"ppq":960,"loopEndTick":0,"tracks":[],"markers":[]}})";
+    }
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    auto ld = exec(d2, "project.load", "{\"path\":\"" + v1.string() + "\"}");
+    CHECK(ld.ok, "documento v1 carga (migración)");
+    fs::path v2 = g_tmp / "v2.daw.json";
+    auto sv = exec(d2, "project.save", "{\"path\":\"" + v2.string() + "\"}");
+    CHECK(sv.ok, "guardado tras migración ok");
+    std::ifstream in(v2);
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(content.find("\"formatVersion\": 2") != std::string::npos || content.find("\"formatVersion\":2") != std::string::npos,
+          "el archivo guardado es formatVersion 2");
+    CHECK(content.find("automationLanes") != std::string::npos, "el v2 incluye automationLanes");
+}
+
+extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameA(void*, char*, unsigned long);
+
+static fs::path exeDirPath() {
+    char buf[1024] = {};
+    unsigned long n = GetModuleFileNameA(nullptr, buf, sizeof(buf));
+    if (n == 0) return fs::current_path();
+    return fs::path(std::string(buf)).parent_path();
+}
+
+static void testClapHost() {
+    g_current = "clap-host";
+    fs::path plug = exeDirPath() / "daw-test.clap";
+    if (!fs::exists(plug)) {
+        std::cerr << "SKIP [clap-host]: fixture no encontrado en " << plug.string() << "\n";
+        return;
+    }
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    d.allowDir(exeDirPath().string());
+
+    auto scan = exec(d, "plugin.scan", "{\"directories\":[\"" + exeDirPath().string() + "\"]}");
+    CHECK(scan.ok, "plugin.scan ok");
+    bool foundLoadable = false;
+    if (scan.ok) {
+        for (const auto& e : scan.result.find("plugins")->asArray()) {
+            if (e.find("format") && e.find("format")->asString() == "clap" &&
+                e.find("loadable") && e.find("loadable")->asBool())
+                foundLoadable = true;
+        }
+    }
+    CHECK(foundLoadable, "el fixture .clap aparece como cargable tras instanciarlo");
+
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"ConCLAP"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":1920}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":127}");
+
+    auto set = exec(d, "instrument.set_clap",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"path\":\"" + plug.string() + "\"}");
+    CHECK(set.ok, "instrument.set_clap ok (verifica cargando): " + (set.ok ? "" : set.error.message));
+    auto gp = exec(d, "instrument.get_params", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(gp.ok && gp.result.find("name") && gp.result.find("name")->asString().find("Test Sine") != std::string::npos,
+          "get_params devuelve el descriptor");
+    bool hasGain = false;
+    if (gp.ok) {
+        for (const auto& pp : gp.result.find("params")->asArray())
+            if (pp.find("name")->asString() == "Gain") hasGain = true;
+    }
+    CHECK(hasGain, "parámetro Gain expuesto con id estable");
+
+    auto sp0 = exec(d, "instrument.set_param",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":0,\"value\":0}");
+    CHECK(sp0.ok, "set_param gain=0 ok");
+    auto rr0 = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "clap0.wav").string() + "\"}");
+    CHECK(rr0.ok && rr0.result.find("stats")->find("peak")->asDouble() < 0.001, "gain 0 -> silencio del plugin");
+
+    exec(d, "instrument.set_param",
+         "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":0,\"value\":0.2}");
+    auto rr1 = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "clap1.wav").string() + "\"}");
+    double p1 = rr1.result.find("stats")->find("peak")->asDouble();
+    CHECK(rr1.ok && p1 > 0.05, "gain 0.2 suena");
+
+    exec(d, "instrument.set_param",
+         "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":0,\"value\":1.0}");
+    auto rr2 = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "clap2.wav").string() + "\"}");
+    double p2 = rr2.result.find("stats")->find("peak")->asDouble();
+    CHECK(rr2.ok && p2 > p1 * 2.5, "gain 1.0 suena mucho más fuerte que 0.2 (parámetro real)");
+
+    auto bad = exec(d, "instrument.set_param",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":99,\"value\":0.5}");
+    CHECK(!bad.ok && bad.error.code == "NOT_FOUND", "paramId inexistente -> NOT_FOUND");
+    auto badr = exec(d, "instrument.set_param",
+                     "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":0,\"value\":5}");
+    CHECK(!badr.ok && badr.error.code == "VALIDATION_OUT_OF_RANGE", "valor fuera de rango del parámetro rechazado");
+
+    // El parámetro persiste en el proyecto guardado.
+    fs::path pf = g_tmp / "clap.daw.json";
+    auto sv = exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(sv.ok, "guardar proyecto con CLAP ok");
+    std::ifstream in(pf);
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(content.find("clap:") != std::string::npos, "el kind clap: persiste en el .daw.json");
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    d2.allowDir(exeDirPath().string());
+    auto ld = exec(d2, "project.load", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(ld.ok, "recargar proyecto CLAP ok");
+    auto rr3 = exec(d2, "render.offline", "{\"outputPath\":\"" + (g_tmp / "clap3.wav").string() + "\"}");
+    CHECK(rr3.ok && std::fabs(rr3.result.find("stats")->find("peak")->asDouble() - p2) < 1e-6,
+          "render tras recarga reproduce el parámetro guardado");
+}
+
+static void testBackupAndStress() {
+    g_current = "backup/estres";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    fs::path pf = g_tmp / "backup.daw.json";
+    exec(d, "track.create", R"({"kind":"midi","name":"V1"})");
+    auto sv1 = exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(sv1.ok, "guardado v1");
+    exec(d, "track.create", R"({"kind":"midi","name":"V2"})");
+    auto sv2 = exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(sv2.ok, "guardado v2");
+    CHECK(fs::exists(fs::path(pf.string() + ".bak")), "existe .bak tras el segundo guardado");
+
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    auto lb = exec(d2, "project.load_backup", "{\"path\":\"" + pf.string() + "\"}", true);
+    CHECK(lb.ok, "load_backup ok");
+    auto lst = exec(d2, "track.list", "{}");
+    CHECK(lst.result.asArray().size() == 1 && lst.result.asArray()[0].find("name")->asString() == "V1",
+          "el backup restaura la versión anterior (V1)");
+
+    // Estrés: 24 pistas x 1 clip x 32 notas; render completo sin fallos.
+    Dispatcher ds;
+    ds.allowDir(g_tmp.string());
+    for (int i = 0; i < 24; ++i) {
+        auto tr = exec(ds, "track.create",
+                       "{\"kind\":\"midi\",\"name\":\"S" + std::to_string(i) + "\"}");
+        int64_t tid = trackIdOf(tr);
+        auto cl = exec(ds, "midi.create_clip",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":15360}");
+        int64_t cid = clipIdOf(cl);
+        for (int k = 0; k < 32; ++k) {
+            auto n = exec(ds, "midi.add_note",
+                          "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                              ",\"pitch\":" + std::to_string(40 + (k % 24)) +
+                              ",\"startTick\":" + std::to_string(k * 480) +
+                              ",\"lengthTicks\":240,\"velocity\":100}");
+            if (!n.ok) { CHECK(false, "nota de estrés rechazada"); break; }
+        }
+    }
+    auto sum = exec(ds, "analysis.project_summary", "{}");
+    CHECK(sum.result.find("noteCount")->asInt() == 24 * 32, "768 notas creadas");
+    auto rr = exec(ds, "render.offline",
+                   "{\"outputPath\":\"" + (g_tmp / "stress.wav").string() + "\",\"normalize\":true}");
+    CHECK(rr.ok && rr.result.find("stats")->find("peak")->asDouble() > 0.9,
+          "render de estrés ok y normalizado (peak ~0.999)");
+    CHECK(rr.result.find("stats")->find("frames")->asInt() == 384000, "8 segundos @48k (15360 ticks @120bpm)");
+}
+
+static void testLibrary() {
+    g_current = "biblioteca";
+    // WAVs de prueba en el temp (generados por el propio motor).
+    Dispatcher gen;
+    gen.allowDir(g_tmp.string());
+    exec(gen, "track.create", R"({"kind":"midi","name":"L"})");
+    auto rr = exec(gen, "render.offline",
+                   "{\"outputPath\":\"" + (g_tmp / "mi-kick.wav").string() + "\",\"endTick\":960}");
+    CHECK(rr.ok, "wav semilla para biblioteca");
+
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto idx = exec(d, "library.index", "{\"directories\":[\"" + g_tmp.string() + "\"]}");
+    CHECK(idx.ok && idx.result.find("count")->asInt() >= 1, "library.index encuentra WAVs");
+    auto srch = exec(d, "library.search", R"({"query":"kick"})");
+    CHECK(srch.ok && !srch.result.asArray().empty(), "library.search encuentra por nombre");
+    auto srch2 = exec(d, "library.search", R"({"query":"inexistente-xyz"})");
+    CHECK(srch2.ok && srch2.result.asArray().empty(), "búsqueda sin resultados -> lista vacía honesta");
+    Dispatcher d2;
+    auto srch3 = exec(d2, "library.search", R"({"query":"kick"})");
+    CHECK(!srch3.ok && srch3.error.code == "INVALID_OPERATION", "search sin índice -> INVALID_OPERATION");
+}
+
+int main() {
+    g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
+    std::error_code ec;
+    fs::remove_all(g_tmp, ec);
+    fs::create_directories(g_tmp, ec);
+    if (ec) {
+        std::cerr << "no se pudo crear el temp de tests: " << ec.message() << "\n";
+        return 2;
+    }
+    std::cout << "temp tests: " << g_tmp.string() << "\n";
+
+    testJson();
+    testValidationAndPermissions();
+    testMidiCrudAndUndo();
+    testBatchAtomic();
+    testPersistence();
+    testRenderAndWav();
+    testAudioClip();
+    testTransportHonest();
+    testMcpInProcess();
+    testAcceptance();
+    testAutomationAndBuses();
+    testMidiProcessingAndClips();
+    testStemsAndAnalysis();
+    testClapHost();
+    testBackupAndStress();
+    testLibrary();
+
+    fs::remove_all(g_tmp, ec);
+    std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";
+    return g_fail == 0 ? 0 : 1;
+}

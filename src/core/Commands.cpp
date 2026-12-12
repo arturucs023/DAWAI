@@ -1,0 +1,1981 @@
+#include "Commands.hpp"
+#include "audio/Analysis.hpp"
+#include "audio/Wav.hpp"
+#include "plugins/ClapHost.hpp"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <set>
+
+namespace daw::core {
+namespace fs = std::filesystem;
+using json::Value;
+
+namespace {
+
+CommandOutcome okOut(Value v) { CommandOutcome o; o.ok = true; o.result = std::move(v); return o; }
+CommandOutcome errOut(Error e) { CommandOutcome o; o.ok = false; o.error = std::move(e); return o; }
+CommandOutcome errOut(const std::string& code, const std::string& msg, const std::string& field = "") {
+    return errOut(validationError(code, msg, field));
+}
+
+bool isObjectOrNull(const Value& v) { return v.isObject(); }
+
+std::optional<Error> checkUnknown(const Value& params, const CommandSpec& spec) {
+    if (!params.isObject()) return validationError("VALIDATION_INVALID_TYPE", "params debe ser un objeto");
+    for (const auto& kv : params.asObject()) {
+        bool known = false;
+        for (const auto& p : spec.params) if (p.name == kv.first) known = true;
+        if (!known) return validationError("VALIDATION_UNKNOWN_FIELD", "campo no admitido: " + kv.first, kv.first);
+    }
+    return std::nullopt;
+}
+
+std::optional<Error> reqInt(const Value& p, const char* name, int64_t& out, const CommandSpec& spec) {
+    (void)spec;
+    const Value* v = p.find(name);
+    if (!v) return validationError("VALIDATION_MISSING_FIELD", std::string("falta campo requerido: ") + name, name);
+    if (v->type() != Value::Type::Int) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba entero: ") + name, name);
+    out = v->asInt();
+    return std::nullopt;
+}
+std::optional<Error> optInt(const Value& p, const char* name, int64_t& out) {
+    const Value* v = p.find(name);
+    if (!v) return std::nullopt;
+    if (v->type() != Value::Type::Int) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba entero: ") + name, name);
+    out = v->asInt();
+    return std::nullopt;
+}
+std::optional<Error> reqStr(const Value& p, const char* name, std::string& out) {
+    const Value* v = p.find(name);
+    if (!v) return validationError("VALIDATION_MISSING_FIELD", std::string("falta campo requerido: ") + name, name);
+    if (!v->isString()) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba texto: ") + name, name);
+    out = v->asString();
+    return std::nullopt;
+}
+std::optional<Error> optStr(const Value& p, const char* name, std::string& out) {
+    const Value* v = p.find(name);
+    if (!v) return std::nullopt;
+    if (!v->isString()) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba texto: ") + name, name);
+    out = v->asString();
+    return std::nullopt;
+}
+std::optional<Error> optNum(const Value& p, const char* name, double& out) {
+    const Value* v = p.find(name);
+    if (!v) return std::nullopt;
+    if (!v->isNumber()) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba número: ") + name, name);
+    out = v->asDouble();
+    return std::nullopt;
+}
+std::optional<Error> optBool(const Value& p, const char* name, bool& out) {
+    const Value* v = p.find(name);
+    if (!v) return std::nullopt;
+    if (!v->isBool()) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba booleano: ") + name, name);
+    out = v->asBool();
+    return std::nullopt;
+}
+
+bool rangeCheckInt(int64_t v, int64_t lo, int64_t hi, const char* field, Error& err) {
+    if (v < lo || v > hi) { err = validationError("VALIDATION_OUT_OF_RANGE", std::string(field) + " fuera de rango", field); return false; }
+    return true;
+}
+bool rangeCheckNum(double v, double lo, double hi, const char* field, Error& err) {
+    if (!(v >= lo && v <= hi)) { err = validationError("VALIDATION_OUT_OF_RANGE", std::string(field) + " fuera de rango", field); return false; }
+    return true;
+}
+
+Value trackSummaryJson(const Track& t) {
+    Value j = Value::object();
+    j.set("id", Value::integer(t.id));
+    j.set("kind", Value::str(toString(t.kind)));
+    j.set("name", Value::str(t.name));
+    j.set("gainDb", Value::number(t.gainDb));
+    j.set("pan", Value::number(t.pan));
+    j.set("mute", Value::boolean(t.mute));
+    j.set("solo", Value::boolean(t.solo));
+    j.set("midiClipCount", Value::integer(static_cast<int64_t>(t.midiClips.size())));
+    j.set("audioClipCount", Value::integer(static_cast<int64_t>(t.audioClips.size())));
+    if (t.instrument) {
+        Value ins = Value::object();
+        ins.set("kind", Value::str(t.instrument->kind));
+        ins.set("preset", Value::str(t.instrument->preset));
+        j.set("instrument", std::move(ins));
+    }
+    return j;
+}
+
+Value statsToJson(const audio::RenderStats& st) {
+    Value j = Value::object();
+    j.set("peak", Value::number(st.peak));
+    j.set("rms", Value::number(st.rms));
+    j.set("frames", Value::integer(st.frames));
+    j.set("durationSeconds", Value::number(st.durationSeconds));
+    j.set("sampleRate", Value::integer(st.sampleRate));
+    j.set("channels", Value::integer(st.channels));
+    j.set("silent", Value::boolean(st.silent));
+    return j;
+}
+
+std::string canonicalString(const fs::path& p) {
+    std::error_code ec;
+    fs::path abs = fs::absolute(p, ec);
+    fs::path canon = fs::weakly_canonical(abs, ec);
+    return canon.string();
+}
+
+bool writeTextAtomic(const std::string& path, const std::string& content, std::string& error) {
+    fs::path target(path);
+    fs::path tmp = target;
+    tmp += ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) { error = "no se puede escribir: " + tmp.string(); return false; }
+        o.write(content.data(), static_cast<std::streamsize>(content.size()));
+        o.flush();
+        if (!o) { error = "error escribiendo"; return false; }
+    }
+    std::error_code ec;
+    // Recuperación (Fase 9 base): la versión anterior queda como .bak.
+    if (fs::exists(target)) {
+        fs::path bak = target;
+        bak += ".bak";
+        fs::copy_file(target, bak, fs::copy_options::overwrite_existing, ec);
+        ec.clear();
+    }
+    fs::rename(tmp, target, ec);
+    if (ec) {
+        fs::remove(target, ec);
+        fs::rename(tmp, target, ec);
+        if (ec) { error = "no se pudo publicar el archivo: " + ec.message(); fs::remove(tmp, ec); return false; }
+    }
+    return true;
+}
+
+bool readTextFile(const std::string& path, std::string& out, std::string& error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { error = "no se puede abrir: " + path; return false; }
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+std::vector<CommandSpec> buildSpecs() {
+    using P = ParamSpec;
+    auto S = [](const char* n, const char* d, const char* perm, bool destructive, bool mutating, std::vector<P> ps) {
+        CommandSpec s; s.name = n; s.description = d; s.permission = perm; s.destructive = destructive; s.mutating = mutating; s.params = std::move(ps); return s;
+    };
+    return {
+        S("system.info", "Información del servidor y del proyecto cargado.", "read", false, false, {}),
+        S("system.capabilities", "Capacidades reales por fase (nunca simuladas).", "read", false, false, {}),
+        S("system.batch", "Ejecuta una lista de comandos de forma atómica (todo o nada, un solo undo).", "edit", false, true,
+          {P{"commands", "array", true, "Array de {command, params}"}}),
+        S("project.get", "Estado completo del proyecto.", "read", false, false, {}),
+        S("project.create", "Crea un proyecto vacío nuevo (sustituye al actual; confirm si no está vacío).", "edit", false, true,
+          {P{"name", "string", false, "Nombre del proyecto"}, P{"tempoBpm", "number", false, "Tempo 20..300"}}),
+        S("project.save", "Guarda el proyecto (.daw.json) de forma atómica.", "file", false, false,
+          {P{"path", "string", true, "Ruta destino"}, P{"pretty", "boolean", false, "JSON legible"}}),
+        S("project.load", "Carga un proyecto desde disco (confirm si el actual no está vacío).", "file", false, true,
+          {P{"path", "string", true, "Ruta a cargar"}}),
+        S("project.load_backup", "Carga <ruta>.bak (copia de la versión anterior al último guardado).", "file", false, true,
+          {P{"path", "string", true, "Ruta del proyecto (se añade .bak)"}}),
+        S("track.list", "Lista las pistas (resumen).", "read", false, false, {}),
+        S("track.get", "Pista completa por id.", "read", false, false, {P{"trackId", "integer", true, "Id de pista"}}),
+        S("track.create", "Crea una pista (kind: audio|midi|bus).", "edit", false, true,
+          {P{"kind", "string", true, "audio|midi|bus"}, P{"name", "string", false, "Nombre"}, P{"gainDb", "number", false, "-60..24"}, P{"pan", "number", false, "-1..1"}}),
+        S("track.update", "Modifica nombre/ganancia/pan/mute/solo/color.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"name", "string", false, ""}, P{"gainDb", "number", false, ""}, P{"pan", "number", false, ""},
+           P{"mute", "boolean", false, ""}, P{"solo", "boolean", false, ""}, P{"color", "string", false, ""}}),
+        S("track.delete", "Elimina una pista (destructivo; requiere permiso delete + confirm).", "delete", true, true,
+          {P{"trackId", "integer", true, ""}}),
+        S("track.duplicate", "Duplica una pista con ids nuevos.", "edit", false, true, {P{"trackId", "integer", true, ""}}),
+        S("midi.create_clip", "Crea un clip MIDI en una pista midi.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"name", "string", false, ""}, P{"startTick", "integer", false, ""}, P{"lengthTicks", "integer", false, "defecto 3840"}}),
+        S("midi.list_clips", "Lista los clips MIDI de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("midi.get_clip", "Clip MIDI completo (con notas).", "read", false, false,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}}),
+        S("midi.add_note", "Añade una nota (debe caber en el clip).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"pitch", "integer", true, "0..127"},
+           P{"startTick", "integer", true, "relativo al clip"}, P{"lengthTicks", "integer", true, ">0"},
+           P{"velocity", "integer", false, "1..127 def 100"}, P{"channel", "integer", false, "0..15"}}),
+        S("midi.update_note", "Modifica una nota.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"noteId", "integer", true, ""},
+           P{"pitch", "integer", false, ""}, P{"startTick", "integer", false, ""}, P{"lengthTicks", "integer", false, ""},
+           P{"velocity", "integer", false, ""}, P{"channel", "integer", false, ""}}),
+        S("midi.delete_note", "Elimina una nota (requiere permiso delete).", "delete", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"noteId", "integer", true, ""}}),
+        S("midi.clear_clip", "Vacía un clip MIDI (destructivo).", "delete", true, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}}),
+        S("audio.create_clip", "Referencia un WAV como clip de audio (valida el archivo).", "file", false, true,
+          {P{"trackId", "integer", true, ""}, P{"sourcePath", "string", true, "Ruta del WAV"},
+           P{"name", "string", false, ""}, P{"startTick", "integer", false, "defecto 0"},
+           P{"lengthTicks", "integer", false, "defecto: duración del archivo"}, P{"offsetTicks", "integer", false, "defecto 0"}}),
+        S("audio.list_clips", "Lista los clips de audio de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("audio.delete_clip", "Elimina un clip de audio (destructivo).", "delete", true, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}}),
+        S("transport.get", "Estado del transporte.", "read", false, false, {}),
+        S("transport.set_tempo", "Fija el tempo del proyecto (20..300 BPM).", "edit", false, true, {P{"bpm", "number", true, ""}}),
+        S("transport.set_position", "Mueve la posición de reproducción (ticks).", "edit", false, true, {P{"tick", "integer", true, ">=0"}}),
+        S("transport.play", "Reproduce (error TRANSPORT_ERROR si no hay motor/dispositivo).", "edit", false, false, {}),
+        S("transport.stop", "Detiene la reproducción.", "edit", false, false, {}),
+        S("mixer.get_channel", "Canal de mezcla de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("mixer.set_gain_db", "Ganancia de pista en dB (-60..24).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"gainDb", "number", true, ""}}),
+        S("mixer.set_pan", "Panorama (-1..1).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"pan", "number", true, ""}}),
+        S("mixer.set_mute", "Silencia una pista.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"mute", "boolean", true, ""}}),
+        S("mixer.set_solo", "Solo de una pista.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"solo", "boolean", true, ""}}),
+        S("render.offline", "Renderiza a WAV (offline) y devuelve estadísticas reales.", "export", false, false,
+          {P{"outputPath", "string", true, "Ruta WAV destino"}, P{"startTick", "integer", false, "defecto 0"},
+           P{"endTick", "integer", false, "defecto fin del proyecto"}, P{"sampleRate", "integer", false, "defecto el del proyecto"},
+           P{"bitDepth", "string", false, "pcm16|pcm24|float32"}, P{"normalize", "boolean", false, "normalizar a 0.999"}}),
+        S("analysis.project_summary", "Resumen musical objetivo del proyecto.", "read", false, false, {}),
+        S("analysis.render_stats", "Estadísticas del último render (INVALID_OPERATION si no hay).", "read", false, false, {}),
+        S("history.list", "Profundidad del historial.", "read", false, false, {}),
+        S("history.undo", "Deshace la última operación.", "edit", false, true, {}),
+        S("history.redo", "Rehace la última operación deshecha.", "edit", false, true, {}),
+        S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
+          {P{"trackId", "integer", false, ""}}),
+        S("automation.create", "Crea una lane (target: gainDb|pan) para una pista.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"target", "string", true, "gainDb|pan"}}),
+        S("automation.add_point", "Añade un punto (tick, valor, curva linear|smooth).", "edit", false, true,
+          {P{"laneId", "integer", true, ""}, P{"tick", "integer", true, ">=0"}, P{"value", "number", true, ""}, P{"curve", "string", false, "linear|smooth"}}),
+        S("automation.update_point", "Modifica un punto.", "edit", false, true,
+          {P{"laneId", "integer", true, ""}, P{"pointId", "integer", true, ""}, P{"tick", "integer", false, ""},
+           P{"value", "number", false, ""}, P{"curve", "string", false, ""}}),
+        S("automation.delete_point", "Elimina un punto (permiso delete).", "delete", false, true,
+          {P{"laneId", "integer", true, ""}, P{"pointId", "integer", true, ""}}),
+        S("automation.delete_lane", "Elimina una lane completa (destructivo).", "delete", true, true,
+          {P{"laneId", "integer", true, ""}}),
+        S("mixer.create_send", "Crea un send post-fader a un bus.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"busTrackId", "integer", true, ""}, P{"gainDb", "number", false, "-60..12"}}),
+        S("mixer.list_sends", "Lista los sends de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("mixer.update_send", "Ajusta la ganancia de un send.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"busTrackId", "integer", true, ""}, P{"gainDb", "number", true, ""}}),
+        S("mixer.delete_send", "Elimina un send.", "delete", false, true,
+          {P{"trackId", "integer", true, ""}, P{"busTrackId", "integer", true, ""}}),
+        S("marker.create", "Crea un marcador musical.", "edit", false, true,
+          {P{"name", "string", true, ""}, P{"tick", "integer", true, ">=0"}}),
+        S("marker.list", "Lista marcadores.", "read", false, false, {}),
+        S("marker.delete", "Elimina un marcador (destructivo).", "delete", true, true, {P{"markerId", "integer", true, ""}}),
+        S("region.create", "Crea una región/sección musical.", "edit", false, true,
+          {P{"name", "string", true, ""}, P{"startTick", "integer", true, ""}, P{"endTick", "integer", true, ""}}),
+        S("region.list", "Lista regiones.", "read", false, false, {}),
+        S("region.delete", "Elimina una región (destructivo).", "delete", true, true, {P{"regionId", "integer", true, ""}}),
+        S("group.create", "Crea un grupo de pistas.", "edit", false, true,
+          {P{"name", "string", true, ""}, P{"color", "string", false, ""}}),
+        S("group.list", "Lista grupos.", "read", false, false, {}),
+        S("group.assign", "Asigna (o desasigna con groupId 0) una pista a un grupo.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"groupId", "integer", true, ""}}),
+        S("group.delete", "Elimina un grupo y desasigna sus pistas (destructivo).", "delete", true, true,
+          {P{"groupId", "integer", true, ""}}),
+        S("midi.quantize", "Cuantiza los inicios de nota a una rejilla (ticks) con fuerza %.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"gridTicks", "integer", true, ">0"},
+           P{"strengthPercent", "integer", false, "0..100 def 100"}}),
+        S("midi.transpose", "Transporta todas las notas del clip (semitonos).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"semitones", "integer", true, "-127..127"}}),
+        S("midi.scale_velocity", "Escala velocidades (%).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"factorPercent", "integer", true, "1..400"}}),
+        S("clip.list", "Lista clips (MIDI y audio) de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("clip.move", "Mueve un clip a un nuevo startTick absoluto.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"},
+           P{"newStartTick", "integer", true, ">=0"}}),
+        S("clip.duplicate", "Duplica un clip (ids nuevos; notas con ids nuevos en MIDI).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"},
+           P{"newStartTick", "integer", false, "defecto: fin del clip original"}}),
+        S("clip.split", "Divide un clip en un tick absoluto dentro de él.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"},
+           P{"atTick", "integer", true, "absoluto, dentro del clip"}}),
+        S("clip.delete", "Elimina un clip (destructivo).", "delete", true, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"}}),
+        S("render.stems", "Renderiza un WAV por pista (sin buses) en un directorio.", "export", false, false,
+          {P{"directory", "string", true, "Ruta destino"}, P{"bitDepth", "string", false, "pcm16|pcm24|float32"},
+           P{"sampleRate", "integer", false, ""}, P{"normalize", "boolean", false, ""}}),
+        S("analysis.wav", "Analiza un WAV: pico/RMS/FFT/clipping/silencio/LUFS estimado.", "read", false, false,
+          {P{"path", "string", true, "Ruta del WAV"}}),
+        S("plugin.scan", "Escanea directorios (.clap verificado instanciando; .vst3 solo indexado).", "file", false, false,
+          {P{"directories", "array", false, "Array de rutas (defecto: carpetas estándar CLAP/VST3)"}}),
+        S("plugin.list", "Resultado del último plugin.scan de la sesión.", "read", false, false, {}),
+        S("instrument.set_clap", "Asigna un plugin CLAP (.clap) a una pista MIDI.", "file", false, true,
+          {P{"trackId", "integer", true, ""}, P{"path", "string", true, "Ruta del .clap"}}),
+        S("instrument.set_synth", "Asigna el sintetizador interno (preset sine|saw|square).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"preset", "string", true, "sine|saw|square"}}),
+        S("instrument.get_params", "Parámetros estables del instrumento (CLAP) o presets (interno).", "read", false, false,
+          {P{"trackId", "integer", true, ""}}),
+        S("instrument.set_param", "Fija un parámetro CLAP por id estable (se persiste en el proyecto).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"paramId", "integer", true, ""}, P{"value", "number", true, ""}}),
+        S("library.index", "Indexa WAVs de directorios (metadatos; no modifica originales).", "file", false, false,
+          {P{"directories", "array", true, "Array de rutas permitidas"}}),
+        S("library.search", "Busca en el último índice por texto en el nombre.", "read", false, false,
+          {P{"query", "string", true, ""}}),
+    };
+}
+
+} // namespace
+
+Dispatcher::Dispatcher() : specs_(buildSpecs()) {
+    allowDir(".");
+}
+
+json::Value specToInputSchema(const CommandSpec& spec) {
+    Value schema = Value::object();
+    schema.set("type", Value::str("object"));
+    Value props = Value::object();
+    Value required = Value::array();
+    for (const auto& p : spec.params) {
+        Value ps = Value::object();
+        ps.set("type", Value::str(p.type));
+        if (!p.description.empty()) ps.set("description", Value::str(p.description));
+        props.set(p.name, std::move(ps));
+        if (p.required) required.push(Value::str(p.name));
+    }
+    schema.set("properties", std::move(props));
+    if (!required.asArray().empty()) schema.set("required", std::move(required));
+    schema.set("additionalProperties", Value::boolean(false));
+    return schema;
+}
+
+std::string capabilitiesJson(const Dispatcher& d) {
+    Value caps = Value::object();
+    Value phases = Value::object();
+    auto phase = [&](const char* name, bool available, const char* note) {
+        Value v = Value::object();
+        v.set("available", Value::boolean(available));
+        v.set("note", Value::str(note));
+        phases.set(name, std::move(v));
+    };
+    phase("phase0_specification", true, "docs/01..05");
+    phase("phase1_core", true, "Project Engine + transporte + WASAPI + render WAV + API/MCP");
+    phase("phase2_midi_piano_roll_gui", true, "edición MIDI completa por API + piano roll GUI base (añadir/mover/borrar notas)");
+    phase("phase3_plugin_host_vst3_clap", false, "CLAP: host real verificado con fixture propio; VST3: solo escaneo/indexación, sin carga. Sin compatibilidad de terceros demostrada");
+    phase("phase4_arrangement_mixer_automation", true, "arrangement (clips/marcadores/regiones/grupos) + mixer (buses/sends) + automatización gain/pan");
+    phase("phase5_gui", true, "GUI Win32 base (transporte, pistas, piano roll, guardar/cargar/render); sin editores avanzados ni docking");
+    phase("phase6_ai_control", true, "registro, permisos, dry-run, lotes atómicos, MCP stdio, API local JSONL, SDK = dispatcher embebido");
+    phase("phase7_analysis_rendering", true, "render WAV (PCM16/24/float) + stems + análisis FFT/RMS/clipping; LUFS es estimación etiquetada; MP3 pendiente");
+    phase("phase8_specialized_agents", true, "examples/agents.py: compositor, productor, mezcla y análisis sobre la API pública");
+    phase("phase9_stability", false, "escritura atómica + backup .bak + prueba de estrés; aislamiento de plugins por proceso y journal pendientes");
+    caps.set("phases", std::move(phases));
+    Value tools = Value::array();
+    for (const auto& s : d.specs()) {
+        Value t = Value::object();
+        t.set("name", Value::str(s.name));
+        t.set("permission", Value::str(s.permission));
+        t.set("destructive", Value::boolean(s.destructive));
+        t.set("mutating", Value::boolean(s.mutating));
+        tools.push(std::move(t));
+    }
+    caps.set("tools", std::move(tools));
+    caps.set("formatVersion", Value::integer(kFormatVersion));
+    caps.set("stateVersion", Value::integer(d.stateVersion()));
+    return json::stringify(caps);
+}
+
+const CommandSpec* Dispatcher::findSpec(const std::string& name) const {
+    for (const auto& s : specs_) if (s.name == name) return &s;
+    return nullptr;
+}
+
+json::Value Dispatcher::snapshot() const { return projectToJson(project_); }
+
+bool Dispatcher::restore(const json::Value& snap) {
+    Value doc = Value::object();
+    doc.set("formatVersion", Value::integer(kFormatVersion));
+    doc.set("project", snap);
+    Project tmp;
+    std::string path = project_.filePath;
+    if (projectFromDocumentJson(doc, tmp)) return false;
+    tmp.filePath = path;
+    project_ = std::move(tmp);
+    return true;
+}
+
+void Dispatcher::allowDir(const std::string& path) {
+    std::string canon = canonicalString(fs::path(path));
+    if (std::find(allowedDirs_.begin(), allowedDirs_.end(), canon) == allowedDirs_.end())
+        allowedDirs_.push_back(canon);
+}
+
+std::string Dispatcher::projectDirString() const {
+    if (!project_.filePath.empty()) {
+        fs::path p(project_.filePath);
+        if (p.has_parent_path()) return p.parent_path().string();
+    }
+    return canonicalString(".");
+}
+
+bool Dispatcher::pathAllowed(const std::string& path, std::string& canonicalOut) const {
+    std::string canon = canonicalString(fs::path(path));
+    canonicalOut = canon;
+    if (allowedDirs_.empty()) return false;
+    for (const auto& dir : allowedDirs_) {
+        std::string d = canonicalString(fs::path(dir));
+        if (canon == d) return true;
+        if (canon.size() > d.size() && canon.compare(0, d.size(), d) == 0 &&
+            (canon[d.size()] == '\\' || canon[d.size()] == '/')) return true;
+    }
+    return false;
+}
+
+void Dispatcher::afterMutation() {
+    if (transport.publish) {
+        auto err = transport.publish(project_);
+        (void)err; // el aviso de fallo de publicación se refleja en comandos de transporte/render
+    }
+}
+
+ExecResult Dispatcher::execute(const std::string& command, const json::Value& params, const CallContext& ctx) {
+    ExecResult res;
+    const CommandSpec* spec = findSpec(command);
+    if (!spec) {
+        res.error = validationError("UNSUPPORTED", "comando no disponible: " + command);
+        return res;
+    }
+    if (!isObjectOrNull(params)) {
+        res.error = validationError("VALIDATION_INVALID_TYPE", "params debe ser un objeto");
+        return res;
+    }
+    if (!ctx.hasPermission(spec->permission)) {
+        res.error = validationError("PERMISSION_DENIED", "falta el permiso '" + spec->permission + "' para " + command);
+        return res;
+    }
+    if (spec->destructive && !ctx.confirm) {
+        res.error = validationError("CONFIRMATION_REQUIRED", "operación destructiva: exige confirm:true");
+        return res;
+    }
+
+    // Lote atómico: un solo snapshot e historial para todo el lote.
+    if (command == "system.batch") {
+        if (auto e = checkUnknown(params, *spec)) { res.error = *e; return res; }
+        const Value* cmds = params.find("commands");
+        if (!cmds || !cmds->isArray()) { res.error = validationError("VALIDATION_MISSING_FIELD", "falta commands (array)", "commands"); return res; }
+        std::vector<BatchItem> items;
+        for (const auto& it : cmds->asArray()) {
+            if (!it.isObject()) { res.error = validationError("VALIDATION_INVALID_TYPE", "cada comando del lote debe ser objeto"); return res; }
+            const Value* c = it.find("command");
+            if (!c || !c->isString()) { res.error = validationError("VALIDATION_MISSING_FIELD", "falta command en el lote", "command"); return res; }
+            BatchItem bi;
+            bi.command = c->asString();
+            if (const Value* pr = it.find("params")) bi.params = *pr;
+            items.push_back(std::move(bi));
+        }
+        return executeBatch(items, ctx);
+    }
+
+    // Estado completo previo (proyecto + historial + versión) para rollback/simulate.
+    Value preSnap = snapshot();
+    auto preUndo = undoStack_;
+    auto preRedo = redoStack_;
+    int64_t preVersion = stateVersion_;
+    int64_t preLogicalPos = logicalPositionTick_;
+    bool preHasRender = hasLastRender_;
+    Value preRenderStats = lastRenderStats_;
+    auto preAllowed = allowedDirs_;
+    std::string preFilePath = project_.filePath;
+
+    Outcome out = handle(command, params, ctx);
+    if (!out.ok) {
+        restore(preSnap);
+        undoStack_ = preUndo; redoStack_ = preRedo;
+        stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
+        hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
+        allowedDirs_ = preAllowed;
+        project_.filePath = preFilePath;
+        res.error = out.error;
+        return res;
+    }
+
+    const bool specialHistory = (command == "project.create" || command == "project.load" ||
+                                 command == "project.load_backup" ||
+                                 command == "history.undo" || command == "history.redo");
+    if (spec->mutating) {
+        if (!specialHistory) {
+            undoStack_.push_back(preSnap);
+            if (undoStack_.size() > 100) undoStack_.erase(undoStack_.begin());
+            redoStack_.clear();
+        }
+        stateVersion_ = preVersion + 1;
+    }
+    if (ctx.simulate) {
+        restore(preSnap);
+        undoStack_ = preUndo; redoStack_ = preRedo;
+        stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
+        hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
+        allowedDirs_ = preAllowed;
+        project_.filePath = preFilePath;
+        if (out.result.isObject()) out.result.set("simulated", Value::boolean(true));
+    } else if (spec->mutating) {
+        afterMutation();
+    }
+    res.ok = true;
+    res.result = std::move(out.result);
+    return res;
+}
+
+ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const CallContext& ctx) {
+    ExecResult res;
+    Value preSnap = snapshot();
+    auto preUndo = undoStack_;
+    auto preRedo = redoStack_;
+    int64_t preVersion = stateVersion_;
+    int64_t preLogicalPos = logicalPositionTick_;
+    bool preHasRender = hasLastRender_;
+    Value preRenderStats = lastRenderStats_;
+    auto preAllowed = allowedDirs_;
+    std::string preFilePath = project_.filePath;
+
+    // En simulate, cada subcomando trabaja sobre el estado simulado acumulado
+    // y al final se restaura todo (mismo restore de abajo, sin historial nuevo).
+    Value results = Value::array();
+    bool anyMutating = false;
+    for (size_t i = 0; i < items.size(); ++i) {
+        // Bypass de la gestión de historial por comando: ejecutamos vía execute()
+        // pero restauramos/pisamos su historial al final del lote.
+        ExecResult sub = execute(items[i].command, items[i].params, ctx);
+        if (!sub.ok) {
+            restore(preSnap);
+            undoStack_ = preUndo; redoStack_ = preRedo;
+            stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
+            hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
+            allowedDirs_ = preAllowed;
+            project_.filePath = preFilePath;
+            res.error = sub.error;
+            res.failedIndex = static_cast<int>(i);
+            return res;
+        }
+        if (const CommandSpec* s = findSpec(items[i].command)) if (s->mutating) anyMutating = true;
+        Value entry = Value::object();
+        entry.set("command", Value::str(items[i].command));
+        entry.set("result", sub.result);
+        results.push(std::move(entry));
+    }
+    if (ctx.simulate) {
+        restore(preSnap);
+        undoStack_ = preUndo; redoStack_ = preRedo;
+        stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
+        hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
+        allowedDirs_ = preAllowed;
+        project_.filePath = preFilePath;
+    } else {
+        // Historial del lote = una sola entrada (el estado previo al lote).
+        undoStack_ = preUndo;
+        redoStack_ = preRedo;
+        if (anyMutating) {
+            undoStack_.push_back(preSnap);
+            if (undoStack_.size() > 100) undoStack_.erase(undoStack_.begin());
+            redoStack_.clear();
+            stateVersion_ = preVersion + 1;
+            afterMutation();
+        }
+    }
+    res.ok = true;
+    Value r = Value::object();
+    r.set("results", std::move(results));
+    r.set("count", Value::integer(static_cast<int64_t>(items.size())));
+    if (ctx.simulate) r.set("simulated", Value::boolean(true));
+    res.result = std::move(r);
+    return res;
+}
+
+Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Value& params, const CallContext& ctx) {
+    const CommandSpec* spec = findSpec(name);
+    if (!spec) return errOut("UNSUPPORTED", "comando no disponible: " + name);
+    if (auto e = checkUnknown(params, *spec)) return errOut(*e);
+    Project& p = project_;
+    Error err;
+
+    auto needTrack = [&](int64_t tid, Track*& out) -> std::optional<Outcome> {
+        out = p.findTrack(tid);
+        if (!out) return errOut("NOT_FOUND", "pista no encontrada", "trackId");
+        return std::nullopt;
+    };
+
+    if (name == "system.info") {
+        Value j = Value::object();
+        j.set("app", Value::str("AI-Native DAW"));
+        j.set("phase", Value::integer(1));
+        j.set("stateVersion", Value::integer(stateVersion_));
+        j.set("projectName", Value::str(p.name));
+        j.set("trackCount", Value::integer(static_cast<int64_t>(p.tracks.size())));
+        j.set("tempoBpm", Value::number(p.tempoBpm));
+        j.set("undoDepth", Value::integer(static_cast<int64_t>(undoStack_.size())));
+        j.set("redoDepth", Value::integer(static_cast<int64_t>(redoStack_.size())));
+        std::string dev;
+        if (transport.deviceName) dev = transport.deviceName();
+        j.set("audioDevice", Value::str(dev));
+        j.set("audioEngineAttached", Value::boolean(static_cast<bool>(transport.play)));
+        j.set("formatVersion", Value::integer(kFormatVersion));
+        j.set("projectPath", Value::str(p.filePath));
+        return okOut(std::move(j));
+    }
+    if (name == "system.capabilities") {
+        auto parsed = json::parse(capabilitiesJson(*this));
+        return okOut(parsed.value ? *parsed.value : Value::null());
+    }
+    if (name == "project.get") {
+        return okOut(projectToJson(p));
+    }
+    if (name == "project.create") {
+        if (!p.tracks.empty() && !ctx.confirm)
+            return errOut("CONFIRMATION_REQUIRED", "sustituir un proyecto con pistas exige confirm:true");
+        std::string pname = "Untitled";
+        double bpm = 120.0;
+        if (auto e = optStr(params, "name", pname)) return errOut(*e);
+        if (auto e = optNum(params, "tempoBpm", bpm)) return errOut(*e);
+        if (!rangeCheckNum(bpm, 20, 300, "tempoBpm", err)) return errOut(err);
+        Project np;
+        np.id = 1; np.nextId = 2; np.name = pname; np.tempoBpm = bpm;
+        p = np;
+        undoStack_.clear(); redoStack_.clear();
+        logicalPositionTick_ = 0;
+        hasLastRender_ = false; lastRenderStats_ = Value::null();
+        Value j = Value::object();
+        j.set("project", projectToJson(p));
+        return okOut(std::move(j));
+    }
+    if (name == "project.save") {
+        std::string path;
+        if (auto e = reqStr(params, "path", path)) return errOut(*e);
+        bool pretty = false;
+        if (auto e = optBool(params, "pretty", pretty)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(path, canon))
+            return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        std::string content = json::stringify(projectDocumentToJson(p), pretty);
+        if (!ctx.simulate) {
+            std::string werr;
+            if (!writeTextAtomic(canon, content, werr)) return errOut("IO_ERROR", werr, "path");
+            p.filePath = canon;
+            allowDir(fs::path(canon).parent_path().string());
+        }
+        Value j = Value::object();
+        j.set("path", Value::str(canon));
+        j.set("bytes", Value::integer(static_cast<int64_t>(content.size())));
+        return okOut(std::move(j));
+    }
+    if (name == "project.load" || name == "project.load_backup") {
+        std::string path;
+        if (auto e = reqStr(params, "path", path)) return errOut(*e);
+        if (name == "project.load_backup") path += ".bak";
+        if (!p.tracks.empty() && !ctx.confirm)
+            return errOut("CONFIRMATION_REQUIRED", "sustituir el proyecto actual exige confirm:true");
+        std::string canon;
+        if (!pathAllowed(path, canon))
+            return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        std::string content;
+        std::string rerr;
+        if (!readTextFile(canon, content, rerr)) return errOut("IO_ERROR", rerr, "path");
+        auto parsed = json::parse(content);
+        if (!parsed.value) return errOut("PARSE_ERROR", "JSON inválido: " + parsed.error);
+        Project loaded;
+        if (auto e = projectFromDocumentJson(*parsed.value, loaded)) return errOut(*e);
+        loaded.filePath = canon;
+        p = std::move(loaded);
+        if (!ctx.simulate) {
+            undoStack_.clear(); redoStack_.clear();
+            logicalPositionTick_ = 0;
+            allowDir(fs::path(canon).parent_path().string());
+        }
+        return okOut(projectToJson(p));
+    }
+    if (name == "track.list") {
+        Value arr = Value::array();
+        for (const auto& t : p.tracks) arr.push(trackSummaryJson(t));
+        return okOut(arr);
+    }
+    if (name == "track.get") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        // JSON completo de la pista (reutiliza el serializador de proyecto).
+        Value pj = projectToJson(p);
+        const Value* tracks = pj.find("tracks");
+        for (const auto& tj : tracks->asArray()) if (tj.find("id")->asInt() == tid) return okOut(tj);
+        return errOut("NOT_FOUND", "pista no encontrada", "trackId");
+    }
+    if (name == "track.create") {
+        std::string kindStr;
+        if (auto e = reqStr(params, "kind", kindStr)) return errOut(*e);
+        auto kind = parseTrackKind(kindStr);
+        if (!kind) return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser audio|midi|bus", "kind");
+        std::string tname;
+        double gainDb = 0.0, pan = 0.0;
+        if (auto e = optStr(params, "name", tname)) return errOut(*e);
+        if (auto e = optNum(params, "gainDb", gainDb)) return errOut(*e);
+        if (auto e = optNum(params, "pan", pan)) return errOut(*e);
+        if (!rangeCheckNum(gainDb, -60, 24, "gainDb", err)) return errOut(err);
+        if (!rangeCheckNum(pan, -1, 1, "pan", err)) return errOut(err);
+        if (tname.empty()) tname = "Track " + std::to_string(p.tracks.size() + 1);
+        if (tname.size() > 128) return errOut("VALIDATION_OUT_OF_RANGE", "name demasiado largo", "name");
+        Track t;
+        t.id = p.allocId();
+        t.kind = *kind;
+        t.name = tname;
+        t.gainDb = gainDb;
+        t.pan = pan;
+        if (*kind == TrackKind::Midi) t.instrument = InstrumentRef{};
+        p.tracks.push_back(std::move(t));
+        return okOut(trackSummaryJson(p.tracks.back()));
+    }
+    if (name == "track.update") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        std::string vname, vcolor;
+        double vgain = 0, vpan = 0;
+        bool vmute = false, vsolo = false;
+        if (auto e = optStr(params, "name", vname)) return errOut(*e);
+        if (!vname.empty()) {
+            if (vname.size() > 128) return errOut("VALIDATION_OUT_OF_RANGE", "name demasiado largo", "name");
+            t->name = vname;
+        }
+        if (params.has("gainDb")) {
+            if (auto e = optNum(params, "gainDb", vgain)) return errOut(*e);
+            if (!rangeCheckNum(vgain, -60, 24, "gainDb", err)) return errOut(err);
+            t->gainDb = vgain;
+        }
+        if (params.has("pan")) {
+            if (auto e = optNum(params, "pan", vpan)) return errOut(*e);
+            if (!rangeCheckNum(vpan, -1, 1, "pan", err)) return errOut(err);
+            t->pan = vpan;
+        }
+        if (params.has("mute")) { if (auto e = optBool(params, "mute", vmute)) return errOut(*e); t->mute = vmute; }
+        if (params.has("solo")) { if (auto e = optBool(params, "solo", vsolo)) return errOut(*e); t->solo = vsolo; }
+        if (auto e = optStr(params, "color", vcolor)) return errOut(*e);
+        if (params.has("color")) t->color = vcolor;
+        return okOut(trackSummaryJson(*t));
+    }
+    if (name == "track.delete") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        for (size_t i = 0; i < p.tracks.size(); ++i) {
+            if (p.tracks[i].id == tid) {
+                p.tracks.erase(p.tracks.begin() + static_cast<long>(i));
+                Value j = Value::object();
+                j.set("deletedTrackId", Value::integer(tid));
+                return okOut(std::move(j));
+            }
+        }
+        return errOut("NOT_FOUND", "pista no encontrada", "trackId");
+    }
+    if (name == "track.duplicate") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* src = nullptr;
+        if (auto o = needTrack(tid, src)) return *o;
+        Track copy = *src;
+        copy.id = p.allocId();
+        copy.name = src->name + " copia";
+        for (auto& c : copy.midiClips) {
+            c.id = p.allocId();
+            for (auto& n : c.notes) n.id = p.allocId();
+        }
+        for (auto& c : copy.audioClips) c.id = p.allocId();
+        p.tracks.push_back(std::move(copy));
+        return okOut(trackSummaryJson(p.tracks.back()));
+    }
+    if (name == "midi.create_clip" || name == "midi.list_clips" || name == "midi.get_clip" ||
+        name == "midi.add_note" || name == "midi.update_note" || name == "midi.delete_note" ||
+        name == "midi.clear_clip") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        auto clipJson = [](const MidiClip& c) {
+            Value cj = Value::object();
+            cj.set("id", Value::integer(c.id));
+            cj.set("name", Value::str(c.name));
+            cj.set("startTick", Value::integer(c.startTick));
+            cj.set("lengthTicks", Value::integer(c.lengthTicks));
+            Value notes = Value::array();
+            for (const auto& n : c.notes) {
+                Value nj = Value::object();
+                nj.set("id", Value::integer(n.id));
+                nj.set("pitch", Value::integer(n.pitch));
+                nj.set("startTick", Value::integer(n.startTick));
+                nj.set("lengthTicks", Value::integer(n.lengthTicks));
+                nj.set("velocity", Value::integer(n.velocity));
+                nj.set("channel", Value::integer(n.channel));
+                notes.push(std::move(nj));
+            }
+            cj.set("notes", std::move(notes));
+            return cj;
+        };
+        if (name == "midi.create_clip") {
+            if (t->kind != TrackKind::Midi) return errOut("CONFLICT", "los clips MIDI requieren pista midi", "trackId");
+            std::string cname = "Clip MIDI";
+            int64_t start = 0, len = 3840;
+            if (auto e = optStr(params, "name", cname)) return errOut(*e);
+            if (auto e = optInt(params, "startTick", start)) return errOut(*e);
+            if (auto e = optInt(params, "lengthTicks", len)) return errOut(*e);
+            if (!rangeCheckInt(start, 0, INT64_MAX / 2, "startTick", err)) return errOut(err);
+            if (!rangeCheckInt(len, 1, INT64_MAX / 2, "lengthTicks", err)) return errOut(err);
+            MidiClip c;
+            c.id = p.allocId(); c.name = cname; c.startTick = start; c.lengthTicks = len;
+            t->midiClips.push_back(std::move(c));
+            return okOut(clipJson(t->midiClips.back()));
+        }
+        if (name == "midi.list_clips") {
+            Value arr = Value::array();
+            for (const auto& mc : t->midiClips) { Value cj = clipJson(mc); cj.set("notes", Value::null()); arr.push(std::move(cj)); }
+            return okOut(arr);
+        }
+        int64_t cid = 0;
+        if (auto e = reqInt(params, "clipId", cid, *spec)) return errOut(*e);
+        MidiClip* c = p.findMidiClip(*t, cid);
+        if (!c) return errOut("NOT_FOUND", "clip MIDI no encontrado", "clipId");
+        if (name == "midi.get_clip") return okOut(clipJson(*c));
+        if (name == "midi.clear_clip") {
+            c->notes.clear();
+            return okOut(clipJson(*c));
+        }
+        if (name == "midi.delete_note") {
+            int64_t nid = 0;
+            if (auto e = reqInt(params, "noteId", nid, *spec)) return errOut(*e);
+            for (size_t i = 0; i < c->notes.size(); ++i) {
+                if (c->notes[i].id == nid) {
+                    c->notes.erase(c->notes.begin() + static_cast<long>(i));
+                    Value j = Value::object();
+                    j.set("deletedNoteId", Value::integer(nid));
+                    return okOut(std::move(j));
+                }
+            }
+            return errOut("NOT_FOUND", "nota no encontrada", "noteId");
+        }
+        if (name == "midi.add_note") {
+            int64_t pitch = 0, start = 0, len = 0, vel = 100, chn = 0;
+            if (auto e = reqInt(params, "pitch", pitch, *spec)) return errOut(*e);
+            if (auto e = reqInt(params, "startTick", start, *spec)) return errOut(*e);
+            if (auto e = reqInt(params, "lengthTicks", len, *spec)) return errOut(*e);
+            if (auto e = optInt(params, "velocity", vel)) return errOut(*e);
+            if (auto e = optInt(params, "channel", chn)) return errOut(*e);
+            MidiNote n;
+            n.id = p.allocId();
+            n.pitch = static_cast<int>(pitch);
+            n.startTick = start;
+            n.lengthTicks = len;
+            n.velocity = static_cast<int>(vel);
+            n.channel = static_cast<int>(chn);
+            if (auto v = validate(n, c->lengthTicks)) return errOut(*v);
+            c->notes.push_back(n);
+            return okOut(clipJson(*c));
+        }
+        // midi.update_note
+        {
+            int64_t nid = 0;
+            if (auto e = reqInt(params, "noteId", nid, *spec)) return errOut(*e);
+            MidiNote* found = nullptr;
+            for (auto& n : c->notes) if (n.id == nid) found = &n;
+            if (!found) return errOut("NOT_FOUND", "nota no encontrada", "noteId");
+            int64_t v = 0;
+            if (params.has("pitch")) { if (auto e = optInt(params, "pitch", v)) return errOut(*e); found->pitch = static_cast<int>(v); }
+            if (params.has("startTick")) { if (auto e = optInt(params, "startTick", v)) return errOut(*e); found->startTick = v; }
+            if (params.has("lengthTicks")) { if (auto e = optInt(params, "lengthTicks", v)) return errOut(*e); found->lengthTicks = v; }
+            if (params.has("velocity")) { if (auto e = optInt(params, "velocity", v)) return errOut(*e); found->velocity = static_cast<int>(v); }
+            if (params.has("channel")) { if (auto e = optInt(params, "channel", v)) return errOut(*e); found->channel = static_cast<int>(v); }
+            if (auto ve = validate(*found, c->lengthTicks)) return errOut(*ve);
+            return okOut(clipJson(*c));
+        }
+    }
+    if (name == "audio.create_clip" || name == "audio.list_clips" || name == "audio.delete_clip") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        auto audioClipJson = [](const AudioClip& c) {
+            Value cj = Value::object();
+            cj.set("id", Value::integer(c.id));
+            cj.set("name", Value::str(c.name));
+            cj.set("startTick", Value::integer(c.startTick));
+            cj.set("lengthTicks", Value::integer(c.lengthTicks));
+            cj.set("sourcePath", Value::str(c.sourcePath));
+            cj.set("offsetTicks", Value::integer(c.offsetTicks));
+            return cj;
+        };
+        if (name == "audio.list_clips") {
+            Value arr = Value::array();
+            for (const auto& ac : t->audioClips) arr.push(audioClipJson(ac));
+            return okOut(arr);
+        }
+        if (name == "audio.delete_clip") {
+            int64_t cid = 0;
+            if (auto e = reqInt(params, "clipId", cid, *spec)) return errOut(*e);
+            for (size_t i = 0; i < t->audioClips.size(); ++i) {
+                if (t->audioClips[i].id == cid) {
+                    t->audioClips.erase(t->audioClips.begin() + static_cast<long>(i));
+                    Value j = Value::object();
+                    j.set("deletedClipId", Value::integer(cid));
+                    return okOut(std::move(j));
+                }
+            }
+            return errOut("NOT_FOUND", "clip de audio no encontrado", "clipId");
+        }
+        // audio.create_clip
+        if (t->kind == TrackKind::Bus) return errOut("CONFLICT", "un bus no contiene clips", "trackId");
+        std::string src;
+        if (auto e = reqStr(params, "sourcePath", src)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(src, canon))
+            return errOut("PERMISSION_DENIED", "sourcePath fuera de los directorios permitidos: " + src, "sourcePath");
+        audio::WavData wav;
+        std::string werr;
+        if (!audio::readWav(canon, wav, werr)) return errOut("IO_ERROR", werr, "sourcePath");
+        std::string cname;
+        int64_t start = 0, len = -1, off = 0;
+        if (auto e = optStr(params, "name", cname)) return errOut(*e);
+        if (cname.empty()) cname = fs::path(src).filename().string();
+        if (auto e = optInt(params, "startTick", start)) return errOut(*e);
+        if (auto e = optInt(params, "offsetTicks", off)) return errOut(*e);
+        if (auto e = optInt(params, "lengthTicks", len)) return errOut(*e);
+        if (len < 0) len = p.secondsToTicks(wav.durationSeconds());
+        if (len <= 0) return errOut("VALIDATION_OUT_OF_RANGE", "lengthTicks debe ser > 0 (archivo vacío?)", "lengthTicks");
+        AudioClip c;
+        c.id = p.allocId(); c.name = cname; c.startTick = start; c.lengthTicks = len;
+        // Se guarda la ruta tal cual la dio el cliente (relativa se resuelve
+        // contra la carpeta del proyecto al renderizar/reproducir).
+        c.sourcePath = src;
+        c.offsetTicks = off;
+        t->audioClips.push_back(std::move(c));
+        return okOut(audioClipJson(t->audioClips.back()));
+    }
+    if (name == "transport.get") {
+        Value j = Value::object();
+        bool playing = transport.isPlaying ? transport.isPlaying() : false;
+        int64_t pos = transport.positionTicks ? transport.positionTicks() : logicalPositionTick_;
+        j.set("playing", Value::boolean(playing));
+        j.set("positionTick", Value::integer(pos));
+        j.set("tempoBpm", Value::number(p.tempoBpm));
+        j.set("timeSignatureNumerator", Value::integer(p.timeSigNumerator));
+        j.set("timeSignatureDenominator", Value::integer(p.timeSigDenominator));
+        j.set("loopEndTick", Value::integer(p.loopEndTick));
+        j.set("projectEndTick", Value::integer(p.projectEndTick()));
+        j.set("sampleRate", Value::integer(transport.sampleRate ? transport.sampleRate() : p.sampleRate));
+        return okOut(std::move(j));
+    }
+    if (name == "transport.set_tempo") {
+        const Value* v = params.find("bpm");
+        if (!v) return errOut("VALIDATION_MISSING_FIELD", "falta bpm", "bpm");
+        if (!v->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "bpm debe ser número", "bpm");
+        double bpm = v->asDouble();
+        if (!rangeCheckNum(bpm, 20, 300, "bpm", err)) return errOut(err);
+        p.tempoBpm = bpm;
+        Value j = Value::object();
+        j.set("tempoBpm", Value::number(bpm));
+        return okOut(std::move(j));
+    }
+    if (name == "transport.set_position") {
+        int64_t tick = 0;
+        if (auto e = reqInt(params, "tick", tick, *spec)) return errOut(*e);
+        if (tick < 0) return errOut("VALIDATION_OUT_OF_RANGE", "tick negativo", "tick");
+        logicalPositionTick_ = tick;
+        if (transport.seekTicks) transport.seekTicks(tick);
+        Value j = Value::object();
+        j.set("positionTick", Value::integer(tick));
+        return okOut(std::move(j));
+    }
+    if (name == "transport.play") {
+        if (!transport.play)
+            return errOut("TRANSPORT_ERROR", "no hay motor de audio adjunto (sin dispositivo o en modo test)");
+        if (auto e = transport.play()) return errOut("TRANSPORT_ERROR", *e);
+        Value j = Value::object();
+        j.set("playing", Value::boolean(true));
+        return okOut(std::move(j));
+    }
+    if (name == "transport.stop") {
+        if (transport.stop) transport.stop();
+        Value j = Value::object();
+        j.set("playing", Value::boolean(false));
+        return okOut(std::move(j));
+    }
+    if (name == "mixer.get_channel") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        Value j = Value::object();
+        j.set("trackId", Value::integer(t->id));
+        j.set("name", Value::str(t->name));
+        j.set("gainDb", Value::number(t->gainDb));
+        j.set("gainLinear", Value::number(dbToGain(t->gainDb)));
+        j.set("pan", Value::number(t->pan));
+        j.set("mute", Value::boolean(t->mute));
+        j.set("solo", Value::boolean(t->solo));
+        return okOut(std::move(j));
+    }
+    if (name == "mixer.set_gain_db" || name == "mixer.set_pan" || name == "mixer.set_mute" || name == "mixer.set_solo") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        if (name == "mixer.set_gain_db") {
+            const Value* v = params.find("gainDb");
+            if (!v || !v->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "gainDb numérico requerido", "gainDb");
+            if (!rangeCheckNum(v->asDouble(), -60, 24, "gainDb", err)) return errOut(err);
+            t->gainDb = v->asDouble();
+        } else if (name == "mixer.set_pan") {
+            const Value* v = params.find("pan");
+            if (!v || !v->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "pan numérico requerido", "pan");
+            if (!rangeCheckNum(v->asDouble(), -1, 1, "pan", err)) return errOut(err);
+            t->pan = v->asDouble();
+        } else if (name == "mixer.set_mute") {
+            bool m = false;
+            if (auto e = optBool(params, "mute", m)) return errOut(*e);
+            if (!params.has("mute")) return errOut("VALIDATION_MISSING_FIELD", "falta mute", "mute");
+            t->mute = m;
+        } else {
+            bool s = false;
+            if (auto e = optBool(params, "solo", s)) return errOut(*e);
+            if (!params.has("solo")) return errOut("VALIDATION_MISSING_FIELD", "falta solo", "solo");
+            t->solo = s;
+        }
+        Value j = Value::object();
+        j.set("trackId", Value::integer(t->id));
+        j.set("gainDb", Value::number(t->gainDb));
+        j.set("pan", Value::number(t->pan));
+        j.set("mute", Value::boolean(t->mute));
+        j.set("solo", Value::boolean(t->solo));
+        return okOut(std::move(j));
+    }
+    if (name == "render.offline") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "render.offline exige además el permiso 'file' (ruta de salida)");
+        std::string outPath;
+        if (auto e = reqStr(params, "outputPath", outPath)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(outPath, canon))
+            return errOut("PERMISSION_DENIED", "outputPath fuera de los directorios permitidos: " + outPath, "outputPath");
+        audio::RenderOptions opt;
+        opt.sampleRate = p.sampleRate;
+        opt.channels = 2;
+        int64_t v64 = 0;
+        if (auto e = optInt(params, "sampleRate", v64)) return errOut(*e);
+        if (params.has("sampleRate")) {
+            if (!rangeCheckInt(v64, 8000, 384000, "sampleRate", err)) return errOut(err);
+            opt.sampleRate = static_cast<int>(v64);
+        }
+        int64_t startT = 0, endT = -1;
+        if (auto e = optInt(params, "startTick", startT)) return errOut(*e);
+        if (auto e = optInt(params, "endTick", endT)) return errOut(*e);
+        opt.startTick = startT;
+        opt.endTick = endT;
+        bool norm = false;
+        if (auto e = optBool(params, "normalize", norm)) return errOut(*e);
+        opt.normalize = norm;
+        std::string bd = "pcm16";
+        if (auto e = optStr(params, "bitDepth", bd)) return errOut(*e);
+        if (!audio::parseBitDepth(bd, opt.bitDepth))
+            return errOut("VALIDATION_OUT_OF_RANGE", "bitDepth debe ser pcm16|pcm24|float32", "bitDepth");
+        std::string baseDir = projectDirString();
+        audio::RenderResult rr = audio::renderProject(p, opt, baseDir);
+        if (!rr.ok) return errOut("IO_ERROR", "render: " + rr.error);
+        Value j = Value::object();
+        j.set("stats", statsToJson(rr.stats));
+        j.set("bitDepth", Value::str(audio::toString(opt.bitDepth)));
+        j.set("outputPath", Value::str(canon));
+        if (!ctx.simulate) {
+            std::string werr;
+            if (!audio::writeWav(canon, rr.samples.data(), rr.stats.frames, opt.channels, opt.sampleRate, opt.bitDepth, werr))
+                return errOut("IO_ERROR", werr, "outputPath");
+            hasLastRender_ = true;
+            lastRenderStats_ = statsToJson(rr.stats);
+            lastRenderStats_.set("outputPath", Value::str(canon));
+            lastRenderStats_.set("bitDepth", Value::str(audio::toString(opt.bitDepth)));
+        }
+        return okOut(std::move(j));
+    }
+    if (name == "analysis.project_summary") {
+        int64_t noteCount = 0, midiClips = 0, audioClips = 0;
+        for (const auto& t : p.tracks) {
+            midiClips += static_cast<int64_t>(t.midiClips.size());
+            audioClips += static_cast<int64_t>(t.audioClips.size());
+            for (const auto& c : t.midiClips) noteCount += static_cast<int64_t>(c.notes.size());
+        }
+        double secs = p.ticksToSeconds(p.projectEndTick());
+        Value j = Value::object();
+        j.set("trackCount", Value::integer(static_cast<int64_t>(p.tracks.size())));
+        j.set("midiClipCount", Value::integer(midiClips));
+        j.set("audioClipCount", Value::integer(audioClips));
+        j.set("noteCount", Value::integer(noteCount));
+        j.set("durationSeconds", Value::number(secs));
+        j.set("notesPerSecond", Value::number(secs > 0 ? static_cast<double>(noteCount) / secs : 0.0));
+        j.set("projectEndTick", Value::integer(p.projectEndTick()));
+        Value perTrack = Value::array();
+        for (const auto& t : p.tracks) {
+            Value pt = Value::object();
+            int64_t notes = 0;
+            for (const auto& c : t.midiClips) notes += static_cast<int64_t>(c.notes.size());
+            pt.set("trackId", Value::integer(t.id));
+            pt.set("name", Value::str(t.name));
+            pt.set("noteCount", Value::integer(notes));
+            pt.set("active", Value::boolean(notes > 0 || !t.audioClips.empty()));
+            pt.set("mute", Value::boolean(t.mute));
+            pt.set("solo", Value::boolean(t.solo));
+            perTrack.push(std::move(pt));
+        }
+        j.set("perTrack", std::move(perTrack));
+        return okOut(std::move(j));
+    }
+    if (name == "analysis.render_stats") {
+        if (!hasLastRender_) return errOut("INVALID_OPERATION", "aún no hay render en esta sesión");
+        return okOut(lastRenderStats_);
+    }
+    if (name == "history.list") {
+        Value j = Value::object();
+        j.set("undoDepth", Value::integer(static_cast<int64_t>(undoStack_.size())));
+        j.set("redoDepth", Value::integer(static_cast<int64_t>(redoStack_.size())));
+        j.set("stateVersion", Value::integer(stateVersion_));
+        return okOut(std::move(j));
+    }
+    if (name == "history.undo") {
+        if (undoStack_.empty()) return errOut("INVALID_OPERATION", "nada que deshacer");
+        Value cur = snapshot();
+        Value prev = undoStack_.back();
+        undoStack_.pop_back();
+        if (!restore(prev)) return errOut("INVALID_OPERATION", "snapshot de historial inválido");
+        redoStack_.push_back(std::move(cur));
+        Value j = Value::object();
+        j.set("undoDepth", Value::integer(static_cast<int64_t>(undoStack_.size())));
+        j.set("redoDepth", Value::integer(static_cast<int64_t>(redoStack_.size())));
+        return okOut(std::move(j));
+    }
+    if (name == "history.redo") {
+        if (redoStack_.empty()) return errOut("INVALID_OPERATION", "nada que rehacer");
+        Value cur = snapshot();
+        Value next = redoStack_.back();
+        redoStack_.pop_back();
+        if (!restore(next)) return errOut("INVALID_OPERATION", "snapshot de historial inválido");
+        undoStack_.push_back(std::move(cur));
+        Value j = Value::object();
+        j.set("undoDepth", Value::integer(static_cast<int64_t>(undoStack_.size())));
+        j.set("redoDepth", Value::integer(static_cast<int64_t>(redoStack_.size())));
+        return okOut(std::move(j));
+    }
+    // ---- Fase 2/4/7: automatización, sends, marcadores, regiones, grupos, clips, stems, análisis
+    auto laneJson = [](const AutomationLane& l) {
+        Value j = Value::object();
+        j.set("id", Value::integer(l.id));
+        j.set("trackId", Value::integer(l.trackId));
+        j.set("target", Value::str(l.target));
+        Value pts = Value::array();
+        for (const auto& pt : l.points) {
+            Value pj3 = Value::object();
+            pj3.set("id", Value::integer(pt.id));
+            pj3.set("tick", Value::integer(pt.tick));
+            pj3.set("value", Value::number(pt.value));
+            pj3.set("curve", Value::str(pt.curve));
+            pts.push(std::move(pj3));
+        }
+        j.set("points", std::move(pts));
+        return j;
+    };
+    auto findLane = [&](int64_t laneId) -> AutomationLane* {
+        for (auto& l : p.automationLanes) if (l.id == laneId) return &l;
+        return nullptr;
+    };
+    auto checkAutoValue = [&](const std::string& target, double v) -> std::optional<Outcome> {
+        if (target == "gainDb" && !(v >= -60.0 && v <= 24.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "valor gainDb fuera de -60..24", "value");
+        if (target == "pan" && !(v >= -1.0 && v <= 1.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "valor pan fuera de -1..1", "value");
+        return std::nullopt;
+    };
+
+    if (name == "automation.list") {
+        int64_t tid = -1;
+        if (auto e = optInt(params, "trackId", tid)) return errOut(*e);
+        Value arr = Value::array();
+        for (const auto& l : p.automationLanes) if (tid < 0 || l.trackId == tid) arr.push(laneJson(l));
+        return okOut(arr);
+    }
+    if (name == "automation.create") {
+        int64_t tid = 0;
+        std::string target;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        if (auto e = reqStr(params, "target", target)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        if (target != "gainDb" && target != "pan") return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser gainDb|pan", "target");
+        for (const auto& l : p.automationLanes)
+            if (l.trackId == tid && l.target == target)
+                return errOut("CONFLICT", "ya existe una lane para esta pista/target");
+        AutomationLane lane;
+        lane.id = p.allocId(); lane.trackId = tid; lane.target = target;
+        p.automationLanes.push_back(std::move(lane));
+        return okOut(laneJson(p.automationLanes.back()));
+    }
+    if (name == "automation.add_point" || name == "automation.update_point" ||
+        name == "automation.delete_point" || name == "automation.delete_lane") {
+        int64_t laneId = 0;
+        if (auto e = reqInt(params, "laneId", laneId, *spec)) return errOut(*e);
+        AutomationLane* lane = findLane(laneId);
+        if (!lane) return errOut("NOT_FOUND", "lane no encontrada", "laneId");
+        if (name == "automation.delete_lane") {
+            for (size_t i = 0; i < p.automationLanes.size(); ++i)
+                if (p.automationLanes[i].id == laneId) p.automationLanes.erase(p.automationLanes.begin() + static_cast<long>(i));
+            Value j = Value::object();
+            j.set("deletedLaneId", Value::integer(laneId));
+            return okOut(std::move(j));
+        }
+        if (name == "automation.add_point") {
+            int64_t tick = 0;
+            const Value* vv = params.find("value");
+            if (!vv || !vv->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "value numérico requerido", "value");
+            if (auto e = reqInt(params, "tick", tick, *spec)) return errOut(*e);
+            if (tick < 0) return errOut("VALIDATION_OUT_OF_RANGE", "tick negativo", "tick");
+            if (auto o = checkAutoValue(lane->target, vv->asDouble())) return *o;
+            std::string curve = "linear";
+            if (auto e = optStr(params, "curve", curve)) return errOut(*e);
+            if (curve != "linear" && curve != "smooth") return errOut("VALIDATION_OUT_OF_RANGE", "curve debe ser linear|smooth", "curve");
+            for (const auto& pt : lane->points)
+                if (pt.tick == tick) return errOut("CONFLICT", "ya hay un punto en ese tick", "tick");
+            AutomationPoint pt;
+            pt.id = p.allocId(); pt.tick = tick; pt.value = vv->asDouble(); pt.curve = curve;
+            auto it = std::lower_bound(lane->points.begin(), lane->points.end(), tick,
+                                       [](const AutomationPoint& a, int64_t t) { return a.tick < t; });
+            lane->points.insert(it, pt);
+            return okOut(laneJson(*lane));
+        }
+        int64_t pointId = 0;
+        if (auto e = reqInt(params, "pointId", pointId, *spec)) return errOut(*e);
+        AutomationPoint* found = nullptr;
+        for (auto& pt : lane->points) if (pt.id == pointId) found = &pt;
+        if (!found) return errOut("NOT_FOUND", "punto no encontrado", "pointId");
+        if (name == "automation.delete_point") {
+            lane->points.erase(std::remove_if(lane->points.begin(), lane->points.end(),
+                                              [&](const AutomationPoint& a) { return a.id == pointId; }),
+                               lane->points.end());
+            return okOut(laneJson(*lane));
+        }
+        // update_point
+        int64_t tick = found->tick;
+        if (auto e = optInt(params, "tick", tick)) return errOut(*e);
+        if (tick < 0) return errOut("VALIDATION_OUT_OF_RANGE", "tick negativo", "tick");
+        double val = found->value;
+        if (params.has("value")) {
+            const Value* vv = params.find("value");
+            if (!vv->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "value debe ser número", "value");
+            val = vv->asDouble();
+        }
+        if (auto o = checkAutoValue(lane->target, val)) return *o;
+        std::string curve = found->curve;
+        if (auto e = optStr(params, "curve", curve)) return errOut(*e);
+        if (curve != "linear" && curve != "smooth") return errOut("VALIDATION_OUT_OF_RANGE", "curve debe ser linear|smooth", "curve");
+        for (const auto& pt : lane->points)
+            if (pt.id != pointId && pt.tick == tick) return errOut("CONFLICT", "ya hay un punto en ese tick", "tick");
+        found->tick = tick; found->value = val; found->curve = curve;
+        std::sort(lane->points.begin(), lane->points.end(),
+                  [](const AutomationPoint& a, const AutomationPoint& b) { return a.tick < b.tick; });
+        return okOut(laneJson(*lane));
+    }
+    if (name == "mixer.create_send" || name == "mixer.list_sends" ||
+        name == "mixer.update_send" || name == "mixer.delete_send") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        auto sendsJson = [&](const Track& tr) {
+            Value arr = Value::array();
+            for (const auto& s : tr.sends) {
+                Value sj = Value::object();
+                sj.set("busTrackId", Value::integer(s.busTrackId));
+                sj.set("gainDb", Value::number(s.gainDb));
+                arr.push(std::move(sj));
+            }
+            return arr;
+        };
+        if (name == "mixer.list_sends") return okOut(sendsJson(*t));
+        int64_t busId = 0;
+        if (auto e = reqInt(params, "busTrackId", busId, *spec)) return errOut(*e);
+        if (name == "mixer.create_send") {
+            const Track* bus = p.findTrack(busId);
+            if (!bus) return errOut("NOT_FOUND", "bus no encontrado", "busTrackId");
+            if (bus->kind != TrackKind::Bus) return errOut("CONFLICT", "el destino de un send debe ser un bus", "busTrackId");
+            if (busId == tid) return errOut("CONFLICT", "una pista no puede enviarse a sí misma", "busTrackId");
+            for (const auto& s : t->sends) if (s.busTrackId == busId) return errOut("CONFLICT", "send duplicado a ese bus");
+            double gdb = 0.0;
+            if (auto e = optNum(params, "gainDb", gdb)) return errOut(*e);
+            if (!rangeCheckNum(gdb, -60, 12, "gainDb", err)) return errOut(err);
+            t->sends.push_back(SendRef{busId, gdb});
+            return okOut(sendsJson(*t));
+        }
+        SendRef* found = nullptr;
+        for (auto& s : t->sends) if (s.busTrackId == busId) found = &s;
+        if (!found) return errOut("NOT_FOUND", "send no encontrado", "busTrackId");
+        if (name == "mixer.update_send") {
+            const Value* vv = params.find("gainDb");
+            if (!vv || !vv->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "gainDb numérico requerido", "gainDb");
+            if (!rangeCheckNum(vv->asDouble(), -60, 12, "gainDb", err)) return errOut(err);
+            found->gainDb = vv->asDouble();
+            return okOut(sendsJson(*t));
+        }
+        t->sends.erase(std::remove_if(t->sends.begin(), t->sends.end(),
+                                      [&](const SendRef& s) { return s.busTrackId == busId; }),
+                       t->sends.end());
+        return okOut(sendsJson(*t));
+    }
+    if (name == "marker.create" || name == "marker.list" || name == "marker.delete") {
+        if (name == "marker.list") {
+            Value arr = Value::array();
+            for (const auto& m : p.markers) {
+                Value mj = Value::object();
+                mj.set("id", Value::integer(m.id));
+                mj.set("name", Value::str(m.name));
+                mj.set("tick", Value::integer(m.tick));
+                arr.push(std::move(mj));
+            }
+            return okOut(arr);
+        }
+        if (name == "marker.create") {
+            std::string mname;
+            int64_t tick = 0;
+            if (auto e = reqStr(params, "name", mname)) return errOut(*e);
+            if (auto e = reqInt(params, "tick", tick, *spec)) return errOut(*e);
+            if (tick < 0) return errOut("VALIDATION_OUT_OF_RANGE", "tick negativo", "tick");
+            Marker m; m.id = p.allocId(); m.name = mname; m.tick = tick;
+            p.markers.push_back(m);
+            Value j = Value::object();
+            j.set("id", Value::integer(m.id));
+            j.set("name", Value::str(m.name));
+            j.set("tick", Value::integer(m.tick));
+            return okOut(std::move(j));
+        }
+        int64_t mid = 0;
+        if (auto e = reqInt(params, "markerId", mid, *spec)) return errOut(*e);
+        for (size_t i = 0; i < p.markers.size(); ++i) {
+            if (p.markers[i].id == mid) {
+                p.markers.erase(p.markers.begin() + static_cast<long>(i));
+                Value j = Value::object();
+                j.set("deletedMarkerId", Value::integer(mid));
+                return okOut(std::move(j));
+            }
+        }
+        return errOut("NOT_FOUND", "marcador no encontrado", "markerId");
+    }
+    if (name == "region.create" || name == "region.list" || name == "region.delete") {
+        if (name == "region.list") {
+            Value arr = Value::array();
+            for (const auto& r : p.regions) {
+                Value rj = Value::object();
+                rj.set("id", Value::integer(r.id));
+                rj.set("name", Value::str(r.name));
+                rj.set("startTick", Value::integer(r.startTick));
+                rj.set("endTick", Value::integer(r.endTick));
+                arr.push(std::move(rj));
+            }
+            return okOut(arr);
+        }
+        if (name == "region.create") {
+            std::string rname;
+            int64_t st = 0, en = 0;
+            if (auto e = reqStr(params, "name", rname)) return errOut(*e);
+            if (auto e = reqInt(params, "startTick", st, *spec)) return errOut(*e);
+            if (auto e = reqInt(params, "endTick", en, *spec)) return errOut(*e);
+            if (st < 0 || en <= st) return errOut("VALIDATION_OUT_OF_RANGE", "región inválida (endTick debe ser > startTick)", "endTick");
+            Region r; r.id = p.allocId(); r.name = rname; r.startTick = st; r.endTick = en;
+            p.regions.push_back(r);
+            Value j = Value::object();
+            j.set("id", Value::integer(r.id));
+            j.set("name", Value::str(r.name));
+            j.set("startTick", Value::integer(st));
+            j.set("endTick", Value::integer(en));
+            return okOut(std::move(j));
+        }
+        int64_t rid = 0;
+        if (auto e = reqInt(params, "regionId", rid, *spec)) return errOut(*e);
+        for (size_t i = 0; i < p.regions.size(); ++i) {
+            if (p.regions[i].id == rid) {
+                p.regions.erase(p.regions.begin() + static_cast<long>(i));
+                Value j = Value::object();
+                j.set("deletedRegionId", Value::integer(rid));
+                return okOut(std::move(j));
+            }
+        }
+        return errOut("NOT_FOUND", "región no encontrada", "regionId");
+    }
+    if (name == "group.create" || name == "group.list" || name == "group.assign" || name == "group.delete") {
+        auto groupJson = [&](const TrackGroup& g) {
+            Value gj = Value::object();
+            gj.set("id", Value::integer(g.id));
+            gj.set("name", Value::str(g.name));
+            gj.set("color", Value::str(g.color));
+            Value tm = Value::array();
+            for (const auto& t : p.tracks) if (t.groupId == g.id) tm.push(Value::integer(t.id));
+            gj.set("trackIds", std::move(tm));
+            return gj;
+        };
+        if (name == "group.list") {
+            Value arr = Value::array();
+            for (const auto& g : p.groups) arr.push(groupJson(g));
+            return okOut(arr);
+        }
+        if (name == "group.create") {
+            std::string gname, color;
+            if (auto e = reqStr(params, "name", gname)) return errOut(*e);
+            if (auto e = optStr(params, "color", color)) return errOut(*e);
+            TrackGroup g; g.id = p.allocId(); g.name = gname; g.color = color;
+            p.groups.push_back(g);
+            return okOut(groupJson(p.groups.back()));
+        }
+        int64_t gid = 0;
+        if (auto e = reqInt(params, "groupId", gid, *spec)) return errOut(*e);
+        if (name == "group.assign") {
+            int64_t tid = 0;
+            if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+            Track* t = nullptr;
+            if (auto o = needTrack(tid, t)) return *o;
+            if (gid != 0) {
+                bool exists = false;
+                for (const auto& g : p.groups) if (g.id == gid) exists = true;
+                if (!exists) return errOut("NOT_FOUND", "grupo no encontrado", "groupId");
+            }
+            t->groupId = gid;
+            return okOut(trackSummaryJson(*t));
+        }
+        // group.delete
+        bool exists = false;
+        for (const auto& g : p.groups) if (g.id == gid) exists = true;
+        if (!exists) return errOut("NOT_FOUND", "grupo no encontrado", "groupId");
+        for (auto& t : p.tracks) if (t.groupId == gid) t.groupId = kInvalidId;
+        p.groups.erase(std::remove_if(p.groups.begin(), p.groups.end(),
+                                       [&](const TrackGroup& g) { return g.id == gid; }),
+                       p.groups.end());
+        Value j = Value::object();
+        j.set("deletedGroupId", Value::integer(gid));
+        return okOut(std::move(j));
+    }
+    if (name == "midi.quantize" || name == "midi.transpose" || name == "midi.scale_velocity") {
+        int64_t tid = 0, cid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        if (auto e = reqInt(params, "clipId", cid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        MidiClip* c = p.findMidiClip(*t, cid);
+        if (!c) return errOut("NOT_FOUND", "clip MIDI no encontrado", "clipId");
+        if (name == "midi.quantize") {
+            int64_t grid = 0, strength = 100;
+            if (auto e = reqInt(params, "gridTicks", grid, *spec)) return errOut(*e);
+            if (auto e = optInt(params, "strengthPercent", strength)) return errOut(*e);
+            if (grid <= 0) return errOut("VALIDATION_OUT_OF_RANGE", "gridTicks debe ser >0", "gridTicks");
+            if (!rangeCheckInt(strength, 0, 100, "strengthPercent", err)) return errOut(err);
+            for (auto& n : c->notes) {
+                double st = static_cast<double>(n.startTick);
+                double target = std::round(st / static_cast<double>(grid)) * static_cast<double>(grid);
+                n.startTick = static_cast<int64_t>(std::llround(st + (target - st) * strength / 100.0));
+            }
+        } else if (name == "midi.transpose") {
+            int64_t semi = 0;
+            if (auto e = reqInt(params, "semitones", semi, *spec)) return errOut(*e);
+            if (!rangeCheckInt(semi, -127, 127, "semitones", err)) return errOut(err);
+            for (auto& n : c->notes) n.pitch += static_cast<int>(semi);
+        } else {
+            int64_t factor = 0;
+            if (auto e = reqInt(params, "factorPercent", factor, *spec)) return errOut(*e);
+            if (!rangeCheckInt(factor, 1, 400, "factorPercent", err)) return errOut(err);
+            for (auto& n : c->notes) {
+                long v = std::lround(static_cast<double>(n.velocity) * factor / 100.0);
+                n.velocity = static_cast<int>(std::max(1L, std::min(127L, v)));
+            }
+        }
+        for (const auto& n : c->notes)
+            if (auto v = validate(n, c->lengthTicks)) return errOut(*v);
+        Value j = Value::object();
+        j.set("id", Value::integer(c->id));
+        j.set("noteCount", Value::integer(static_cast<int64_t>(c->notes.size())));
+        return okOut(std::move(j));
+    }
+    if (name == "clip.list" || name == "clip.move" || name == "clip.duplicate" ||
+        name == "clip.split" || name == "clip.delete") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        if (name == "clip.list") {
+            Value arr = Value::array();
+            for (const auto& c : t->midiClips) {
+                Value j = Value::object();
+                j.set("kind", Value::str("midi"));
+                j.set("id", Value::integer(c.id));
+                j.set("name", Value::str(c.name));
+                j.set("startTick", Value::integer(c.startTick));
+                j.set("lengthTicks", Value::integer(c.lengthTicks));
+                arr.push(std::move(j));
+            }
+            for (const auto& c : t->audioClips) {
+                Value j = Value::object();
+                j.set("kind", Value::str("audio"));
+                j.set("id", Value::integer(c.id));
+                j.set("name", Value::str(c.name));
+                j.set("startTick", Value::integer(c.startTick));
+                j.set("lengthTicks", Value::integer(c.lengthTicks));
+                arr.push(std::move(j));
+            }
+            return okOut(arr);
+        }
+        std::string kindStr;
+        if (auto e = reqStr(params, "kind", kindStr)) return errOut(*e);
+        int64_t cid = 0;
+        if (auto e = reqInt(params, "clipId", cid, *spec)) return errOut(*e);
+        if (name == "clip.delete") {
+            if (kindStr == "midi") {
+                for (size_t i = 0; i < t->midiClips.size(); ++i)
+                    if (t->midiClips[i].id == cid) {
+                        t->midiClips.erase(t->midiClips.begin() + static_cast<long>(i));
+                        Value j = Value::object(); j.set("deletedClipId", Value::integer(cid)); return okOut(std::move(j));
+                    }
+            } else if (kindStr == "audio") {
+                for (size_t i = 0; i < t->audioClips.size(); ++i)
+                    if (t->audioClips[i].id == cid) {
+                        t->audioClips.erase(t->audioClips.begin() + static_cast<long>(i));
+                        Value j = Value::object(); j.set("deletedClipId", Value::integer(cid)); return okOut(std::move(j));
+                    }
+            } else return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser midi|audio", "kind");
+            return errOut("NOT_FOUND", "clip no encontrado", "clipId");
+        }
+        if (kindStr == "midi") {
+            MidiClip* c = p.findMidiClip(*t, cid);
+            if (!c) return errOut("NOT_FOUND", "clip MIDI no encontrado", "clipId");
+            if (name == "clip.move") {
+                int64_t ns = 0;
+                if (auto e = reqInt(params, "newStartTick", ns, *spec)) return errOut(*e);
+                if (ns < 0) return errOut("VALIDATION_OUT_OF_RANGE", "newStartTick negativo", "newStartTick");
+                c->startTick = ns;
+                Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
+            }
+            if (name == "clip.duplicate") {
+                int64_t ns = c->endTick();
+                if (auto e = optInt(params, "newStartTick", ns)) return errOut(*e);
+                if (ns < 0) return errOut("VALIDATION_OUT_OF_RANGE", "newStartTick negativo", "newStartTick");
+                MidiClip copy = *c;
+                copy.id = p.allocId();
+                copy.startTick = ns;
+                for (auto& n : copy.notes) n.id = p.allocId();
+                t->midiClips.push_back(std::move(copy));
+                Value j = Value::object(); j.set("id", Value::integer(t->midiClips.back().id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
+            }
+            // clip.split (midi)
+            int64_t at = 0;
+            if (auto e = reqInt(params, "atTick", at, *spec)) return errOut(*e);
+            int64_t rel = at - c->startTick;
+            if (rel <= 0 || rel >= c->lengthTicks)
+                return errOut("CONFLICT", "el corte debe estar dentro del clip", "atTick");
+            MidiClip right;
+            right.id = p.allocId();
+            right.name = c->name + " (2)";
+            right.startTick = at;
+            right.lengthTicks = c->lengthTicks - rel;
+            for (auto& n : c->notes) {
+                if (n.startTick >= rel) {
+                    MidiNote rn = n;
+                    rn.id = p.allocId();
+                    rn.startTick = n.startTick - rel;
+                    right.notes.push_back(rn);
+                } else if (n.startTick + n.lengthTicks > rel) {
+                    n.lengthTicks = rel - n.startTick; // recorte en el corte
+                }
+            }
+            c->notes.erase(std::remove_if(c->notes.begin(), c->notes.end(),
+                                          [&](const MidiNote& n) { return n.startTick >= rel; }),
+                           c->notes.end());
+            c->lengthTicks = rel;
+            int64_t rightId = right.id;
+            t->midiClips.push_back(std::move(right));
+            Value j = Value::object();
+            j.set("leftId", Value::integer(cid));
+            j.set("rightId", Value::integer(rightId));
+            j.set("atTick", Value::integer(at));
+            return okOut(std::move(j));
+        }
+        if (kindStr == "audio") {
+            AudioClip* c = p.findAudioClip(*t, cid);
+            if (!c) return errOut("NOT_FOUND", "clip de audio no encontrado", "clipId");
+            if (name == "clip.move") {
+                int64_t ns = 0;
+                if (auto e = reqInt(params, "newStartTick", ns, *spec)) return errOut(*e);
+                if (ns < 0) return errOut("VALIDATION_OUT_OF_RANGE", "newStartTick negativo", "newStartTick");
+                c->startTick = ns;
+                Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
+            }
+            if (name == "clip.duplicate") {
+                int64_t ns = c->endTick();
+                if (auto e = optInt(params, "newStartTick", ns)) return errOut(*e);
+                if (ns < 0) return errOut("VALIDATION_OUT_OF_RANGE", "newStartTick negativo", "newStartTick");
+                AudioClip copy = *c;
+                copy.id = p.allocId();
+                copy.startTick = ns;
+                t->audioClips.push_back(std::move(copy));
+                Value j = Value::object(); j.set("id", Value::integer(t->audioClips.back().id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
+            }
+            // clip.split (audio)
+            int64_t at = 0;
+            if (auto e = reqInt(params, "atTick", at, *spec)) return errOut(*e);
+            int64_t rel = at - c->startTick;
+            if (rel <= 0 || rel >= c->lengthTicks)
+                return errOut("CONFLICT", "el corte debe estar dentro del clip", "atTick");
+            AudioClip right = *c;
+            right.id = p.allocId();
+            right.name = c->name + " (2)";
+            right.startTick = at;
+            right.lengthTicks = c->lengthTicks - rel;
+            right.offsetTicks = c->offsetTicks + rel;
+            c->lengthTicks = rel;
+            int64_t rightId = right.id;
+            t->audioClips.push_back(std::move(right));
+            Value j = Value::object();
+            j.set("leftId", Value::integer(cid));
+            j.set("rightId", Value::integer(rightId));
+            return okOut(std::move(j));
+        }
+        return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser midi|audio", "kind");
+    }
+    if (name == "render.stems") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "render.stems exige además el permiso 'file'");
+        std::string dir;
+        if (auto e = reqStr(params, "directory", dir)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(dir, canon))
+            return errOut("PERMISSION_DENIED", "directory fuera de los directorios permitidos: " + dir, "directory");
+        std::error_code ec;
+        fs::create_directories(canon, ec);
+        if (ec) return errOut("IO_ERROR", "no se pudo crear el directorio: " + ec.message(), "directory");
+        audio::RenderOptions opt;
+        opt.sampleRate = p.sampleRate;
+        opt.channels = 2;
+        int64_t v64 = 0;
+        if (auto e = optInt(params, "sampleRate", v64)) return errOut(*e);
+        if (params.has("sampleRate")) {
+            if (!rangeCheckInt(v64, 8000, 384000, "sampleRate", err)) return errOut(err);
+            opt.sampleRate = static_cast<int>(v64);
+        }
+        bool norm = false;
+        if (auto e = optBool(params, "normalize", norm)) return errOut(*e);
+        opt.normalize = norm;
+        std::string bd = "pcm16";
+        if (auto e = optStr(params, "bitDepth", bd)) return errOut(*e);
+        if (!audio::parseBitDepth(bd, opt.bitDepth))
+            return errOut("VALIDATION_OUT_OF_RANGE", "bitDepth debe ser pcm16|pcm24|float32", "bitDepth");
+        auto sanitize = [](const std::string& s) {
+            std::string out;
+            for (char ch : s) {
+                if (ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+                    out.push_back('_');
+                else out.push_back(ch);
+            }
+            return out.empty() ? std::string("track") : out;
+        };
+        std::string baseDir = projectDirString();
+        Value files = Value::array();
+        for (const auto& t : p.tracks) {
+            if (t.kind == TrackKind::Bus) continue;
+            audio::RenderOptions o2 = opt;
+            o2.onlyTrackId = t.id;
+            audio::RenderResult rr = audio::renderProject(p, o2, baseDir);
+            if (!rr.ok) return errOut("IO_ERROR", "stem " + t.name + ": " + rr.error);
+            fs::path fp = fs::path(canon) / (sanitize(t.name) + ".wav");
+            Value entry = Value::object();
+            entry.set("trackId", Value::integer(t.id));
+            entry.set("path", Value::str(fp.string()));
+            entry.set("stats", statsToJson(rr.stats));
+            if (!ctx.simulate) {
+                std::string werr;
+                if (!audio::writeWav(fp.string(), rr.samples.data(), rr.stats.frames, 2, o2.sampleRate, o2.bitDepth, werr))
+                    return errOut("IO_ERROR", werr);
+            }
+            files.push(std::move(entry));
+        }
+        Value j = Value::object();
+        j.set("directory", Value::str(canon));
+        j.set("files", std::move(files));
+        return okOut(std::move(j));
+    }
+    if (name == "analysis.wav") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "analysis.wav exige además el permiso 'file'");
+        std::string path;
+        if (auto e = reqStr(params, "path", path)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(path, canon))
+            return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        audio::WavAnalysis a = audio::analyzeWav(canon);
+        if (!a.ok) return errOut("IO_ERROR", a.error, "path");
+        Value j = Value::object();
+        j.set("path", Value::str(canon));
+        j.set("sampleRate", Value::integer(a.sampleRate));
+        j.set("channels", Value::integer(a.channels));
+        j.set("frames", Value::integer(a.frames));
+        j.set("durationSeconds", Value::number(a.durationSeconds));
+        j.set("peak", Value::number(a.peak));
+        j.set("peakDbfs", Value::number(a.peakDbfs));
+        j.set("rms", Value::number(a.rms));
+        j.set("rmsDbfs", Value::number(a.rmsDbfs));
+        j.set("loudnessEstimateLufs", Value::number(a.loudnessEstimateLufs));
+        j.set("loudnessNote", Value::str("estimación no-gated sin ponderación K completa (no es BS.1770)"));
+        j.set("dominantFrequencyHz", Value::number(a.dominantFrequencyHz));
+        j.set("silenceRatio", Value::number(a.silenceRatio));
+        j.set("clippedSamples", Value::integer(a.clippedSamples));
+        return okOut(std::move(j));
+    }
+    // ---- Fase 3: Plugin Host (CLAP real; VST3 solo escaneo de índice)
+    auto pluginInfoJson = [](const daw::plugins::PluginInfo& info) {
+        Value j = Value::object();
+        j.set("path", Value::str(info.path));
+        j.set("format", Value::str("clap"));
+        j.set("pluginId", Value::str(info.pluginId));
+        j.set("name", Value::str(info.name));
+        j.set("vendor", Value::str(info.vendor));
+        j.set("version", Value::str(info.version));
+        j.set("description", Value::str(info.description));
+        Value feats = Value::array();
+        for (const auto& f : info.features) feats.push(Value::str(f));
+        j.set("features", std::move(feats));
+        j.set("inputPorts", Value::integer(info.inputPorts));
+        j.set("outputPorts", Value::integer(info.outputPorts));
+        j.set("inputChannels", Value::integer(info.inputChannels));
+        j.set("outputChannels", Value::integer(info.outputChannels));
+        Value ps = Value::array();
+        for (const auto& pp : info.params) {
+            Value pj3 = Value::object();
+            pj3.set("id", Value::integer(pp.id));
+            pj3.set("name", Value::str(pp.name));
+            pj3.set("minValue", Value::number(pp.minValue));
+            pj3.set("maxValue", Value::number(pp.maxValue));
+            pj3.set("defaultValue", Value::number(pp.defaultValue));
+            pj3.set("currentValue", Value::number(pp.currentValue));
+            pj3.set("automatable", Value::boolean(pp.automatable));
+            ps.push(std::move(pj3));
+        }
+        j.set("params", std::move(ps));
+        j.set("loadable", Value::boolean(true));
+        return j;
+    };
+
+    if (name == "plugin.scan") {
+        std::vector<std::string> dirs;
+        if (const Value* arr = params.find("directories")) {
+            if (!arr->isArray()) return errOut("VALIDATION_INVALID_TYPE", "directories debe ser array de rutas", "directories");
+            for (const auto& dv : arr->asArray()) {
+                if (!dv.isString()) return errOut("VALIDATION_INVALID_TYPE", "directories debe contener textos", "directories");
+                std::string canon;
+                if (!pathAllowed(dv.asString(), canon))
+                    return errOut("PERMISSION_DENIED", "directorio fuera de los permitidos: " + dv.asString(), "directories");
+                dirs.push_back(canon);
+            }
+        }
+        if (dirs.empty()) {
+            dirs = {"C:\\Program Files\\Common Files\\CLAP", "C:\\Program Files\\Common Files\\VST3",
+                    "C:\\Program Files\\VSTPlugins", projectDirString()};
+        }
+        Value results = Value::array();
+        for (const auto& dir : dirs) {
+            std::error_code ec;
+            if (!fs::exists(dir)) continue;
+            for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                std::string fname = it->path().filename().string();
+                auto endsWith = [&](const char* suf) {
+                    size_t n = std::strlen(suf);
+                    return fname.size() > n && fname.compare(fname.size() - n, n, suf) == 0;
+                };
+                if (endsWith(".clap")) {
+                    daw::plugins::PluginInfo info;
+                    std::string serr;
+                    Value entry = Value::object();
+                    entry.set("path", Value::str(it->path().string()));
+                    entry.set("format", Value::str("clap"));
+                    if (daw::plugins::scanClapPlugin(it->path().string(), info, serr)) {
+                        entry = pluginInfoJson(info);
+                    } else {
+                        entry.set("loadable", Value::boolean(false));
+                        entry.set("error", Value::str(serr));
+                    }
+                    results.push(std::move(entry));
+                } else if (endsWith(".vst3")) {
+                    Value entry = Value::object();
+                    entry.set("path", Value::str(it->path().string()));
+                    entry.set("format", Value::str("vst3"));
+                    entry.set("loadable", Value::boolean(false));
+                    entry.set("note", Value::str("indexado por archivo; host VST3 aún no integrado (no se cargan VST3 en esta fase)"));
+                    results.push(std::move(entry));
+                }
+            }
+        }
+        Value out = Value::object();
+        out.set("plugins", results);
+        out.set("count", Value::integer(static_cast<int64_t>(out.find("plugins")->asArray().size())));
+        if (!ctx.simulate) setPluginScan(out.find("plugins")->asArray().empty() ? Value::array() : *out.find("plugins"));
+        return okOut(std::move(out));
+    }
+    if (name == "plugin.list") {
+        if (!hasPluginScan_) return errOut("INVALID_OPERATION", "aún no se ha ejecutado plugin.scan en esta sesión");
+        return okOut(lastPluginScan_);
+    }
+    if (name == "instrument.set_clap" || name == "instrument.set_synth" ||
+        name == "instrument.get_params" || name == "instrument.set_param") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        if (name == "instrument.set_synth") {
+            std::string preset;
+            if (auto e = reqStr(params, "preset", preset)) return errOut(*e);
+            if (preset != "sine" && preset != "saw" && preset != "square")
+                return errOut("VALIDATION_OUT_OF_RANGE", "preset debe ser sine|saw|square", "preset");
+            InstrumentRef ref;
+            ref.kind = "builtin.synth";
+            ref.preset = preset;
+            t->instrument = ref;
+            Value j = Value::object();
+            j.set("trackId", Value::integer(tid));
+            j.set("kind", Value::str(ref.kind));
+            j.set("preset", Value::str(preset));
+            return okOut(std::move(j));
+        }
+        if (!t->instrument) {
+            if (name == "instrument.set_clap") {
+                // se crea abajo
+            } else {
+                return errOut("INVALID_OPERATION", "la pista no tiene instrumento asignado");
+            }
+        }
+        auto clapPathOf = [](const Track& tr) -> std::string {
+            if (tr.instrument && tr.instrument->kind.rfind("clap:", 0) == 0) return tr.instrument->kind.substr(5);
+            return "";
+        };
+        if (name == "instrument.set_clap") {
+            if (t->kind != TrackKind::Midi)
+                return errOut("CONFLICT", "un instrumento requiere una pista MIDI", "trackId");
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            std::string canon;
+            if (!pathAllowed(path, canon))
+                return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+            daw::plugins::PluginInfo info;
+            std::string serr;
+            if (!daw::plugins::scanClapPlugin(canon, info, serr))
+                return errOut("IO_ERROR", "el .clap no se pudo cargar/verificar: " + serr, "path");
+            InstrumentRef ref;
+            ref.kind = "clap:" + canon;
+            ref.preset = "";
+            t->instrument = ref;
+            return okOut(pluginInfoJson(info));
+        }
+        std::string cpath = clapPathOf(*t);
+        if (name == "instrument.get_params") {
+            if (cpath.empty()) {
+                Value j = Value::object();
+                j.set("kind", Value::str(t->instrument ? t->instrument->kind : ""));
+                Value presets = Value::array();
+                for (const char* pr : {"sine", "saw", "square"}) presets.push(Value::str(pr));
+                j.set("presets", std::move(presets));
+                j.set("currentPreset", Value::str(t->instrument ? t->instrument->preset : ""));
+                Value ps = Value::array();
+                j.set("params", std::move(ps));
+                return okOut(std::move(j));
+            }
+            daw::plugins::PluginInfo info;
+            std::string serr;
+            if (!daw::plugins::scanClapPlugin(cpath, info, serr))
+                return errOut("IO_ERROR", "no se pudo leer el plugin: " + serr);
+            // currentValue = valor guardado en el proyecto si existe.
+            for (auto& pp : info.params) {
+                for (const auto& kv : t->instrument->params)
+                    if (kv.first == pp.id) pp.currentValue = kv.second;
+            }
+            return okOut(pluginInfoJson(info));
+        }
+        // instrument.set_param
+        if (cpath.empty())
+            return errOut("UNSUPPORTED", "set_param solo aplica a instrumentos CLAP (el interno usa presets)");
+        int64_t pid = 0;
+        if (auto e = reqInt(params, "paramId", pid, *spec)) return errOut(*e);
+        const Value* vv = params.find("value");
+        if (!vv || !vv->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "value numérico requerido", "value");
+        daw::plugins::PluginInfo info;
+        std::string serr;
+        if (!daw::plugins::scanClapPlugin(cpath, info, serr))
+            return errOut("IO_ERROR", "no se pudo leer el plugin: " + serr);
+        bool found = false;
+        double lo = 0, hi = 0;
+        for (const auto& pp : info.params) {
+            if (pp.id == static_cast<uint32_t>(pid)) { found = true; lo = pp.minValue; hi = pp.maxValue; }
+        }
+        if (!found) return errOut("NOT_FOUND", "paramId no existe en este plugin", "paramId");
+        if (!rangeCheckNum(vv->asDouble(), lo, hi, "value", err)) return errOut(err);
+        bool replaced = false;
+        for (auto& kv : t->instrument->params) {
+            if (kv.first == static_cast<uint32_t>(pid)) { kv.second = vv->asDouble(); replaced = true; }
+        }
+        if (!replaced) t->instrument->params.push_back({static_cast<uint32_t>(pid), vv->asDouble()});
+        Value j = Value::object();
+        j.set("trackId", Value::integer(tid));
+        j.set("paramId", Value::integer(pid));
+        j.set("value", Value::number(vv->asDouble()));
+        return okOut(std::move(j));
+    }
+    if (name == "library.index") {
+        const Value* arr = params.find("directories");
+        if (!arr || !arr->isArray()) return errOut("VALIDATION_MISSING_FIELD", "directories (array) requerido", "directories");
+        Value entries = Value::array();
+        int64_t count = 0;
+        for (const auto& dv : arr->asArray()) {
+            if (!dv.isString()) return errOut("VALIDATION_INVALID_TYPE", "directories debe contener textos", "directories");
+            std::string canon;
+            if (!pathAllowed(dv.asString(), canon))
+                return errOut("PERMISSION_DENIED", "directorio fuera de los permitidos: " + dv.asString(), "directories");
+            std::error_code ec;
+            if (!fs::exists(canon)) continue;
+            for (auto it = fs::recursive_directory_iterator(canon, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (count >= 5000) break;
+                if (!it->is_regular_file(ec)) continue;
+                std::string fname = it->path().filename().string();
+                std::string low = fname;
+                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (low.size() < 4 || low.compare(low.size() - 4, 4, ".wav") != 0) continue;
+                audio::WavData w;
+                std::string werr;
+                Value entry = Value::object();
+                entry.set("path", Value::str(it->path().string()));
+                entry.set("name", Value::str(fname));
+                if (audio::readWav(it->path().string(), w, werr)) {
+                    entry.set("readable", Value::boolean(true));
+                    entry.set("sampleRate", Value::integer(w.sampleRate));
+                    entry.set("channels", Value::integer(w.channels));
+                    entry.set("frames", Value::integer(w.frames()));
+                    entry.set("durationSeconds", Value::number(w.durationSeconds()));
+                } else {
+                    entry.set("readable", Value::boolean(false));
+                    entry.set("error", Value::str(werr));
+                }
+                entries.push(std::move(entry));
+                ++count;
+            }
+            if (count >= 5000) break;
+        }
+        Value out = Value::object();
+        out.set("entries", entries);
+        out.set("count", Value::integer(count));
+        if (!ctx.simulate) setLibraryIndex(out.find("entries")->asArray().empty() ? Value::array() : *out.find("entries"));
+        return okOut(std::move(out));
+    }
+    if (name == "library.search") {
+        if (!hasLibraryIndex()) return errOut("INVALID_OPERATION", "aún no hay índice: ejecuta library.index primero");
+        std::string query;
+        if (auto e = reqStr(params, "query", query)) return errOut(*e);
+        std::string q = query;
+        for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        Value hits = Value::array();
+        for (const auto& e : lastLibrary_.asArray()) {
+            std::string nm = e.find("name")->asString();
+            std::string low = nm;
+            for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (q.empty() || low.find(q) != std::string::npos) hits.push(e);
+        }
+        return okOut(hits);
+    }
+    return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
+}
+
+} // namespace daw::core

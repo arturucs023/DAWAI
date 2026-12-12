@@ -1,0 +1,131 @@
+#pragma once
+// AI Control Layer (Fase 1): registro de herramientas + dispatcher único.
+// GUI, CLI, API local JSONL y MCP ejecutan exactamente estas operaciones.
+#include "audio/Render.hpp"
+#include "core/Project.hpp"
+#include "json/Json.hpp"
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace daw::core {
+
+struct ParamSpec {
+    std::string name;
+    std::string type; // string|integer|number|boolean|array|object
+    bool required = false;
+    std::string description;
+};
+
+struct CommandSpec {
+    std::string name;
+    std::string description;
+    std::string permission; // read|edit|delete|export|file
+    bool destructive = false;
+    bool mutating = true;
+    std::vector<ParamSpec> params;
+};
+
+struct CallContext {
+    std::vector<std::string> permissions;
+    bool confirm = false;
+    bool simulate = false;
+    bool hasPermission(const std::string& p) const {
+        for (const auto& x : permissions) if (x == p) return true;
+        return false;
+    }
+};
+
+struct ExecResult {
+    bool ok = false;
+    json::Value result = json::Value::null();
+    Error error;
+    int failedIndex = -1; // para lotes
+};
+
+struct BatchItem {
+    std::string command;
+    json::Value params = json::Value::object();
+};
+
+// Hooks hacia el motor de audio en vivo (los instala la aplicación; en tests
+// pueden quedar vacíos y transport.play devolverá TRANSPORT_ERROR honesto).
+struct TransportHooks {
+    std::function<std::optional<std::string>(const Project&)> publish; // error si falla
+    std::function<std::optional<std::string>()> play;
+    std::function<void()> stop;
+    std::function<bool()> isPlaying;
+    std::function<int64_t()> positionTicks;
+    std::function<void(int64_t)> seekTicks;
+    std::function<std::string()> deviceName;
+    std::function<int()> sampleRate;
+    std::function<std::vector<std::string>()> outputDevices;
+};
+
+struct CommandOutcome {
+    bool ok = false;
+    json::Value result = json::Value::null();
+    Error error;
+};
+
+class Dispatcher {
+public:
+    Dispatcher();
+
+    ExecResult execute(const std::string& command, const json::Value& params, const CallContext& ctx);
+    ExecResult executeBatch(const std::vector<BatchItem>& items, const CallContext& ctx);
+
+    const std::vector<CommandSpec>& specs() const { return specs_; }
+    const CommandSpec* findSpec(const std::string& name) const;
+
+    Project& project() { return project_; }
+    const Project& project() const { return project_; }
+    int64_t stateVersion() const { return stateVersion_; }
+    size_t undoDepth() const { return undoStack_.size(); }
+    size_t redoDepth() const { return redoStack_.size(); }
+
+    void allowDir(const std::string& path);
+    std::vector<std::string> allowedDirs() const { return allowedDirs_; }
+
+    TransportHooks transport;
+    bool hasLastRender() const { return hasLastRender_; }
+    const json::Value& lastRenderStats() const { return lastRenderStats_; }
+    bool hasPluginScan() const { return hasPluginScan_; }
+    const json::Value& lastPluginScan() const { return lastPluginScan_; }
+    void setPluginScan(json::Value v) { lastPluginScan_ = std::move(v); hasPluginScan_ = true; }
+    bool hasLibraryIndex() const { return hasLibrary_; }
+    const json::Value& libraryIndex() const { return lastLibrary_; }
+    void setLibraryIndex(json::Value v) { lastLibrary_ = std::move(v); hasLibrary_ = true; }
+
+private:
+    using Outcome = CommandOutcome;
+
+    json::Value snapshot() const;
+    bool restore(const json::Value& snap);
+    std::string projectDirString() const;
+    bool pathAllowed(const std::string& path, std::string& canonicalOut) const;
+    void afterMutation();
+
+    Outcome handle(const std::string& name, const json::Value& params, const CallContext& ctx);
+
+    Project project_;
+    int64_t stateVersion_ = 0;
+    int64_t logicalPositionTick_ = 0;
+    std::vector<json::Value> undoStack_;
+    std::vector<json::Value> redoStack_;
+    bool hasLastRender_ = false;
+    json::Value lastRenderStats_ = json::Value::null();
+    bool hasPluginScan_ = false;
+    json::Value lastPluginScan_ = json::Value::null();
+    bool hasLibrary_ = false;
+    json::Value lastLibrary_ = json::Value::null();
+    std::vector<std::string> allowedDirs_;
+    std::vector<CommandSpec> specs_;
+};
+
+json::Value specToInputSchema(const CommandSpec& spec);
+std::string capabilitiesJson(const Dispatcher& d);
+
+} // namespace daw::core

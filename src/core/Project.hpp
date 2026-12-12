@@ -1,0 +1,162 @@
+#pragma once
+// Project Engine (Fase 1): modelo centralizado, validación e (de)serialización.
+// Ver docs/03-project-format.md. Ninguna entidad se crea sin pasar validación.
+#include "json/Json.hpp"
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace daw::core {
+
+using Id = int64_t;
+inline constexpr Id kInvalidId = 0;
+inline constexpr int64_t kPpq = 960;
+inline constexpr int kFormatVersion = 2; // v1 se migra al cargar (ver VALIDATION)
+
+struct Error {
+    std::string code;
+    std::string message;
+    std::string field;
+    bool retryable = false;
+};
+
+inline Error validationError(const std::string& code, const std::string& msg, const std::string& field = "") {
+    return Error{code, msg, field, false};
+}
+
+enum class TrackKind { Audio, Midi, Bus };
+std::string toString(TrackKind k);
+std::optional<TrackKind> parseTrackKind(const std::string& s);
+
+struct MidiNote {
+    Id id = kInvalidId;
+    int pitch = 60;            // 0..127
+    int64_t startTick = 0;     // relativo al clip
+    int64_t lengthTicks = 1;   // > 0
+    int velocity = 100;        // 1..127
+    int channel = 0;           // 0..15
+};
+
+struct MidiClip {
+    Id id = kInvalidId;
+    std::string name;
+    int64_t startTick = 0;
+    int64_t lengthTicks = 3840;
+    std::vector<MidiNote> notes;
+    int64_t endTick() const { return startTick + lengthTicks; }
+};
+
+struct AudioClip {
+    Id id = kInvalidId;
+    std::string name;
+    int64_t startTick = 0;
+    int64_t lengthTicks = 1;
+    std::string sourcePath;
+    int64_t offsetTicks = 0;
+    int64_t endTick() const { return startTick + lengthTicks; }
+};
+
+struct InstrumentRef {
+    std::string kind = "builtin.synth"; // builtin.synth (Fase 1) | clap:<ruta .clap> (Fase 3)
+    std::string preset = "sine";        // sine | saw | square
+    std::string pluginStateBase64;      // estado opaco del plugin (Fase 3)
+    std::vector<std::pair<uint32_t, double>> params; // (paramId, valor) fijados por el usuario
+};
+
+struct SendRef {
+    Id busTrackId = kInvalidId;
+    double gainDb = 0.0; // -60..+12 (post-fader)
+};
+
+struct AutomationPoint {
+    Id id = kInvalidId;
+    int64_t tick = 0;
+    double value = 0.0;
+    std::string curve = "linear"; // linear | smooth
+};
+
+struct AutomationLane {
+    Id id = kInvalidId;
+    Id trackId = kInvalidId;
+    std::string target = "gainDb"; // gainDb | pan
+    std::vector<AutomationPoint> points;
+};
+
+struct Region {
+    Id id = kInvalidId;
+    std::string name;
+    int64_t startTick = 0;
+    int64_t endTick = 0;
+};
+
+struct TrackGroup {
+    Id id = kInvalidId;
+    std::string name;
+    std::string color;
+};
+
+struct Track {
+    Id id = kInvalidId;
+    TrackKind kind = TrackKind::Midi;
+    std::string name;
+    double gainDb = 0.0;   // -60..+24
+    double pan = 0.0;      // -1..1
+    bool mute = false;
+    bool solo = false;
+    std::string color;
+    std::optional<InstrumentRef> instrument;
+    Id groupId = kInvalidId; // 0 = sin grupo
+    std::vector<SendRef> sends;
+    std::vector<MidiClip> midiClips;
+    std::vector<AudioClip> audioClips;
+};
+
+struct Marker {
+    Id id = kInvalidId;
+    std::string name;
+    int64_t tick = 0;
+};
+
+struct Project {
+    Id id = 1;
+    std::string name = "Untitled";
+    Id nextId = 2;
+    double tempoBpm = 120.0;                    // 20..300
+    int timeSigNumerator = 4;
+    int timeSigDenominator = 4;
+    int sampleRate = 48000;                     // 8000..384000
+    int64_t loopEndTick = 0;                    // 0 = auto (fin del último clip)
+    std::vector<Track> tracks;
+    std::vector<Marker> markers;
+    std::vector<AutomationLane> automationLanes;
+    std::vector<Region> regions;
+    std::vector<TrackGroup> groups;
+    std::string filePath;                       // no serializado; asociación local
+
+    // Valor automatizado (o fallback) en un tick: interpola lineal/suave.
+    double automationValueAt(Id trackId, const std::string& target, int64_t tick, double fallback) const;
+
+    Id allocId() { return nextId++; }
+    Track* findTrack(Id id);
+    const Track* findTrack(Id id) const;
+    MidiClip* findMidiClip(Track& t, Id clipId);
+    AudioClip* findAudioClip(Track& t, Id clipId);
+    int64_t projectEndTick() const;
+    double ticksToSeconds(int64_t ticks) const;
+    int64_t secondsToTicks(double seconds) const;
+};
+
+// Devuelve nullopt si la entidad es válida.
+std::optional<Error> validate(const MidiNote& n, int64_t clipLengthTicks);
+std::optional<Error> validate(const Project& p);
+
+// Serialización exacta del formato v1 (docs/03).
+json::Value projectToJson(const Project& p);
+json::Value projectDocumentToJson(const Project& p); // {formatVersion, project}
+// En error devuelve código PARSE_ERROR/UNSUPPORTED y no toca `out`.
+std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& out);
+
+double dbToGain(double db);
+
+} // namespace daw::core

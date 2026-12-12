@@ -1,0 +1,573 @@
+#include "Project.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace daw::core {
+
+std::string toString(TrackKind k) {
+    switch (k) {
+        case TrackKind::Audio: return "audio";
+        case TrackKind::Midi: return "midi";
+        case TrackKind::Bus: return "bus";
+    }
+    return "midi";
+}
+
+std::optional<TrackKind> parseTrackKind(const std::string& s) {
+    if (s == "audio") return TrackKind::Audio;
+    if (s == "midi") return TrackKind::Midi;
+    if (s == "bus") return TrackKind::Bus;
+    return std::nullopt;
+}
+
+Track* Project::findTrack(Id id) {
+    for (auto& t : tracks) if (t.id == id) return &t;
+    return nullptr;
+}
+const Track* Project::findTrack(Id id) const {
+    for (const auto& t : tracks) if (t.id == id) return &t;
+    return nullptr;
+}
+MidiClip* Project::findMidiClip(Track& t, Id clipId) {
+    for (auto& c : t.midiClips) if (c.id == clipId) return &c;
+    return nullptr;
+}
+AudioClip* Project::findAudioClip(Track& t, Id clipId) {
+    for (auto& c : t.audioClips) if (c.id == clipId) return &c;
+    return nullptr;
+}
+
+int64_t Project::projectEndTick() const {
+    if (loopEndTick > 0) return loopEndTick;
+    int64_t end = 0;
+    for (const auto& t : tracks) {
+        for (const auto& c : t.midiClips) end = std::max(end, c.endTick());
+        for (const auto& c : t.audioClips) end = std::max(end, c.endTick());
+    }
+    return end;
+}
+
+double Project::ticksToSeconds(int64_t ticks) const {
+    // PPQ 960: negras = ticks/960; segundos por negra = 60/BPM.
+    return (static_cast<double>(ticks) / static_cast<double>(kPpq)) * (60.0 / tempoBpm);
+}
+int64_t Project::secondsToTicks(double seconds) const {
+    double ticks = (seconds * tempoBpm / 60.0) * static_cast<double>(kPpq);
+    return static_cast<int64_t>(std::llround(ticks));
+}
+
+double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
+
+double Project::automationValueAt(Id trackId, const std::string& target, int64_t tick, double fallback) const {
+    const AutomationLane* lane = nullptr;
+    for (const auto& l : automationLanes) {
+        if (l.trackId == trackId && l.target == target) { lane = &l; break; }
+    }
+    if (!lane || lane->points.empty()) return fallback;
+    const auto& pts = lane->points; // ordenados por tick (invariante de validación)
+    if (tick <= pts.front().tick) return pts.front().value;
+    if (tick >= pts.back().tick) return pts.back().value;
+    for (size_t i = 1; i < pts.size(); ++i) {
+        if (tick <= pts[i].tick) {
+            const auto& a = pts[i - 1];
+            const auto& b = pts[i];
+            double span = static_cast<double>(std::max<int64_t>(1, b.tick - a.tick));
+            double t = static_cast<double>(tick - a.tick) / span;
+            if (b.curve == "smooth" || a.curve == "smooth") t = t * t * (3.0 - 2.0 * t); // smoothstep
+            return a.value + (b.value - a.value) * t;
+        }
+    }
+    return pts.back().value;
+}
+
+std::optional<Error> validate(const MidiNote& n, int64_t clipLengthTicks) {
+    if (n.pitch < 0 || n.pitch > 127) return validationError("VALIDATION_OUT_OF_RANGE", "pitch fuera de 0..127", "pitch");
+    if (n.velocity < 1 || n.velocity > 127) return validationError("VALIDATION_OUT_OF_RANGE", "velocity fuera de 1..127", "velocity");
+    if (n.channel < 0 || n.channel > 15) return validationError("VALIDATION_OUT_OF_RANGE", "channel fuera de 0..15", "channel");
+    if (n.startTick < 0) return validationError("VALIDATION_OUT_OF_RANGE", "startTick negativo", "startTick");
+    if (n.lengthTicks <= 0) return validationError("VALIDATION_OUT_OF_RANGE", "lengthTicks debe ser > 0", "lengthTicks");
+    if (n.startTick + n.lengthTicks > clipLengthTicks)
+        return validationError("CONFLICT", "la nota excede la longitud del clip", "lengthTicks");
+    return std::nullopt;
+}
+
+std::optional<Error> validate(const Project& p) {
+    if (!(p.tempoBpm >= 20.0 && p.tempoBpm <= 300.0))
+        return validationError("VALIDATION_OUT_OF_RANGE", "tempoBpm fuera de 20..300", "tempoBpm");
+    if (p.timeSigNumerator < 1 || p.timeSigNumerator > 32 || p.timeSigDenominator < 1 || p.timeSigDenominator > 32)
+        return validationError("VALIDATION_OUT_OF_RANGE", "signatura fuera de rango", "timeSignature");
+    if (p.sampleRate < 8000 || p.sampleRate > 384000)
+        return validationError("VALIDATION_OUT_OF_RANGE", "sampleRate fuera de 8000..384000", "sampleRate");
+    if (p.name.empty() || p.name.size() > 256)
+        return validationError("VALIDATION_OUT_OF_RANGE", "nombre de proyecto inválido", "name");
+    for (const auto& t : p.tracks) {
+        if (t.name.empty() || t.name.size() > 128)
+            return validationError("VALIDATION_OUT_OF_RANGE", "nombre de pista inválido", "name");
+        if (!(t.gainDb >= -60.0 && t.gainDb <= 24.0))
+            return validationError("VALIDATION_OUT_OF_RANGE", "gainDb fuera de -60..24", "gainDb");
+        if (!(t.pan >= -1.0 && t.pan <= 1.0))
+            return validationError("VALIDATION_OUT_OF_RANGE", "pan fuera de -1..1", "pan");
+        for (const auto& c : t.midiClips) {
+            if (c.lengthTicks <= 0 || c.startTick < 0)
+                return validationError("VALIDATION_OUT_OF_RANGE", "clip MIDI inválido", "lengthTicks");
+            for (const auto& n : c.notes)
+                if (auto e = validate(n, c.lengthTicks)) return e;
+        }
+        for (const auto& c : t.audioClips) {
+            if (c.lengthTicks <= 0 || c.startTick < 0 || c.offsetTicks < 0 || c.sourcePath.empty())
+                return validationError("VALIDATION_OUT_OF_RANGE", "clip de audio inválido", "sourcePath");
+        }
+        for (const auto& s : t.sends) {
+            if (!(s.gainDb >= -60.0 && s.gainDb <= 12.0))
+                return validationError("VALIDATION_OUT_OF_RANGE", "ganancia de send fuera de -60..12", "gainDb");
+            const Track* bus = p.findTrack(s.busTrackId);
+            if (!bus || bus->kind != TrackKind::Bus)
+                return validationError("CONFLICT", "send hacia un bus inexistente o que no es bus", "busTrackId");
+        }
+        if (t.groupId != kInvalidId) {
+            bool exists = false;
+            for (const auto& g : p.groups) if (g.id == t.groupId) exists = true;
+            if (!exists) return validationError("CONFLICT", "grupo de pista inexistente", "groupId");
+        }
+    }
+    for (const auto& lane : p.automationLanes) {
+        if (!p.findTrack(lane.trackId))
+            return validationError("CONFLICT", "automatización hacia pista inexistente", "trackId");
+        if (lane.target != "gainDb" && lane.target != "pan")
+            return validationError("VALIDATION_OUT_OF_RANGE", "target de automatización no soportado: " + lane.target, "target");
+        int64_t prevTick = -1;
+        for (const auto& pt : lane.points) {
+            if (pt.tick < 0) return validationError("VALIDATION_OUT_OF_RANGE", "tick de automatización negativo", "tick");
+            if (pt.tick < prevTick)
+                return validationError("CONFLICT", "puntos de automatización desordenados", "tick");
+            prevTick = pt.tick;
+            if (pt.curve != "linear" && pt.curve != "smooth")
+                return validationError("VALIDATION_OUT_OF_RANGE", "curva no soportada: " + pt.curve, "curve");
+            if (lane.target == "gainDb" && !(pt.value >= -60.0 && pt.value <= 24.0))
+                return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -60..24", "value");
+            if (lane.target == "pan" && !(pt.value >= -1.0 && pt.value <= 1.0))
+                return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -1..1", "value");
+        }
+    }
+    for (const auto& r : p.regions) {
+        if (r.endTick <= r.startTick || r.startTick < 0)
+            return validationError("VALIDATION_OUT_OF_RANGE", "región inválida", "endTick");
+    }
+    return std::nullopt;
+}
+
+namespace {
+using json::Value;
+Value trackToJson(const Track& t) {
+    Value j = Value::object();
+    j.set("id", Value::integer(t.id));
+    j.set("kind", Value::str(toString(t.kind)));
+    j.set("name", Value::str(t.name));
+    j.set("gainDb", Value::number(t.gainDb));
+    j.set("pan", Value::number(t.pan));
+    j.set("mute", Value::boolean(t.mute));
+    j.set("solo", Value::boolean(t.solo));
+    j.set("color", Value::str(t.color));
+    if (t.instrument) {
+        Value ins = Value::object();
+        ins.set("kind", Value::str(t.instrument->kind));
+        ins.set("preset", Value::str(t.instrument->preset));
+        if (!t.instrument->pluginStateBase64.empty())
+            ins.set("pluginStateBase64", Value::str(t.instrument->pluginStateBase64));
+        if (!t.instrument->params.empty()) {
+            Value ps = Value::array();
+            for (const auto& kv : t.instrument->params) {
+                Value pj3 = Value::object();
+                pj3.set("id", Value::integer(kv.first));
+                pj3.set("value", Value::number(kv.second));
+                ps.push(std::move(pj3));
+            }
+            ins.set("params", std::move(ps));
+        }
+        j.set("instrument", std::move(ins));
+    } else {
+        j.set("instrument", Value::null());
+    }
+    j.set("groupId", Value::integer(t.groupId));
+    {
+        Value sends = Value::array();
+        for (const auto& s : t.sends) {
+            Value sj = Value::object();
+            sj.set("busTrackId", Value::integer(s.busTrackId));
+            sj.set("gainDb", Value::number(s.gainDb));
+            sends.push(std::move(sj));
+        }
+        j.set("sends", std::move(sends));
+    }
+    Value mcs = Value::array();
+    for (const auto& c : t.midiClips) {
+        Value cj = Value::object();
+        cj.set("id", Value::integer(c.id));
+        cj.set("name", Value::str(c.name));
+        cj.set("startTick", Value::integer(c.startTick));
+        cj.set("lengthTicks", Value::integer(c.lengthTicks));
+        Value notes = Value::array();
+        for (const auto& n : c.notes) {
+            Value nj = Value::object();
+            nj.set("id", Value::integer(n.id));
+            nj.set("pitch", Value::integer(n.pitch));
+            nj.set("startTick", Value::integer(n.startTick));
+            nj.set("lengthTicks", Value::integer(n.lengthTicks));
+            nj.set("velocity", Value::integer(n.velocity));
+            nj.set("channel", Value::integer(n.channel));
+            notes.push(std::move(nj));
+        }
+        cj.set("notes", std::move(notes));
+        mcs.push(std::move(cj));
+    }
+    j.set("midiClips", std::move(mcs));
+    Value acs = Value::array();
+    for (const auto& c : t.audioClips) {
+        Value cj = Value::object();
+        cj.set("id", Value::integer(c.id));
+        cj.set("name", Value::str(c.name));
+        cj.set("startTick", Value::integer(c.startTick));
+        cj.set("lengthTicks", Value::integer(c.lengthTicks));
+        cj.set("sourcePath", Value::str(c.sourcePath));
+        cj.set("offsetTicks", Value::integer(c.offsetTicks));
+        acs.push(std::move(cj));
+    }
+    j.set("audioClips", std::move(acs));
+    return j;
+}
+
+bool checkKeys(const Value& obj, const std::vector<std::string>& allowed, Error& err, const std::string& where) {
+    for (const auto& kv : obj.asObject()) {
+        if (std::find(allowed.begin(), allowed.end(), kv.first) == allowed.end()) {
+            err = validationError("PARSE_ERROR", "campo desconocido '" + kv.first + "' en " + where, kv.first);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool reqInt(const Value& obj, const char* key, int64_t& out, Error& err) {
+    const Value* v = obj.find(key);
+    if (!v) { err = validationError("VALIDATION_MISSING_FIELD", std::string("falta campo: ") + key, key); return false; }
+    if (v->type() != Value::Type::Int) { err = validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba entero: ") + key, key); return false; }
+    out = v->asInt();
+    return true;
+}
+bool optInt(const Value& obj, const char* key, int64_t& out, Error& err) {
+    const Value* v = obj.find(key);
+    if (!v) return true;
+    if (v->type() != Value::Type::Int) { err = validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba entero: ") + key, key); return false; }
+    out = v->asInt();
+    return true;
+}
+bool reqStr(const Value& obj, const char* key, std::string& out, Error& err) {
+    const Value* v = obj.find(key);
+    if (!v) { err = validationError("VALIDATION_MISSING_FIELD", std::string("falta campo: ") + key, key); return false; }
+    if (!v->isString()) { err = validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba texto: ") + key, key); return false; }
+    out = v->asString();
+    return true;
+}
+bool optStr(const Value& obj, const char* key, std::string& out, Error& err) {
+    const Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isString()) { err = validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba texto: ") + key, key); return false; }
+    out = v->asString();
+    return true;
+}
+bool reqNum(const Value& obj, const char* key, double& out, Error& err) {
+    const Value* v = obj.find(key);
+    if (!v) { err = validationError("VALIDATION_MISSING_FIELD", std::string("falta campo: ") + key, key); return false; }
+    if (!v->isNumber()) { err = validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba número: ") + key, key); return false; }
+    out = v->asDouble();
+    return true;
+}
+bool optNum(const Value& obj, const char* key, double& out, Error& err) {
+    const Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isNumber()) { err = validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba número: ") + key, key); return false; }
+    out = v->asDouble();
+    return true;
+}
+bool optBool(const Value& obj, const char* key, bool& out, Error& err) {
+    const Value* v = obj.find(key);
+    if (!v) return true;
+    if (!v->isBool()) { err = validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba booleano: ") + key, key); return false; }
+    out = v->asBool();
+    return true;
+}
+
+bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
+    if (!tj.isObject()) { err = validationError("PARSE_ERROR", "track no es objeto"); return false; }
+    if (!checkKeys(tj, {"id","kind","name","gainDb","pan","mute","solo","color","instrument","groupId","sends","midiClips","audioClips"}, err, "track")) return false;
+    int64_t id = 0; std::string kindStr, name, color;
+    if (!reqInt(tj, "id", id, err) || !reqStr(tj, "kind", kindStr, err) || !reqStr(tj, "name", name, err)) return false;
+    auto kind = parseTrackKind(kindStr);
+    if (!kind) { err = validationError("PARSE_ERROR", "kind de pista desconocido: " + kindStr, "kind"); return false; }
+    out.id = id; out.kind = *kind; out.name = name;
+    if (!optNum(tj, "gainDb", out.gainDb, err) || !optNum(tj, "pan", out.pan, err)) return false;
+    if (!optBool(tj, "mute", out.mute, err) || !optBool(tj, "solo", out.solo, err)) return false;
+    if (!optStr(tj, "color", color, err)) return false;
+    out.color = color;
+    const Value* ins = tj.find("instrument");
+    if (ins && !ins->isNull()) {
+        if (!ins->isObject()) { err = validationError("PARSE_ERROR", "instrument no es objeto", "instrument"); return false; }
+        InstrumentRef ref;
+        if (!reqStr(*ins, "kind", ref.kind, err) || !reqStr(*ins, "preset", ref.preset, err)) return false;
+        if (const Value* st = ins->find("pluginStateBase64"); st && st->isString()) ref.pluginStateBase64 = st->asString();
+        if (const Value* ps = ins->find("params"); ps && ps->isArray()) {
+            for (const auto& pj3 : ps->asArray()) {
+                const Value* pid = pj3.find("id");
+                const Value* pval = pj3.find("value");
+                if (pid && pval && pid->type() == Value::Type::Int && pval->isNumber())
+                    ref.params.push_back({static_cast<uint32_t>(pid->asInt()), pval->asDouble()});
+            }
+        }
+        out.instrument = ref;
+    }
+    {
+        int64_t gid = 0;
+        if (!optInt(tj, "groupId", gid, err)) return false;
+        out.groupId = gid;
+        const Value* sends = tj.find("sends");
+        if (sends) {
+            if (!sends->isArray()) { err = validationError("PARSE_ERROR", "sends no es array", "sends"); return false; }
+            for (const auto& sj : sends->asArray()) {
+                if (!checkKeys(sj, {"busTrackId","gainDb"}, err, "send")) return false;
+                SendRef s; int64_t btid = 0; double gdb = 0;
+                if (!reqInt(sj, "busTrackId", btid, err) || !reqNum(sj, "gainDb", gdb, err)) return false;
+                s.busTrackId = btid; s.gainDb = gdb;
+                out.sends.push_back(s);
+            }
+        }
+    }
+    const Value* mcs = tj.find("midiClips");
+    if (!mcs || !mcs->isArray()) { err = validationError("VALIDATION_MISSING_FIELD", "falta midiClips", "midiClips"); return false; }
+    for (const auto& cj : mcs->asArray()) {
+        if (!checkKeys(cj, {"id","name","startTick","lengthTicks","notes"}, err, "midiClip")) return false;
+        MidiClip c; int64_t cid = 0;
+        if (!reqInt(cj, "id", cid, err) || !reqStr(cj, "name", c.name, err) ||
+            !reqInt(cj, "startTick", c.startTick, err) || !reqInt(cj, "lengthTicks", c.lengthTicks, err)) return false;
+        c.id = cid;
+        const Value* notes = cj.find("notes");
+        if (!notes || !notes->isArray()) { err = validationError("VALIDATION_MISSING_FIELD", "falta notes", "notes"); return false; }
+        for (const auto& nj : notes->asArray()) {
+            if (!checkKeys(nj, {"id","pitch","startTick","lengthTicks","velocity","channel"}, err, "note")) return false;
+            MidiNote n; int64_t nid = 0, pitch = 0, vel = 100, ch = 0;
+            if (!reqInt(nj, "id", nid, err) || !reqInt(nj, "pitch", pitch, err) ||
+                !reqInt(nj, "startTick", n.startTick, err) || !reqInt(nj, "lengthTicks", n.lengthTicks, err)) return false;
+            if (!optInt(nj, "velocity", vel, err) || !optInt(nj, "channel", ch, err)) return false;
+            n.id = nid; n.pitch = static_cast<int>(pitch); n.velocity = static_cast<int>(vel); n.channel = static_cast<int>(ch);
+            c.notes.push_back(n);
+        }
+        out.midiClips.push_back(std::move(c));
+    }
+    const Value* acs = tj.find("audioClips");
+    if (!acs || !acs->isArray()) { err = validationError("VALIDATION_MISSING_FIELD", "falta audioClips", "audioClips"); return false; }
+    for (const auto& cj : acs->asArray()) {
+        if (!checkKeys(cj, {"id","name","startTick","lengthTicks","sourcePath","offsetTicks"}, err, "audioClip")) return false;
+        AudioClip c; int64_t cid = 0;
+        if (!reqInt(cj, "id", cid, err) || !reqStr(cj, "name", c.name, err) ||
+            !reqInt(cj, "startTick", c.startTick, err) || !reqInt(cj, "lengthTicks", c.lengthTicks, err) ||
+            !reqStr(cj, "sourcePath", c.sourcePath, err)) return false;
+        c.id = cid;
+        int64_t off = 0;
+        if (!optInt(cj, "offsetTicks", off, err)) return false;
+        c.offsetTicks = off;
+        out.audioClips.push_back(std::move(c));
+    }
+    (void)p;
+    return true;
+}
+} // namespace
+
+json::Value projectToJson(const Project& p) {
+    using namespace json;
+    Value j = Value::object();
+    j.set("id", Value::integer(p.id));
+    j.set("name", Value::str(p.name));
+    j.set("nextId", Value::integer(p.nextId));
+    j.set("tempoBpm", Value::number(p.tempoBpm));
+    Value ts = Value::object();
+    ts.set("numerator", Value::integer(p.timeSigNumerator));
+    ts.set("denominator", Value::integer(p.timeSigDenominator));
+    j.set("timeSignature", std::move(ts));
+    j.set("sampleRate", Value::integer(p.sampleRate));
+    j.set("ppq", Value::integer(kPpq));
+    j.set("loopEndTick", Value::integer(p.loopEndTick));
+    Value tracks = Value::array();
+    for (const auto& t : p.tracks) tracks.push(trackToJson(t));
+    j.set("tracks", std::move(tracks));
+    Value markers = Value::array();
+    for (const auto& m : p.markers) {
+        Value mj = Value::object();
+        mj.set("id", Value::integer(m.id));
+        mj.set("name", Value::str(m.name));
+        mj.set("tick", Value::integer(m.tick));
+        markers.push(std::move(mj));
+    }
+    j.set("markers", std::move(markers));
+    {
+        Value lanes = Value::array();
+        for (const auto& l : p.automationLanes) {
+            Value lj = Value::object();
+            lj.set("id", Value::integer(l.id));
+            lj.set("trackId", Value::integer(l.trackId));
+            lj.set("target", Value::str(l.target));
+            Value pts = Value::array();
+            for (const auto& pt : l.points) {
+                Value pj2 = Value::object();
+                pj2.set("id", Value::integer(pt.id));
+                pj2.set("tick", Value::integer(pt.tick));
+                pj2.set("value", Value::number(pt.value));
+                pj2.set("curve", Value::str(pt.curve));
+                pts.push(std::move(pj2));
+            }
+            lj.set("points", std::move(pts));
+            lanes.push(std::move(lj));
+        }
+        j.set("automationLanes", std::move(lanes));
+        Value regions = Value::array();
+        for (const auto& r : p.regions) {
+            Value rj = Value::object();
+            rj.set("id", Value::integer(r.id));
+            rj.set("name", Value::str(r.name));
+            rj.set("startTick", Value::integer(r.startTick));
+            rj.set("endTick", Value::integer(r.endTick));
+            regions.push(std::move(rj));
+        }
+        j.set("regions", std::move(regions));
+        Value groups = Value::array();
+        for (const auto& g : p.groups) {
+            Value gj = Value::object();
+            gj.set("id", Value::integer(g.id));
+            gj.set("name", Value::str(g.name));
+            gj.set("color", Value::str(g.color));
+            groups.push(std::move(gj));
+        }
+        j.set("groups", std::move(groups));
+    }
+    return j;
+}
+
+json::Value projectDocumentToJson(const Project& p) {
+    using namespace json;
+    Value doc = Value::object();
+    doc.set("formatVersion", Value::integer(kFormatVersion));
+    doc.set("project", projectToJson(p));
+    return doc;
+}
+
+std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& out) {
+    using namespace json;
+    Error err;
+    if (!doc.isObject()) return validationError("PARSE_ERROR", "documento de proyecto no es objeto");
+    if (!checkKeys(doc, {"formatVersion", "project"}, err, "documento")) return err;
+    const Value* ver = doc.find("formatVersion");
+    if (!ver || ver->type() != Value::Type::Int) return validationError("PARSE_ERROR", "falta formatVersion entero", "formatVersion");
+    if (ver->asInt() < 1 || ver->asInt() > kFormatVersion)
+        return validationError("UNSUPPORTED", "formatVersion no soportada: " + std::to_string(ver->asInt()), "formatVersion");
+    const Value* pj = doc.find("project");
+    if (!pj || !pj->isObject()) return validationError("PARSE_ERROR", "falta project", "project");
+    if (!checkKeys(*pj, {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","tracks","markers","automationLanes","regions","groups"}, err, "project")) return err;
+
+    Project tmp;
+    int64_t id = 0, nextId = 0, sr = 0, ppq = 0, loop = 0;
+    if (!reqInt(*pj, "id", id, err) || !reqInt(*pj, "nextId", nextId, err) ||
+        !reqStr(*pj, "name", tmp.name, err) || !reqInt(*pj, "sampleRate", sr, err) ||
+        !reqInt(*pj, "ppq", ppq, err)) return err;
+    tmp.id = id; tmp.nextId = nextId; tmp.sampleRate = static_cast<int>(sr);
+    if (ppq != kPpq) return validationError("UNSUPPORTED", "ppq distinto de 960 no soportado en v1", "ppq");
+    if (!reqNum(*pj, "tempoBpm", tmp.tempoBpm, err)) return err;
+    if (!optInt(*pj, "loopEndTick", loop, err)) return err;
+    tmp.loopEndTick = loop;
+    const Value* ts = pj->find("timeSignature");
+    if (!ts || !ts->isObject()) return validationError("VALIDATION_MISSING_FIELD", "falta timeSignature", "timeSignature");
+    int64_t num = 4, den = 4;
+    if (!reqInt(*ts, "numerator", num, err) || !reqInt(*ts, "denominator", den, err)) return err;
+    tmp.timeSigNumerator = static_cast<int>(num);
+    tmp.timeSigDenominator = static_cast<int>(den);
+
+    const Value* tracks = pj->find("tracks");
+    if (!tracks || !tracks->isArray()) return validationError("VALIDATION_MISSING_FIELD", "falta tracks", "tracks");
+    for (const auto& tj : tracks->asArray()) {
+        Track t;
+        if (!parseTrack(tj, tmp, t, err)) return err;
+        tmp.tracks.push_back(std::move(t));
+    }
+    const Value* markers = pj->find("markers");
+    if (markers) {
+        if (!markers->isArray()) return validationError("PARSE_ERROR", "markers no es array", "markers");
+        for (const auto& mj : markers->asArray()) {
+            if (!checkKeys(mj, {"id","name","tick"}, err, "marker")) return err;
+            Marker m; int64_t mid = 0;
+            if (!reqInt(mj, "id", mid, err) || !reqStr(mj, "name", m.name, err) || !reqInt(mj, "tick", m.tick, err)) return err;
+            m.id = mid;
+            tmp.markers.push_back(std::move(m));
+        }
+    }
+    // Campos v2 (ausentes en documentos v1: se migran a vacío).
+    if (const Value* lanes = pj->find("automationLanes")) {
+        if (!lanes->isArray()) return validationError("PARSE_ERROR", "automationLanes no es array", "automationLanes");
+        for (const auto& lj : lanes->asArray()) {
+            if (!checkKeys(lj, {"id","trackId","target","points"}, err, "automationLane")) return err;
+            AutomationLane lane; int64_t lid = 0, ltid = 0;
+            if (!reqInt(lj, "id", lid, err) || !reqInt(lj, "trackId", ltid, err) || !reqStr(lj, "target", lane.target, err)) return err;
+            lane.id = lid; lane.trackId = ltid;
+            const Value* pts = lj.find("points");
+            if (!pts || !pts->isArray()) return validationError("VALIDATION_MISSING_FIELD", "falta points", "points");
+            for (const auto& pj2 : pts->asArray()) {
+                if (!checkKeys(pj2, {"id","tick","value","curve"}, err, "automationPoint")) return err;
+                AutomationPoint pt; int64_t pid = 0, tick = 0;
+                if (!reqInt(pj2, "id", pid, err) || !reqInt(pj2, "tick", tick, err) || !reqNum(pj2, "value", pt.value, err)) return err;
+                pt.id = pid; pt.tick = tick;
+                std::string curve = "linear";
+                if (!optStr(pj2, "curve", curve, err)) return err;
+                pt.curve = curve;
+                lane.points.push_back(pt);
+            }
+            tmp.automationLanes.push_back(std::move(lane));
+        }
+    }
+    if (const Value* regions = pj->find("regions")) {
+        if (!regions->isArray()) return validationError("PARSE_ERROR", "regions no es array", "regions");
+        for (const auto& rj : regions->asArray()) {
+            if (!checkKeys(rj, {"id","name","startTick","endTick"}, err, "region")) return err;
+            Region r; int64_t rid = 0;
+            if (!reqInt(rj, "id", rid, err) || !reqStr(rj, "name", r.name, err) ||
+                !reqInt(rj, "startTick", r.startTick, err) || !reqInt(rj, "endTick", r.endTick, err)) return err;
+            r.id = rid;
+            tmp.regions.push_back(std::move(r));
+        }
+    }
+    if (const Value* groups = pj->find("groups")) {
+        if (!groups->isArray()) return validationError("PARSE_ERROR", "groups no es array", "groups");
+        for (const auto& gj : groups->asArray()) {
+            if (!checkKeys(gj, {"id","name","color"}, err, "group")) return err;
+            TrackGroup g; int64_t gid = 0;
+            if (!reqInt(gj, "id", gid, err) || !reqStr(gj, "name", g.name, err)) return err;
+            g.id = gid;
+            std::string color;
+            if (!optStr(gj, "color", color, err)) return err;
+            g.color = color;
+            tmp.groups.push_back(std::move(g));
+        }
+    }
+    if (auto v = validate(tmp)) return v;
+    // nextId debe ser mayor que todo id existente (integridad de referencias).
+    Id maxId = tmp.id;
+    auto see = [&](Id x) { maxId = std::max(maxId, x); };
+    for (const auto& t : tmp.tracks) {
+        see(t.id);
+        for (const auto& c : t.midiClips) { see(c.id); for (const auto& n : c.notes) see(n.id); }
+        for (const auto& c : t.audioClips) see(c.id);
+    }
+    for (const auto& m : tmp.markers) see(m.id);
+    for (const auto& g : tmp.groups) see(g.id);
+    for (const auto& r : tmp.regions) see(r.id);
+    for (const auto& l : tmp.automationLanes) { see(l.id); for (const auto& pt : l.points) see(pt.id); }
+    if (tmp.nextId <= maxId) return validationError("CONFLICT", "nextId no es mayor que los ids existentes", "nextId");
+    out = std::move(tmp);
+    return std::nullopt;
+}
+
+} // namespace daw::core
