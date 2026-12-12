@@ -52,16 +52,40 @@ $targets = @(
     @{ Src = @('src\main.cpp'); Out = 'build\daw.exe'; Extra = '' },
     @{ Src = @('tests\tests.cpp'); Out = 'build\daw_tests.exe'; Extra = '' },
     @{ Src = @('tests\clap_test_plugin.cpp'); Out = 'build\daw-test.clap'; LibOnly = $true },
-    @{ Src = @('src\gui_main.cpp'); Out = 'build\daw-gui.exe' }
+    @{ Src = @('src\gui_main.cpp'); Out = 'build\daw-gui.exe' },
+    @{ Src = @('tests\vst3_test_plugin.cpp'); Out = 'build\daw-test-vst.vst3'; LibOnly = $true; Sdk = $true }
 )
 
 $cmdPath = Join-Path $build 'build.cmd'
 $lines = @('@echo off', "call `"$vcvars`" >nul 2>&1", "cd /d `"$root`"")
 foreach ($t in $targets) {
     if ($t.LibOnly) {
-        $srcs = ($t.Src | ForEach-Object { Join-Path $root $_ }) -join ' '
+        $extraSrcs = @()
+        if ($t.Sdk) {
+            $sdkFiles = @(
+                'public.sdk\source\vst\vstaudioeffect.cpp','public.sdk\source\vst\vstbus.cpp',
+                'public.sdk\source\vst\vstcomponent.cpp','public.sdk\source\vst\vstcomponentbase.cpp',
+                'public.sdk\source\vst\vsteditcontroller.cpp','public.sdk\source\vst\vstinitiids.cpp',
+                'public.sdk\source\vst\vstnoteexpressiontypes.cpp','public.sdk\source\vst\vstparameters.cpp',
+                'public.sdk\source\vst\vstpresetfile.cpp','public.sdk\source\vst\vstrepresentation.cpp',
+                'public.sdk\source\common\commoniids.cpp','public.sdk\source\common\commonstringconvert.cpp',
+                'public.sdk\source\common\memorystream.cpp','public.sdk\source\common\openurl.cpp',
+                'public.sdk\source\common\pluginview.cpp',
+                'pluginterfaces\base\funknown.cpp','pluginterfaces\base\coreiids.cpp',
+                'pluginterfaces\base\ustring.cpp','pluginterfaces\base\conststringtable.cpp',
+                'public.sdk\source\common\readfile.cpp','public.sdk\source\common\systemclipboard_win32.cpp',
+                'public.sdk\source\common\threadchecker_win32.cpp',
+                'public.sdk\source\vst\utility\stringconvert.cpp','public.sdk\source\vst\utility\dataexchange.cpp',
+                'base\source\baseiids.cpp','base\source\fbuffer.cpp','base\source\fdebug.cpp',
+                'base\source\fdynlib.cpp','base\source\fobject.cpp','base\source\fstreamer.cpp',
+                'base\source\fstring.cpp','base\source\timer.cpp','base\source\updatehandler.cpp',
+                'base\thread\source\flock.cpp','base\thread\source\fcondition.cpp'
+            )
+            $extraSrcs = @($sdkFiles | ForEach-Object { Join-Path (Join-Path $root 'third_party\vst3sdk') $_ })
+        }
+        $srcs = (@($t.Src | ForEach-Object { Join-Path $root $_ }) + $extraSrcs) -join ' '
         $out = Join-Path $root $t.Out
-        $lines += "cl $commonFlags /LD /Fe:`"$out`" $srcs"
+        $lines += "cl $commonFlags /DNDEBUG /LD /Ithird_party\vst3sdk /Fe:`"$out`" $srcs user32.lib gdi32.lib shell32.lib ole32.lib"
     } else {
         $srcs = ($t.Src + $libSources) -join ' '
         $out = Join-Path $root $t.Out

@@ -33,6 +33,47 @@ target_link_libraries(daw PRIVATE dawlib)
 add_executable(daw-gui WIN32 src/gui_main.cpp)
 target_link_libraries(daw-gui PRIVATE dawlib comdlg32)
 
+set(VST3_SDK_SOURCES
+    third_party/vst3sdk/public.sdk/source/vst/vstaudioeffect.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstbus.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstcomponent.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstcomponentbase.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vsteditcontroller.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstinitiids.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstnoteexpressiontypes.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstparameters.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstpresetfile.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstrepresentation.cpp
+    third_party/vst3sdk/public.sdk/source/common/commoniids.cpp
+    third_party/vst3sdk/public.sdk/source/common/commonstringconvert.cpp
+    third_party/vst3sdk/public.sdk/source/common/memorystream.cpp
+    third_party/vst3sdk/public.sdk/source/common/openurl.cpp
+    third_party/vst3sdk/public.sdk/source/common/pluginview.cpp
+    third_party/vst3sdk/pluginterfaces/base/funknown.cpp
+    third_party/vst3sdk/pluginterfaces/base/coreiids.cpp
+    third_party/vst3sdk/pluginterfaces/base/ustring.cpp
+    third_party/vst3sdk/pluginterfaces/base/conststringtable.cpp
+    third_party/vst3sdk/public.sdk/source/common/readfile.cpp
+    third_party/vst3sdk/public.sdk/source/common/systemclipboard_win32.cpp
+    third_party/vst3sdk/public.sdk/source/common/threadchecker_win32.cpp
+    third_party/vst3sdk/public.sdk/source/vst/utility/stringconvert.cpp
+    third_party/vst3sdk/public.sdk/source/vst/utility/dataexchange.cpp
+    third_party/vst3sdk/base/source/baseiids.cpp
+    third_party/vst3sdk/base/source/fbuffer.cpp
+    third_party/vst3sdk/base/source/fdebug.cpp
+    third_party/vst3sdk/base/source/fdynlib.cpp
+    third_party/vst3sdk/base/source/fobject.cpp
+    third_party/vst3sdk/base/source/fstreamer.cpp
+    third_party/vst3sdk/base/source/fstring.cpp
+    third_party/vst3sdk/base/source/timer.cpp
+    third_party/vst3sdk/base/source/updatehandler.cpp
+    third_party/vst3sdk/base/thread/source/flock.cpp
+    third_party/vst3sdk/base/thread/source/fcondition.cpp)
+add_library(daw_test_vst3 SHARED tests/vst3_test_plugin.cpp ${VST3_SDK_SOURCES})
+target_include_directories(daw_test_vst3 PRIVATE third_party/vst3sdk)
+target_link_libraries(daw_test_vst3 PRIVATE shell32 ole32)
+set_target_properties(daw_test_vst3 PROPERTIES OUTPUT_NAME "daw-test-vst" SUFFIX ".vst3")
+
 add_library(daw_test_clap SHARED tests/clap_test_plugin.cpp)
 target_include_directories(daw_test_clap PRIVATE third_party/clap/include)
 set_target_properties(daw_test_clap PROPERTIES OUTPUT_NAME "daw-test" SUFFIX ".clap")
