@@ -41,6 +41,7 @@ $libSources = @(
     'src\audio\Effects.cpp',
     'src\audio\Pdc.cpp',
     'src\audio\Loudness.cpp',
+    'src\audio\Mp3.cpp',
     'src\ai\McpServer.cpp',
     'src\plugins\ClapHost.cpp'
 ) | ForEach-Object { Join-Path $root $_ }

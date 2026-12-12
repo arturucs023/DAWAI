@@ -1172,6 +1172,63 @@ static void testLoudness() {
     }
 }
 
+static void testMp3() {
+    g_current = "mp3";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"MP3Track"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(clipIdOf(cl)) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":120}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(clipIdOf(cl)) +
+             ",\"pitch\":72,\"startTick\":960,\"lengthTicks\":960,\"velocity\":120}");
+
+    fs::path mp3 = g_tmp / "test.mp3";
+    auto rr = exec(d, "render.mp3",
+                   "{\"outputPath\":\"" + mp3.string() + "\",\"bitrateKbps\":192}");
+    if (!rr.ok) {
+        std::cerr << "  [mp3] encoder no disponible/fallo: " << rr.error.code << " " << rr.error.message << "\n";
+        CHECK(false, "render.mp3 debe funcionar con Media Foundation en este Windows");
+        return;
+    }
+    CHECK(rr.ok, "render.mp3 ok");
+    std::ifstream in(mp3, std::ios::binary);
+    std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(bytes.size() > 10000, "el MP3 tiene tamano real (>10 KB para 2 s @192k)");
+    // Buscar frames MPEG Layer III: sync 0xFFE, version MPEG1, layer III.
+    static const int kBitrates[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}; // MPEG1 L3 kbps
+    int framesFound = 0;
+    int declaredBitrate = 0;
+    for (size_t i = 0; i + 4 < bytes.size(); ++i) {
+        if (bytes[i] == 0xFF && (bytes[i + 1] & 0xE0) == 0xE0) {
+            int version = (bytes[i + 1] >> 3) & 3; // 3 = MPEG1
+            int layer = (bytes[i + 1] >> 1) & 3;   // 1 = Layer III
+            int brIdx = (bytes[i + 2] >> 4) & 15;
+            if (version == 3 && layer == 1 && brIdx > 0 && brIdx < 15) {
+                ++framesFound;
+                if (!declaredBitrate) declaredBitrate = kBitrates[brIdx];
+            }
+        }
+    }
+    std::cout << "  [mp3] bytes=" << bytes.size() << " frames=" << framesFound
+              << " bitrateDeclarado=" << declaredBitrate << " kbps\n";
+    CHECK(framesFound >= 20, "hay frames MPEG1 Layer III reales en el archivo");
+    CHECK(declaredBitrate == 192, "el stream declara 192 kbps como se pidio");
+
+    auto bad = exec(d, "render.mp3",
+                    "{\"outputPath\":\"" + (g_tmp / "x.mp3").string() + "\",\"bitrateKbps\":999}");
+    CHECK(!bad.ok && bad.error.code == "VALIDATION_OUT_OF_RANGE", "bitrate invalido rechazado");
+
+    // Simulate no escribe archivo
+    fs::path simPath = g_tmp / "sim.mp3";
+    auto sim = exec(d, "render.mp3", "{\"outputPath\":\"" + simPath.string() + "\"}", false, true);
+    CHECK(sim.ok && !fs::exists(simPath), "render.mp3 simulate no escribe el archivo");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1203,6 +1260,7 @@ int main() {
     testDelayEcho();
     testPdc();
     testLoudness();
+    testMp3();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

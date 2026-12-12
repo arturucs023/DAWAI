@@ -1,5 +1,6 @@
 #include "Commands.hpp"
 #include "audio/Analysis.hpp"
+#include "audio/Mp3.hpp"
 #include "audio/Wav.hpp"
 #include "audio/Effects.hpp"
 #include "audio/Pdc.hpp"
@@ -292,6 +293,10 @@ std::vector<CommandSpec> buildSpecs() {
            P{"atTick", "integer", true, "absoluto, dentro del clip"}}),
         S("clip.delete", "Elimina un clip (destructivo).", "delete", true, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"}}),
+        S("render.mp3", "Exporta MP3 (Media Foundation del SO) con bitrate configurable.", "export", false, false,
+          {P{"outputPath", "string", true, "Ruta .mp3 destino"}, P{"bitrateKbps", "integer", false, "64|96|128|160|192|256|320 def 192"},
+           P{"sampleRate", "integer", false, ""}, P{"startTick", "integer", false, ""}, P{"endTick", "integer", false, ""},
+           P{"normalize", "boolean", false, ""}}),
         S("render.stems", "Renderiza un WAV por pista (sin buses) en un directorio.", "export", false, false,
           {P{"directory", "string", true, "Ruta destino"}, P{"bitDepth", "string", false, "pcm16|pcm24|float32"},
            P{"sampleRate", "integer", false, ""}, P{"normalize", "boolean", false, ""}}),
@@ -2128,6 +2133,55 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         p.pdcEnabled = en;
         Value j = Value::object();
         j.set("enabled", Value::boolean(en));
+        return okOut(std::move(j));
+    }
+    if (name == "render.mp3") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "render.mp3 exige ademas el permiso 'file'");
+        std::string outPath;
+        if (auto e = reqStr(params, "outputPath", outPath)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(outPath, canon))
+            return errOut("PERMISSION_DENIED", "outputPath fuera de los directorios permitidos: " + outPath, "outputPath");
+        int64_t bitrate = 192;
+        if (auto e = optInt(params, "bitrateKbps", bitrate)) return errOut(*e);
+        bool allowed = bitrate == 64 || bitrate == 96 || bitrate == 128 || bitrate == 160 ||
+                       bitrate == 192 || bitrate == 256 || bitrate == 320;
+        if (!allowed)
+            return errOut("VALIDATION_OUT_OF_RANGE", "bitrateKbps debe ser 64|96|128|160|192|256|320", "bitrateKbps");
+        audio::RenderOptions opt;
+        opt.sampleRate = p.sampleRate;
+        opt.channels = 2;
+        int64_t v64 = 0;
+        if (auto e = optInt(params, "sampleRate", v64)) return errOut(*e);
+        if (params.has("sampleRate")) {
+            if (!rangeCheckInt(v64, 16000, 48000, "sampleRate", err)) return errOut(err);
+            opt.sampleRate = static_cast<int>(v64);
+        }
+        int64_t startT = 0, endT = -1;
+        if (auto e = optInt(params, "startTick", startT)) return errOut(*e);
+        if (auto e = optInt(params, "endTick", endT)) return errOut(*e);
+        opt.startTick = startT;
+        opt.endTick = endT;
+        bool norm = false;
+        if (auto e = optBool(params, "normalize", norm)) return errOut(*e);
+        opt.normalize = norm;
+        audio::RenderResult rr = audio::renderProject(p, opt, projectDirString());
+        if (!rr.ok) return errOut("IO_ERROR", "render: " + rr.error);
+        Value j = Value::object();
+        j.set("stats", statsToJson(rr.stats));
+        j.set("bitrateKbps", Value::integer(bitrate));
+        j.set("outputPath", Value::str(canon));
+        j.set("encoder", Value::str("Microsoft MP3 Encoder (Media Foundation)"));
+        if (!ctx.simulate) {
+            std::string merr;
+            if (!audio::encodeMp3File(rr.samples.data(), rr.stats.frames, 2, opt.sampleRate,
+                                      static_cast<int>(bitrate), canon, merr))
+                return errOut("IO_ERROR", merr, "outputPath");
+            std::error_code ec;
+            auto sz = fs::file_size(canon, ec);
+            j.set("fileBytes", Value::integer(static_cast<int64_t>(ec ? 0 : sz)));
+        }
         return okOut(std::move(j));
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
