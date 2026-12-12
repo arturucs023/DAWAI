@@ -102,6 +102,7 @@ std::unique_ptr<daw::audio::WasapiEngine> attachAudio(Dispatcher& d, bool enable
     d.transport.deviceName = [eng]() { return eng->deviceName(); };
     d.transport.sampleRate = [eng]() { return eng->sampleRate(); };
     d.transport.outputDevices = []() { return daw::audio::enumerateOutputDevices(); };
+    d.transport.setMonitorRing = [eng](std::shared_ptr<daw::audio::SampleRing> ring) { eng->setMonitorRing(ring); };
     std::string err;
     if (!eng->start(-1, err)) {
         std::cerr << "[daw] WASAPI no disponible: " << err << " (se continúa sin reproducción en vivo)\n";

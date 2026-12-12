@@ -20,6 +20,7 @@ add_library(dawlib STATIC
     src/audio/Pdc.cpp
     src/audio/Loudness.cpp
     src/audio/Mp3.cpp
+    src/audio/Recording.cpp
     src/ai/McpServer.cpp
     src/plugins/ClapHost.cpp
 )

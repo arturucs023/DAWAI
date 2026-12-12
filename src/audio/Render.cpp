@@ -406,6 +406,16 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         }
     }
 
+    // Monitorización: la primera pista audible con monitor tira del anillo.
+    if (monitorRing_) {
+        for (size_t ti = 0; ti < project.tracks.size(); ++ti) {
+            if (busOrdinalByTrack[ti] >= 0 || !trackAudible[ti] || !project.tracks[ti].monitor) continue;
+            auto& buf = trackScratch[ti];
+            if (buf.size() >= trackNeed) monitorRing_->read(buf.data(), frames, 2);
+            break;
+        }
+    }
+
     // Pistas: cadena de efectos -> fader/pan/automatización -> salida + sends.
     {
         int64_t blkTick0 = samplesToTicks(project, startSampleAbs, sampleRate);

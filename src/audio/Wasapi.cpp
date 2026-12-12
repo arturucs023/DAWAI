@@ -102,6 +102,12 @@ void WasapiEngine::seekSamples(int64_t sampleAbs) {
     seekRequest_.store(sampleAbs, std::memory_order_release);
 }
 
+void WasapiEngine::setMonitorRing(std::shared_ptr<SampleRing> ring) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    monitorRing_ = std::move(ring);
+    monitorDirty_ = true;
+}
+
 bool WasapiEngine::publish(const daw::core::Project& project, const std::string& baseDir, std::string& error) {
     // Construir el renderer aquí (hilo de control): carga WAVs fuera del hilo de audio.
     auto renderer = std::make_shared<BlockRenderer>();
@@ -110,6 +116,7 @@ bool WasapiEngine::publish(const daw::core::Project& project, const std::string&
     if (!renderer->init(project, sr, ch, baseDir, error)) return false;
     {
         std::lock_guard<std::mutex> lk(mutex_);
+        renderer->setMonitorRing(monitorRing_);
         published_ = std::move(renderer);
         fallbackProject_ = project;
         baseDirForPublish_ = baseDir;
@@ -310,6 +317,11 @@ void WasapiEngine::threadMain(int deviceIndex) {
                 renderer = published_;
                 dirty = true;
                 rendererDirty_ = false;
+            }
+            if (monitorDirty_ && renderer) {
+                renderer->setMonitorRing(monitorRing_);
+                monitorDirty_ = false;
+                dirty = true;
             }
         }
         if (dirty && renderer) {

@@ -477,6 +477,7 @@ static void attachAudioHooks() {
         int sr = eng->sampleRate();
         if (sr > 0) eng->seekSamples(daw::audio::ticksToSamples(g_d.project(), tick, sr));
     };
+    g_d.transport.setMonitorRing = [eng](std::shared_ptr<daw::audio::SampleRing> ring) { eng->setMonitorRing(ring); };
     g_d.transport.deviceName = [eng]() { return eng->deviceName(); };
     g_d.transport.sampleRate = [eng]() { return eng->sampleRate(); };
     std::string err;

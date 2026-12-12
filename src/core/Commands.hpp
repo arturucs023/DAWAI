@@ -1,6 +1,7 @@
 #pragma once
 // AI Control Layer (Fase 1): registro de herramientas + dispatcher único.
 // GUI, CLI, API local JSONL y MCP ejecutan exactamente estas operaciones.
+#include "audio/Recording.hpp"
 #include "audio/Render.hpp"
 #include "core/Project.hpp"
 #include "json/Json.hpp"
@@ -62,6 +63,7 @@ struct TransportHooks {
     std::function<std::string()> deviceName;
     std::function<int()> sampleRate;
     std::function<std::vector<std::string>()> outputDevices;
+    std::function<void(std::shared_ptr<daw::audio::SampleRing>)> setMonitorRing;
 };
 
 struct CommandOutcome {
@@ -121,6 +123,14 @@ private:
     json::Value lastPluginScan_ = json::Value::null();
     bool hasLibrary_ = false;
     json::Value lastLibrary_ = json::Value::null();
+    // Sesión de grabación activa (Fase 2)
+    std::unique_ptr<daw::audio::RecordingEngine> recorder_;
+    bool recActive_ = false;
+    int64_t recTrackId_ = 0;
+    int64_t recStartTick_ = 0;
+    bool recMonitor_ = false;
+    std::string recTempPath_;
+    std::string recFinalPath_;
     std::vector<std::string> allowedDirs_;
     std::vector<CommandSpec> specs_;
 };

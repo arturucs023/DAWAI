@@ -6,6 +6,7 @@
 #include "audio/Wav.hpp"
 #include "audio/Effects.hpp"
 #include "audio/Pdc.hpp"
+#include "audio/Recording.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -138,6 +139,9 @@ struct BlockRenderer {
     std::vector<DelayLine> busDelays_;                             // por bus
     std::vector<float> pdcTmp_, sendTmp_, busTmp_;
     const PdcInfo& pdcInfo() const { return pdc_; }
+    // Monitorización en vivo (Fase 2): anillo de captura compartido.
+    std::shared_ptr<SampleRing> monitorRing_;
+    void setMonitorRing(std::shared_ptr<SampleRing> ring) { monitorRing_ = std::move(ring); }
     double maxGainReductionDb() const {
         double m = 0;
         for (const auto& c : trackChains) m = std::max(m, c.maxGainReductionDb());

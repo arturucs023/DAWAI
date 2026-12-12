@@ -37,6 +37,7 @@ public:
 
     // Publica un snapshot nuevo del proyecto (reconstruye eventos en el hilo llamante).
     bool publish(const daw::core::Project& project, const std::string& baseDir, std::string& error);
+    void setMonitorRing(std::shared_ptr<daw::audio::SampleRing> ring);
     bool ready() const { return ready_.load(std::memory_order_acquire); }
     std::string deviceName() const { std::lock_guard<std::mutex> lk(mutex_); return deviceName_; }
     int sampleRate() const { return sampleRate_.load(std::memory_order_acquire); }
@@ -52,6 +53,8 @@ private:
     mutable std::mutex mutex_;
     std::shared_ptr<BlockRenderer> published_;
     bool rendererDirty_ = true;
+    std::shared_ptr<SampleRing> monitorRing_;
+    bool monitorDirty_ = false;
     std::string deviceName_;
     std::string lastError_;
     std::string baseDirForPublish_;

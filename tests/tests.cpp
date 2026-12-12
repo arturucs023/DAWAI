@@ -7,7 +7,9 @@
 #include "core/Commands.hpp"
 #include "json/Json.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1229,6 +1231,117 @@ static void testMp3() {
     CHECK(sim.ok && !fs::exists(simPath), "render.mp3 simulate no escribe el archivo");
 }
 
+static void testRecording() {
+    g_current = "recording";
+    // --- Anillo SPSC: orden, wrap y descarte ---
+    {
+        daw::audio::SampleRing ring(8, 2);
+        std::vector<float> in(6 * 2);
+        for (int i = 0; i < 6; ++i) { in[static_cast<size_t>(i) * 2] = static_cast<float>(i); in[static_cast<size_t>(i) * 2 + 1] = -static_cast<float>(i); }
+        CHECK(ring.push(in.data(), 6) == 0, "ring: push 6 sin descarte");
+        std::vector<float> out(4 * 2, 0);
+        CHECK(ring.read(out.data(), 4, 2) == 4 && out[0] == 0.0f && out[6] == 3.0f, "ring: lee en orden 0..3");
+        std::vector<float> in2(6 * 2);
+        for (int i = 0; i < 6; ++i) { in2[static_cast<size_t>(i) * 2] = 10.0f + i; in2[static_cast<size_t>(i) * 2 + 1] = 0; }
+        ring.push(in2.data(), 6); // wrap-around (quedaban 2, caben 6)
+        std::vector<float> out2(8 * 2, 0);
+        int64_t n = ring.read(out2.data(), 8, 2);
+        CHECK(n == 8 && out2[0] == 4.0f && out2[2 * 2] == 10.0f, "ring: wrap-around conserva orden");
+        std::vector<float> big(20 * 2, 1.0f);
+        int64_t dropped = ring.push(big.data(), 20);
+        CHECK(dropped > 0 && ring.droppedFrames() > 0, "ring: desborde descarta y contabiliza");
+    }
+    // --- Monitor sintético: el anillo suena por la pista con monitor ---
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Mon"})");
+        int64_t tid = trackIdOf(tr);
+        d.project().findTrack(tid)->monitor = true;
+        auto ring = std::make_shared<daw::audio::SampleRing>(48000, 2);
+        std::vector<float> dc(480 * 2, 0.5f);
+        ring->push(dc.data(), 480);
+        daw::audio::BlockRenderer br;
+        std::string err;
+        CHECK(br.init(d.project(), 48000, 2, "", err), "renderer monitor init");
+        br.setMonitorRing(ring);
+        br.seekSample(0);
+        std::vector<float> out(480 * 2, 0.0f);
+        br.renderBlock(out.data(), 480, 0);
+        double pk = 0;
+        for (float s : out) pk = std::max(pk, static_cast<double>(std::fabs(s)));
+        std::cout << "  [rec] monitor sintetico peak=" << pk << " (esperado ~0.3536)\n";
+        CHECK(std::fabs(pk - 0.3536) < 0.02, "monitor: el anillo se escucha por la pista (0.5 * pan central)");
+    }
+    // --- Flujo real con dispositivo (si existe) ---
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"audio","name":"Voz"})");
+    int64_t tid = trackIdOf(tr);
+    fs::path projFile = g_tmp / "rec.daw.json";
+    auto sv = exec(d, "project.save", "{\"path\":\"" + projFile.string() + "\"}");
+    CHECK(sv.ok, "proyecto previo a grabar guardado");
+
+    auto badDev = exec(d, "recording.start",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"deviceIndex\":999}");
+    CHECK(!badDev.ok, "deviceIndex inexistente rechazado");
+
+    auto devs = exec(d, "recording.list_devices", "{}");
+    int64_t devCount = (devs.ok && devs.result.find("count")) ? devs.result.find("count")->asInt() : 0;
+    std::cout << "  [rec] dispositivos de entrada: " << devCount << "\n";
+    if (devCount == 0) {
+        std::cout << "  [rec] SKIP flujo real: sin dispositivos de entrada en esta maquina\n";
+        return;
+    }
+    auto st = exec(d, "recording.start", "{\"trackId\":" + std::to_string(tid) + "}");
+    if (!st.ok) {
+        std::cout << "  [rec] SKIP flujo real: el dispositivo no arranco (" << st.error.message << ")\n";
+        return;
+    }
+    CHECK(st.ok, "recording.start ok en dispositivo real");
+    auto status = exec(d, "recording.status", "{}");
+    CHECK(status.ok && status.result.find("active")->asBool(), "status activo durante la grabacion");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    auto stop = exec(d, "recording.stop", "{\"trackId\":" + std::to_string(tid) + ",\"startTick\":0}");
+    CHECK(stop.ok, "recording.stop ok: " + (stop.ok ? std::string("") : stop.error.message));
+    if (!stop.ok) return;
+    int64_t frames = stop.result.find("frames")->asInt();
+    std::string wavPath = stop.result.find("path")->asString();
+    std::cout << "  [rec] toma frames=" << frames << " path=" << wavPath << "\n";
+    CHECK(frames > 8000, "la toma contiene audio real capturado (>8000 frames)");
+    CHECK(fs::exists(wavPath), "el archivo de la toma existe en recordings/");
+    daw::audio::WavData w;
+    std::string werr;
+    CHECK(daw::audio::readWav(wavPath, w, werr), "la toma se relee como WAV");
+    CHECK(w.frames() > 0, "WAV de la toma con frames");
+
+    // Segunda toma: nombre distinto, la primera no se sobrescribe
+    exec(d, "recording.start", "{\"trackId\":" + std::to_string(tid) + "}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    auto stop2 = exec(d, "recording.stop", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(stop2.ok && stop2.result.find("path")->asString() != wavPath, "segunda toma con ruta distinta (sin sobrescribir)");
+    CHECK(fs::exists(wavPath), "la primera toma sigue intacta");
+
+    // Cancelar descarta
+    exec(d, "recording.start", "{\"trackId\":" + std::to_string(tid) + "}");
+    auto canc = exec(d, "recording.cancel", "{}");
+    CHECK(canc.ok, "recording.cancel ok");
+    auto status2 = exec(d, "recording.status", "{}");
+    CHECK(status2.ok && !status2.result.find("active")->asBool(), "sin grabacion activa tras cancelar");
+
+    // Persistencia: guardar, recargar y renderizar con las tomas
+    auto sv2 = exec(d, "project.save", "{\"path\":\"" + projFile.string() + "\"}");
+    CHECK(sv2.ok, "guardar proyecto con tomas");
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    auto ld = exec(d2, "project.load", "{\"path\":\"" + projFile.string() + "\"}");
+    CHECK(ld.ok, "recargar proyecto con tomas");
+    auto clips = exec(d2, "audio.list_clips", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(clips.ok && clips.result.asArray().size() == 2, "2 clips de tomas tras recargar");
+    auto rr = exec(d2, "render.offline", "{\"outputPath\":\"" + (g_tmp / "rec-render.wav").string() + "\"}");
+    CHECK(rr.ok, "render del proyecto recargado con tomas ok");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1261,6 +1374,7 @@ int main() {
     testPdc();
     testLoudness();
     testMp3();
+    testRecording();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

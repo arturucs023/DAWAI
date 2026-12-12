@@ -331,6 +331,15 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"sampleRate", "integer", false, "defecto: el del proyecto"}}),
         S("pdc.set_enabled", "Activa/desactiva la compensacion de latencia del proyecto.", "edit", false, true,
           {P{"enabled", "boolean", true, ""}}),
+        S("recording.list_devices", "Dispositivos de entrada disponibles.", "read", false, false, {}),
+        S("recording.start", "Inicia grabacion en una pista (toma nueva, nunca sobrescribe).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"deviceIndex", "integer", false, "defecto -1 (por defecto)"},
+           P{"channels", "integer", false, "1|2 def 2"}, P{"monitor", "boolean", false, "monitorizar en vivo"},
+           P{"startTick", "integer", false, "posicion del clip al parar"}}),
+        S("recording.stop", "Detiene y crea el clip de audio con la toma.", "edit", false, true,
+          {P{"trackId", "integer", false, ""}, P{"name", "string", false, ""}, P{"startTick", "integer", false, ""}}),
+        S("recording.cancel", "Detiene y descarta la toma en curso.", "delete", false, true, {}),
+        S("recording.status", "Estado de la grabacion en curso.", "read", false, false, {}),
     };
 }
 
@@ -2182,6 +2191,190 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             auto sz = fs::file_size(canon, ec);
             j.set("fileBytes", Value::integer(static_cast<int64_t>(ec ? 0 : sz)));
         }
+        return okOut(std::move(j));
+    }
+    // ---- Fase 2 Bloque 5: Recording Engine
+    if (name == "recording.list_devices") {
+        auto devs = daw::audio::enumerateInputDevices();
+        Value arr = Value::array();
+        for (const auto& dv : devs) {
+            Value j = Value::object();
+            j.set("index", Value::integer(dv.index));
+            j.set("name", Value::str(dv.name));
+            arr.push(std::move(j));
+        }
+        Value j = Value::object();
+        j.set("devices", std::move(arr));
+        j.set("count", Value::integer(static_cast<int64_t>(devs.size())));
+        return okOut(std::move(j));
+    }
+    if (name == "recording.status") {
+        Value j = Value::object();
+        j.set("active", Value::boolean(recActive_));
+        if (recActive_ && recorder_) {
+            j.set("trackId", Value::integer(recTrackId_));
+            j.set("framesWritten", Value::integer(recorder_->framesWritten()));
+            j.set("sampleRate", Value::integer(recorder_->sampleRate()));
+            j.set("seconds", Value::number(recorder_->sampleRate() > 0
+                                              ? static_cast<double>(recorder_->framesWritten()) / recorder_->sampleRate()
+                                              : 0));
+            j.set("deviceName", Value::str(recorder_->deviceName()));
+            j.set("error", Value::str(recorder_->lastError()));
+        }
+        return okOut(std::move(j));
+    }
+    if (name == "recording.start") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "recording.start exige ademas el permiso 'file'");
+        if (recActive_) return errOut("CONFLICT", "ya hay una grabacion en curso");
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        if (t->kind == TrackKind::Bus) return errOut("CONFLICT", "no se puede grabar sobre un bus", "trackId");
+        int64_t devIdx = -1, chans = 2, startTick = 0;
+        bool monitor = false;
+        if (auto e = optInt(params, "deviceIndex", devIdx)) return errOut(*e);
+        if (auto e = optInt(params, "channels", chans)) return errOut(*e);
+        if (auto e = optInt(params, "startTick", startTick)) return errOut(*e);
+        if (auto e = optBool(params, "monitor", monitor)) return errOut(*e);
+        if (chans != 1 && chans != 2) return errOut("VALIDATION_OUT_OF_RANGE", "channels debe ser 1|2", "channels");
+        if (startTick < 0) return errOut("VALIDATION_OUT_OF_RANGE", "startTick negativo", "startTick");
+        std::string projDir = projectDirString();
+        fs::path recDir = fs::path(projDir) / "recordings";
+        std::error_code ec;
+        fs::create_directories(recDir, ec);
+        if (ec) return errOut("IO_ERROR", "no se pudo crear recordings/: " + ec.message());
+        auto sanitize = [](const std::string& s) {
+            std::string out;
+            for (char ch : s) out.push_back((ch == '\\' || ch == '/' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') ? '_' : ch);
+            return out.empty() ? std::string("track") : out;
+        };
+        fs::path finalPath;
+        for (int n = 1;; ++n) {
+            finalPath = recDir / (sanitize(t->name) + "-take" + std::to_string(n) + ".wav");
+            if (!fs::exists(finalPath)) break;
+        }
+        fs::path tempPath = finalPath;
+        tempPath += ".recording.wav";
+        if (!recorder_) recorder_ = std::make_unique<daw::audio::RecordingEngine>();
+        std::string rerr;
+        if (!recorder_->start(static_cast<int>(devIdx), static_cast<int>(chans), tempPath.string(), rerr))
+            return errOut("TRANSPORT_ERROR", rerr);
+        recActive_ = true;
+        recTrackId_ = tid;
+        recStartTick_ = startTick;
+        recMonitor_ = monitor;
+        recTempPath_ = tempPath.string();
+        recFinalPath_ = finalPath.string();
+        t->monitor = monitor;
+        if (monitor && transport.setMonitorRing) transport.setMonitorRing(recorder_->ring());
+        Value j = Value::object();
+        j.set("trackId", Value::integer(tid));
+        j.set("deviceIndex", Value::integer(devIdx));
+        j.set("deviceName", Value::str(recorder_->deviceName()));
+        j.set("sampleRate", Value::integer(recorder_->sampleRate()));
+        j.set("channels", Value::integer(chans));
+        j.set("monitor", Value::boolean(monitor));
+        j.set("takePath", Value::str(finalPath.string()));
+        return okOut(std::move(j));
+    }
+    if (name == "recording.stop" || name == "recording.cancel") {
+        if (!recActive_) return errOut("INVALID_OPERATION", "no hay grabacion en curso");
+        Track* t = p.findTrack(recTrackId_);
+        if (name == "recording.stop" && params.has("trackId")) {
+            int64_t tid = 0;
+            if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+            if (tid != recTrackId_) return errOut("CONFLICT", "la grabacion en curso es de otra pista", "trackId");
+        }
+        auto cleanupSession = [&]() {
+            if (transport.setMonitorRing) transport.setMonitorRing(nullptr);
+            if (t) t->monitor = false;
+            recActive_ = false;
+            recTrackId_ = 0;
+            recMonitor_ = false;
+            recTempPath_.clear();
+            recFinalPath_.clear();
+        };
+        if (name == "recording.cancel") {
+            recorder_->cancel();
+            cleanupSession();
+            Value j = Value::object();
+            j.set("cancelled", Value::boolean(true));
+            return okOut(std::move(j));
+        }
+        int64_t frames = 0;
+        std::string rerr;
+        bool stopped = recorder_->stop(frames, rerr);
+        std::string tempPath = recTempPath_;
+        std::string finalPath = recFinalPath_;
+        int64_t sessStartTick = recStartTick_;
+        int64_t sessTrack = recTrackId_;
+        if (!stopped) {
+            std::error_code ec;
+            fs::remove(tempPath, ec);
+            cleanupSession();
+            return errOut("TRANSPORT_ERROR", rerr);
+        }
+        if (frames <= 0) {
+            std::error_code ec;
+            fs::remove(tempPath, ec);
+            cleanupSession();
+            return errOut("INVALID_OPERATION", "la grabacion quedo vacia (0 frames); toma descartada");
+        }
+        // Nombre final único por si algo ocupó la ruta mientras grababa.
+        {
+            fs::path fp(finalPath);
+            int n = 2;
+            while (fs::exists(fp)) {
+                fp = fs::path(finalPath).parent_path() /
+                     (fs::path(finalPath).stem().string() + "-" + std::to_string(n++) + ".wav");
+            }
+            finalPath = fp.string();
+        }
+        std::error_code ec;
+        fs::rename(tempPath, finalPath, ec);
+        if (ec) {
+            cleanupSession();
+            return errOut("IO_ERROR", "no se pudo publicar la toma: " + ec.message());
+        }
+        if (!t) {
+            cleanupSession();
+            return errOut("NOT_FOUND", "la pista de la grabacion ya no existe (toma guardada en disco)", "trackId");
+        }
+        int64_t startTick = sessStartTick;
+        if (auto e = optInt(params, "startTick", startTick)) return errOut(*e);
+        if (startTick < 0) return errOut("VALIDATION_OUT_OF_RANGE", "startTick negativo", "startTick");
+        std::string clipName;
+        if (auto e = optStr(params, "name", clipName)) return errOut(*e);
+        if (clipName.empty()) clipName = fs::path(finalPath).filename().string();
+        int sr = recorder_->sampleRate();
+        int64_t lenTicks = (sr > 0) ? p.secondsToTicks(static_cast<double>(frames) / sr) : 1;
+        if (lenTicks <= 0) lenTicks = 1;
+        AudioClip clip;
+        clip.id = p.allocId();
+        clip.name = clipName;
+        clip.startTick = startTick;
+        clip.lengthTicks = lenTicks;
+        if (!p.filePath.empty()) {
+            std::error_code ec2;
+            fs::path rel = fs::relative(fs::path(finalPath), fs::path(projectDirString()), ec2);
+            clip.sourcePath = ec2 ? finalPath : rel.string();
+        } else {
+            clip.sourcePath = finalPath;
+        }
+        clip.offsetTicks = 0;
+        t->audioClips.push_back(std::move(clip));
+        cleanupSession();
+        Value j = Value::object();
+        j.set("clipId", Value::integer(t->audioClips.back().id));
+        j.set("trackId", Value::integer(sessTrack));
+        j.set("path", Value::str(finalPath));
+        j.set("frames", Value::integer(frames));
+        j.set("sampleRate", Value::integer(sr));
+        j.set("durationSeconds", Value::number(sr > 0 ? static_cast<double>(frames) / sr : 0));
+        j.set("startTick", Value::integer(startTick));
+        j.set("lengthTicks", Value::integer(lenTicks));
         return okOut(std::move(j));
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
