@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -35,15 +36,9 @@ const FUID kSineCtrlUID(0x1A2B3C42, 0x11112222, 0x33334444, 0x55556677);
 const FUID kLatencyFxUID(0x1A2B3C43, 0x11112222, 0x33334444, 0x55556677);
 const FUID kLatencyCtrlUID(0x1A2B3C44, 0x11112222, 0x33334444, 0x55556677);
 
-// Serializa un FUID a TUID (16 bytes, orden de red de cada uint32).
+// Serializa un FUID a TUID con el layout canónico del SDK (COM_COMPATIBLE).
 void uidToTuid(const FUID& uid, void* out16) {
-    uint32_t a = 0, b = 0, c = 0, d = 0;
-    uid.to4Int(a, b, c, d);
-    uint32_t ls[4] = {a, b, c, d};
-    unsigned char* dst = static_cast<unsigned char*>(out16);
-    for (int i = 0; i < 4; ++i)
-        for (int k = 0; k < 4; ++k)
-            dst[i * 4 + k] = static_cast<unsigned char>((ls[i] >> (24 - 8 * k)) & 0xFF);
+    std::memcpy(out16, uid.toTUID(), 16);
 }
 bool uidMatches(const FUID& uid, const void* bytes16) {
     return FUID::fromTUID(reinterpret_cast<const Steinberg::char8*>(bytes16)) == uid;
@@ -90,6 +85,7 @@ public:
         sampleRate_ = setup.sampleRate;
         return AudioEffect::setupProcessing(setup);
     }
+    tresult PLUGIN_API setProcessing(TBool /*state*/) SMTG_OVERRIDE { return kResultTrue; }
     tresult PLUGIN_API canProcessSampleSize(int32 symbolicSampleSize) SMTG_OVERRIDE {
         return symbolicSampleSize == kSample32 ? kResultTrue : kResultFalse;
     }
@@ -169,6 +165,7 @@ public:
         write_ = 0;
         return AudioEffect::setupProcessing(setup);
     }
+    tresult PLUGIN_API setProcessing(TBool /*state*/) SMTG_OVERRIDE { return kResultTrue; }
     tresult PLUGIN_API canProcessSampleSize(int32 symbolicSampleSize) SMTG_OVERRIDE {
         return symbolicSampleSize == kSample32 ? kResultTrue : kResultFalse;
     }
@@ -365,6 +362,15 @@ public:
     }
     tresult PLUGIN_API setParamNormalized(ParamID tag, ParamValue value) SMTG_OVERRIDE {
         return EditControllerEx1::setParamNormalized(tag, value);
+    }
+    tresult PLUGIN_API getState(IBStream* stream) SMTG_OVERRIDE {
+        double v = getParamNormalized(0);
+        return stream->write(&v, sizeof(v), nullptr);
+    }
+    tresult PLUGIN_API setState(IBStream* stream) SMTG_OVERRIDE {
+        double v = 0.8;
+        if (stream->read(&v, sizeof(v), nullptr) == kResultTrue) setParamNormalized(0, v);
+        return kResultTrue;
     }
 };
 

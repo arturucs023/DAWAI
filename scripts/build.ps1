@@ -44,10 +44,15 @@ $libSources = @(
     'src\audio\Mp3.cpp',
     'src\audio\Recording.cpp',
     'src\ai\McpServer.cpp',
-    'src\plugins\ClapHost.cpp'
+    'src\plugins\ClapHost.cpp',
+    'src\plugins\Vst3Host.cpp',
+    'third_party\vst3sdk\pluginterfaces\base\coreiids.cpp',
+    'third_party\vst3sdk\pluginterfaces\base\funknown.cpp',
+    'third_party\vst3sdk\public.sdk\source\vst\vstinitiids.cpp',
+    'third_party\vst3sdk\public.sdk\source\common\commoniids.cpp'
 ) | ForEach-Object { Join-Path $root $_ }
 
-$commonFlags = '/nologo /std:c++20 /EHsc /W4 /O2 /MD /Isrc /Ithird_party\clap\include'
+$commonFlags = '/nologo /std:c++20 /EHsc /W4 /O2 /MD /DNDEBUG /Isrc /Ithird_party\clap\include /Ithird_party\vst3sdk'
 $targets = @(
     @{ Src = @('src\main.cpp'); Out = 'build\daw.exe'; Extra = '' },
     @{ Src = @('tests\tests.cpp'); Out = 'build\daw_tests.exe'; Extra = '' },

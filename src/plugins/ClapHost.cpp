@@ -184,6 +184,11 @@ bool ClapPluginInstance::load(const std::string& path, int sampleRate, int maxFr
         destroy();
         return false;
     }
+    if (const auto* lat = reinterpret_cast<const clap_plugin_latency_t*>(
+            plugin_->get_extension(plugin_, CLAP_EXT_LATENCY))) {
+        info_.latencySamples = static_cast<int64_t>(lat->get(plugin_));
+    }
+    info_.isInstrument = inPorts == 0;
 
     inScratch_.assign(static_cast<size_t>(std::max(1, inCh)) * static_cast<size_t>(maxFrames_), 0.0f);
     outScratch_.assign(static_cast<size_t>(std::max(1, outCh)) * static_cast<size_t>(maxFrames_), 0.0f);

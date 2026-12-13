@@ -28,6 +28,7 @@ struct PluginParamInfo {
 
 struct PluginInfo {
     std::string path;
+    std::string format; // clap | vst3
     std::string pluginId;
     std::string name;
     std::string vendor;
@@ -39,6 +40,11 @@ struct PluginInfo {
     int inputChannels = 0;
     int outputChannels = 0;
     std::vector<PluginParamInfo> params;
+    std::string classId; // hex32 (VST3) / id CLAP
+    int64_t latencySamples = 0;
+    bool hasEditor = false;
+    bool isInstrument = false;
+    std::string loadError; // vacío = cargable verificado
 };
 
 struct PluginNoteEvent {

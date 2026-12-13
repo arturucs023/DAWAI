@@ -23,8 +23,14 @@ add_library(dawlib STATIC
     src/audio/Recording.cpp
     src/ai/McpServer.cpp
     src/plugins/ClapHost.cpp
+    src/plugins/Vst3Host.cpp
+    third_party/vst3sdk/pluginterfaces/base/coreiids.cpp
+    third_party/vst3sdk/pluginterfaces/base/funknown.cpp
+    third_party/vst3sdk/public.sdk/source/vst/vstinitiids.cpp
+    third_party/vst3sdk/public.sdk/source/common/commoniids.cpp
 )
 target_include_directories(dawlib PUBLIC src third_party/clap/include)
+target_include_directories(dawlib PRIVATE third_party/vst3sdk)
 target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid)
 
 add_executable(daw src/main.cpp)

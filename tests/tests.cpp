@@ -1,9 +1,12 @@
 // Pruebas Fase 1: unitarias + integración + aceptación (§21) sin GUI.
 // Código de salida != 0 si algo falla. Cada CHECK roto se imprime con línea.
+#define NOMINMAX
+#include <windows.h>
 #include "ai/McpServer.hpp"
 #include "audio/Loudness.hpp"
 #include "audio/Render.hpp"
 #include "audio/Wav.hpp"
+#include "plugins/Vst3Host.hpp"
 #include "core/Commands.hpp"
 #include "json/Json.hpp"
 #include <algorithm>
@@ -681,8 +684,6 @@ static void testStemsAndAnalysis() {
     CHECK(content.find("automationLanes") != std::string::npos, "el v2 incluye automationLanes");
 }
 
-extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameA(void*, char*, unsigned long);
-
 static fs::path exeDirPath() {
     char buf[1024] = {};
     unsigned long n = GetModuleFileNameA(nullptr, buf, sizeof(buf));
@@ -1348,6 +1349,109 @@ static void testRecording() {
     CHECK(rr.ok, "render del proyecto recargado con tomas ok");
 }
 
+static void testVst3HostDirect() {
+    g_current = "vst3-host-directo";
+    fs::path plug = exeDirPath() / "daw-test-vst.vst3";
+    if (!fs::exists(plug)) {
+        std::cerr << "SKIP [vst3] fixture no encontrado en " << plug.string() << "\n";
+        return;
+    }
+    std::string err;
+    auto classes = daw::plugins::scanVst3Classes(plug.string(), err);
+    std::cout << "  [vst3] clases=" << classes.size() << " err=" << err << "\n";
+    for (auto& c : classes)
+        std::cout << "  [vst3] clase " << c.classId << " '" << c.name << "' lat=" << c.latencySamples
+                  << " editor=" << c.hasEditor << " instr=" << c.isInstrument
+                  << " loadErr='" << c.loadError << "' params=" << c.params.size() << "\n";
+    CHECK(classes.size() == 2, "scan encuentra las 2 clases del fixture");
+    const daw::plugins::PluginInfo* sine = nullptr;
+    const daw::plugins::PluginInfo* lat = nullptr;
+    for (auto& c : classes) {
+        if (c.name.find("Sine") != std::string::npos) sine = &c;
+        if (c.name.find("Latency") != std::string::npos) lat = &c;
+    }
+    CHECK(sine && sine->loadError.empty() && sine->isInstrument, "Sine carga y es instrumento");
+    CHECK(lat && lat->latencySamples == 256, "Latency declara 256 muestras");
+
+    if (!sine) return;
+    daw::plugins::Vst3PluginInstance inst;
+    daw::plugins::PluginInfo info;
+    bool ok = inst.load(plug.string(), sine->classId, 48000, 4096, {}, "", info, err);
+    CHECK(ok, "load Sine ok: " + err);
+    if (!ok) return;
+    CHECK(info.params.size() >= 1 && info.params[0].name == "Gain", "parámetro Gain expuesto");
+
+    std::vector<float> out(4800 * 2, 0.0f);
+    std::vector<daw::plugins::PluginNoteEvent> ev;
+    daw::plugins::PluginNoteEvent on;
+    on.offset = 0; on.noteOn = true; on.pitch = 69; on.velocity = 1.0;
+    ev.push_back(on);
+    ok = inst.processStereo(out.data(), 4800, ev, {}, 0.0, err);
+    double pk = 0;
+    for (float s : out) pk = std::max(pk, static_cast<double>(std::fabs(s)));
+    std::cout << "  [vst3] sine peak=" << pk << " err=" << err << "\n";
+    CHECK(ok && pk > 0.3, "el instrumento suena (peak > 0.3 con gain 0.8)");
+
+    // Estado: fijar gain 0.3, procesar (aplica vía eventos), guardar y restaurar.
+    inst.setParamNormalized(0, 0.3);
+    std::vector<float> discard(512 * 2, 0.0f);
+    inst.processStereo(discard.data(), 512, {}, {}, 0.0, err);
+    std::string state;
+    CHECK(inst.getStateBase64(state, err) && !state.empty(), "getStateBase64 ok");
+    daw::plugins::Vst3PluginInstance inst2;
+    daw::plugins::PluginInfo info2;
+    ok = inst2.load(plug.string(), sine->classId, 48000, 4096, {}, state, info2, err);
+    CHECK(ok, "load con estado restaurado ok: " + err);
+    double restored = -1;
+    for (auto& pp : info2.params) if (pp.id == 0) restored = pp.currentValue;
+    std::cout << "  [vst3] gain restaurado=" << restored << " (esperado 0.3)\n";
+    CHECK(std::fabs(restored - 0.3) < 0.05, "el estado restaura el gain 0.3");
+
+    // Editor nativo sobre ventana padre real (oculta) + bombeo de mensajes.
+    HWND parent = CreateWindowExA(0, "STATIC", "", WS_OVERLAPPED, 0, 0, 400, 300, nullptr, nullptr, nullptr, nullptr);
+    CHECK(parent != nullptr, "ventana padre creada");
+    if (parent) {
+        std::string eerr;
+        bool eok = inst2.openEditor(parent, eerr);
+        CHECK(eok && inst2.editorOpen(), "openEditor ok: " + eerr);
+        auto sz = inst2.editorSize();
+        CHECK(sz.first == 220 && sz.second == 130, "tamaño del editor 220x130");
+        MSG msg;
+        auto t0 = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(300)) {
+            while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageA(&msg);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        inst2.closeEditor();
+        CHECK(!inst2.editorOpen(), "closeEditor ok");
+        DestroyWindow(parent);
+    }
+
+    // Efecto con latencia: impulso a la salida retardado exactamente 256.
+    if (lat) {
+        daw::plugins::Vst3PluginInstance fx;
+        daw::plugins::PluginInfo fxInfo;
+        ok = fx.load(plug.string(), lat->classId, 48000, 4096, {}, "", fxInfo, err);
+        CHECK(ok, "load LatencyEffect ok: " + err);
+        if (ok) {
+            std::vector<float> in(1024 * 2, 0.0f), outb(1024 * 2, 0.0f);
+            in[0] = 1.0f; in[1] = 1.0f;
+            ok = fx.processEffect(in.data(), outb.data(), 1024, {}, 0.0, err);
+            int64_t peakIdx = -1;
+            double best = 0;
+            for (int64_t f = 0; f < 1024; ++f) {
+                double a = std::fabs(outb[static_cast<size_t>(f) * 2]);
+                if (a > best) { best = a; peakIdx = f; }
+            }
+            std::cout << "  [vst3] impulso: peakIdx=" << peakIdx << " val=" << best << "\n";
+            CHECK(ok && peakIdx == 256, "la latencia declarada (256) coincide con el retardo real");
+        }
+    }
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1381,6 +1485,7 @@ int main() {
     testLoudness();
     testMp3();
     testRecording();
+    testVst3HostDirect();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";
