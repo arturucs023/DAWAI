@@ -3076,6 +3076,31 @@ static void testAdvancedAudio() {
     CHECK(mast.ok && std::fabs(lufsAfter - (-24.0)) <= 2.0, "mastering deja LUFS cerca del objetivo (-24 +-2)");
     CHECK(mast.ok && tpAfter <= -0.5, "mastering respeta el techo true-peak (-1 dBTP)");
     CHECK(fs::exists(g_tmp / "mastered.wav"), "render.master escribe el WAV masterizado");
+
+    // Regresion: el SVF del poly-synth era inestable a cutoff alto (peak -> inf/NaN
+    // en renders largos con el preset por defecto). Render de 4 s debe ser finito.
+    {
+        Dispatcher pd;
+        pd.allowDir(g_tmp.string());
+        auto ptrk = exec(pd, "track.create", R"({"kind":"midi","name":"P"})");
+        int64_t ptid = trackIdOf(ptrk);
+        auto pins = exec(pd, "instrument.set_native",
+                         "{\"trackId\":" + std::to_string(ptid) + ",\"instrumentId\":\"dawai.poly-synth\"}");
+        CHECK(pins.ok, "poly-synth por defecto asignable");
+        auto pcl = exec(pd, "midi.create_clip",
+                        "{\"trackId\":" + std::to_string(ptid) + ",\"lengthTicks\":7680}");
+        int64_t pcid = clipIdOf(pcl);
+        exec(pd, "midi.add_note",
+             "{\"trackId\":" + std::to_string(ptid) + ",\"clipId\":" + std::to_string(pcid) +
+                 ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":7000,\"velocity\":100}");
+        auto prr = exec(pd, "render.offline",
+                        "{\"outputPath\":\"" + (g_tmp / "poly_long.wav").string() + "\",\"endTick\":7680}");
+        double ppeak = prr.ok && prr.result.find("stats") && prr.result.find("stats")->find("peak")
+                           ? prr.result.find("stats")->find("peak")->asDouble()
+                           : -1.0;
+        CHECK(prr.ok && ppeak > 0.01 && ppeak < 2.0,
+              "poly-synth estable en render largo (peak finito < 2)");
+    }
 }
 
 // Registro de suites (Fase de optimizacion): niveles smoke < integration < full.

@@ -721,10 +721,11 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
                 }
                 acc /= static_cast<double>(uni);
                 double fc = std::max(20.0, std::min(srD * 0.45, P.cutoffHz * std::pow(2.0, lfo * P.lfoToCutoff * 2.0)));
-                double F = 2.0 * std::sin(3.14159265358979323846 * fc / srD);
+                double F = std::min(1.8, 2.0 * std::sin(3.14159265358979323846 * fc / srD));
                 double damp = 2.0 - 1.9 * std::max(0.0, std::min(1.0, P.resonance));
+                // SVF Chamberlin: low se alimenta del bandpass (no del high).
                 double high = acc - v.filtLo - damp * v.filtBand;
-                v.filtLo += F * high;
+                v.filtLo += F * v.filtBand;
                 v.filtBand += F * high;
                 s = v.filtLo * env * v.amp * gainLin;
                 v.phase += v.freqCur / srD;
