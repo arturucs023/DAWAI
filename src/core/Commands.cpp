@@ -511,6 +511,7 @@ std::vector<CommandSpec> buildSpecs() {
            P{"endTick", "integer", false, "defecto fin del proyecto"}, P{"sampleRate", "integer", false, "defecto el del proyecto"},
            P{"bitDepth", "string", false, "pcm16|pcm24|float32"}, P{"normalize", "boolean", false, "normalizar a 0.999"}}),
         S("analysis.project_summary", "Resumen musical objetivo del proyecto.", "read", false, false, {}),
+        S("music.evaluate", "Evaluacion musical MIDI del proyecto (densidad, repeticion por compas, solape kick-bajo, clipping del ultimo render). Diagnostico, no veredicto artistico.", "read", false, false, {}),
         S("analysis.render_stats", "Estadísticas del último render (INVALID_OPERATION si no hay).", "read", false, false, {}),
         S("history.list", "Profundidad del historial.", "read", false, false, {}),
         S("history.undo", "Deshace la última operación.", "edit", false, true, {}),
@@ -1914,6 +1915,150 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             perTrack.push(std::move(pt));
         }
         j.set("perTrack", std::move(perTrack));
+        return okOut(std::move(j));
+    }
+    if (name == "music.evaluate") {
+        // Evaluacion musical sobre el MIDI real del proyecto (+ ultimo render si existe).
+        // Umbrales: detectores de problemas groseros/repetitivos, no un veredicto artistico.
+        const int64_t barTicks = 960LL * std::max(1, p.timeSigNumerator) * 4 / std::max(1, p.timeSigDenominator);
+        auto lowerOf = [](std::string s) {
+            for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return s;
+        };
+        Value issues = Value::array();
+        auto addIssue = [&](const std::string& code, const std::string& severity, const std::string& msg, int64_t tid) {
+            Value j = Value::object();
+            j.set("code", Value::str(code));
+            j.set("severity", Value::str(severity));
+            j.set("message", Value::str(msg));
+            j.set("trackId", Value::integer(tid));
+            issues.push(std::move(j));
+        };
+        Value perTrack = Value::array();
+        int64_t totalNotes = 0;
+        std::vector<int64_t> kickOnsets;
+        std::vector<std::pair<int64_t, int64_t>> bassOnsets; // (inicio, duracion)
+        int64_t firstBassTrack = 0;
+        int64_t projectBars = 1;
+        for (const auto& t : p.tracks) {
+            if (t.kind != TrackKind::Midi) continue;
+            struct Ev { int64_t absStart; int pitch; };
+            std::vector<Ev> evs;
+            int64_t maxEnd = 0;
+            for (const auto& c : t.midiClips) {
+                maxEnd = std::max(maxEnd, c.startTick + c.lengthTicks);
+                for (const auto& n : c.notes) {
+                    int64_t absStart = c.startTick + n.startTick;
+                    evs.push_back({absStart, n.pitch});
+                    maxEnd = std::max(maxEnd, absStart + n.lengthTicks);
+                }
+            }
+            totalNotes += static_cast<int64_t>(evs.size());
+            int64_t bars = evs.empty() ? 0 : std::max<int64_t>(1, (maxEnd + barTicks - 1) / barTicks);
+            projectBars = std::max(projectBars, bars);
+            std::string lname = lowerOf(t.name);
+            std::string ikind;
+            if (t.instrument) ikind = lowerOf(t.instrument->kind);
+            bool isSampler = ikind.rfind("dawai.sampler", 0) == 0;
+            // En baterias el loop repetitivo es idiomatico (dembow): se reporta la
+            // metrica, pero no se emite como problema de densidad/repeticion/monotonia.
+            bool isDrum = isSampler || ikind.find("drum") != std::string::npos;
+            bool isKickName = lname.find("kick") != std::string::npos || lname.find("bom") != std::string::npos;
+            bool isBassName = lname.find("bass") != std::string::npos || lname.find("bajo") != std::string::npos ||
+                              lname.find("sub") != std::string::npos;
+            bool isBassInst = ikind.find("bass") != std::string::npos || ikind.find("sub-bass") != std::string::npos;
+            if (isKickName)
+                for (const auto& e : evs) kickOnsets.push_back(e.absStart);
+            if ((isBassName || isBassInst) && !evs.empty()) {
+                if (firstBassTrack == 0) firstBassTrack = t.id;
+                for (const auto& c : t.midiClips)
+                    for (const auto& n : c.notes)
+                        bassOnsets.push_back({c.startTick + n.startTick, n.lengthTicks});
+            }
+            // Firma ritmica por compas (paso 16avo + clase de altura) y ocupacion.
+            std::vector<std::set<std::pair<int64_t, int>>> sigs;
+            std::vector<int64_t> barNoteCount;
+            std::set<int> pitchClasses;
+            if (bars > 0) {
+                sigs.assign(static_cast<size_t>(bars), {});
+                barNoteCount.assign(static_cast<size_t>(bars), 0);
+                for (const auto& e : evs) {
+                    int64_t b = std::min<int64_t>(bars - 1, e.absStart / barTicks);
+                    int64_t inBar = e.absStart - b * barTicks;
+                    int64_t step16 = inBar * 16 / barTicks;
+                    int pc = ((e.pitch % 12) + 12) % 12;
+                    sigs[static_cast<size_t>(b)].insert({step16, pc});
+                    barNoteCount[static_cast<size_t>(b)]++;
+                    pitchClasses.insert(pc);
+                }
+            }
+            int64_t emptyBars = 0;
+            for (int64_t cnum : barNoteCount) if (cnum == 0) ++emptyBars;
+            double repetition = 0.0;
+            {
+                int64_t pairs = 0, same = 0;
+                for (size_t b = 1; b < sigs.size(); ++b) {
+                    if (!sigs[b - 1].empty() && !sigs[b].empty()) {
+                        ++pairs;
+                        if (sigs[b - 1] == sigs[b]) ++same;
+                    }
+                }
+                repetition = pairs > 0 ? static_cast<double>(same) / static_cast<double>(pairs) : 0.0;
+            }
+            double notesPerBar = bars > 0 ? static_cast<double>(evs.size()) / static_cast<double>(bars) : 0.0;
+            Value pt = Value::object();
+            pt.set("trackId", Value::integer(t.id));
+            pt.set("name", Value::str(t.name));
+            pt.set("notes", Value::integer(static_cast<int64_t>(evs.size())));
+            pt.set("bars", Value::integer(bars));
+            pt.set("notesPerBar", Value::number(notesPerBar));
+            pt.set("emptyBars", Value::integer(emptyBars));
+            pt.set("repetitionRatio", Value::number(repetition));
+            pt.set("pitchClasses", Value::integer(static_cast<int64_t>(pitchClasses.size())));
+            pt.set("isSampler", Value::boolean(isSampler));
+            perTrack.push(std::move(pt));
+            if (!isDrum && !evs.empty() && bars >= 4 && repetition > 0.8)
+                addIssue("REPETITION_EXCESSIVE", "warning",
+                         "compases adyacentes casi identicos (ratio " + std::to_string(repetition) + ") en " + t.name, t.id);
+            if (!isDrum && notesPerBar > 48.0)
+                addIssue("DENSITY_HIGH", "high",
+                         "densidad de " + std::to_string(static_cast<int64_t>(notesPerBar)) + " notas/compas en " + t.name, t.id);
+            if (!isSampler && bars >= 4 && static_cast<double>(emptyBars) / static_cast<double>(bars) > 0.5)
+                addIssue("EMPTY_BARS", "warning",
+                         "mas de la mitad de los compases vacios en " + t.name, t.id);
+            if (!isDrum && evs.size() > 16 && pitchClasses.size() <= 2)
+                addIssue("MONOTONE_PITCH", "warning",
+                         "solo " + std::to_string(pitchClasses.size()) + " clases de altura en " + t.name, t.id);
+        }
+        // Solape kick-bajo: bajo LARGO sostenido sobre el kick enmascara el grave.
+        // (Bombo+sub cortos alineados son intencionales en reggaeton y no cuentan.)
+        int64_t overlaps = 0;
+        for (const auto& bo : bassOnsets) {
+            if (bo.second <= 480) continue;
+            for (int64_t ko : kickOnsets) {
+                if (std::llabs(bo.first - ko) <= 60) { ++overlaps; break; }
+            }
+        }
+        if (overlaps >= 4)
+            addIssue("KICK_BASS_OVERLAP", "high",
+                     std::to_string(overlaps) + " notas largas de bajo coinciden con el kick (<=60 ticks)",
+                     firstBassTrack);
+        if (hasLastRender_) {
+            const Value* pk = lastRenderStats_.find("peak");
+            if (pk && pk->asDouble() > 1.0)
+                addIssue("CLIPPING_RISK", "high",
+                         "el ultimo render supera 0 dBFS (pico " + std::to_string(pk->asDouble()) + ")", 0);
+        }
+        int64_t highCount = 0;
+        for (const auto& is2 : issues.asArray())
+            if (is2.find("severity") && is2.find("severity")->asString() == "high") ++highCount;
+        Value j = Value::object();
+        j.set("totalNotes", Value::integer(totalNotes));
+        j.set("bars", Value::integer(projectBars));
+        j.set("tracks", std::move(perTrack));
+        j.set("issues", issues);
+        j.set("highIssueCount", Value::integer(highCount));
+        j.set("issueCount", Value::integer(static_cast<int64_t>(j.find("issues")->asArray().size())));
         return okOut(std::move(j));
     }
     if (name == "analysis.render_stats") {

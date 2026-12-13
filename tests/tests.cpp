@@ -3103,6 +3103,99 @@ static void testAdvancedAudio() {
     }
 }
 
+static void testMusicEval() {
+    g_current = "music-eval";
+    auto hasIssue = [](const ExecResult& r, const char* code) {
+        if (!r.ok || !r.result.find("issues")) return false;
+        for (const auto& is2 : r.result.find("issues")->asArray())
+            if (is2.find("code") && is2.find("code")->asString() == code) return true;
+        return false;
+    };
+    auto addNote = [](Dispatcher& d, int64_t tid, int64_t cid, int pitch, int64_t start, int64_t len) {
+        return exec(d, "midi.add_note",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                        ",\"pitch\":" + std::to_string(pitch) + ",\"startTick\":" + std::to_string(start) +
+                        ",\"lengthTicks\":" + std::to_string(len) + ",\"velocity\":100}");
+    };
+
+    // A) Repeticion excesiva: mismo patron en 8 compases.
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Bajo"})");
+        int64_t tid = trackIdOf(tr);
+        auto cl = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":30720}");
+        int64_t cid = clipIdOf(cl);
+        for (int b = 0; b < 8; ++b) {
+            addNote(d, tid, cid, 41, b * 3840, 400);
+            addNote(d, tid, cid, 48, b * 3840 + 1920, 400);
+        }
+        auto ev = exec(d, "music.evaluate", "{}");
+        CHECK(ev.ok && hasIssue(ev, "REPETITION_EXCESSIVE"), "music.evaluate detecta repeticion excesiva");
+    }
+
+    // B) Densidad alta en pista melodica.
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Lead"})");
+        int64_t tid = trackIdOf(tr);
+        auto cl = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":15360}");
+        int64_t cid = clipIdOf(cl);
+        const int scaleP[7] = {60, 62, 64, 65, 67, 69, 71};
+        for (int i = 0; i < 256; ++i)
+            addNote(d, tid, cid, scaleP[i % 7], i * 60, 55);
+        auto ev = exec(d, "music.evaluate", "{}");
+        CHECK(ev.ok && hasIssue(ev, "DENSITY_HIGH"), "music.evaluate detecta densidad alta");
+    }
+
+    // C) Solape kick-bajo en los mismos ticks.
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto tk = exec(d, "track.create", R"({"kind":"midi","name":"Kick"})");
+        int64_t kt = trackIdOf(tk);
+        auto ck = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(kt) + ",\"lengthTicks\":15360}");
+        int64_t kcid = clipIdOf(ck);
+        auto tb = exec(d, "track.create", R"({"kind":"midi","name":"Bass"})");
+        int64_t bt = trackIdOf(tb);
+        auto cb = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(bt) + ",\"lengthTicks\":15360}");
+        int64_t bcid = clipIdOf(cb);
+        for (int i = 0; i < 8; ++i) {
+            addNote(d, kt, kcid, 36, i * 1920, 400);
+            addNote(d, bt, bcid, 41, i * 1920, 900); // bajo largo sostenido sobre el kick
+        }
+        auto ev = exec(d, "music.evaluate", "{}");
+        CHECK(ev.ok && hasIssue(ev, "KICK_BASS_OVERLAP"), "music.evaluate detecta solape kick-bajo");
+    }
+
+    // D) Patron dembow-ish coordinado: sin issues high.
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto tk = exec(d, "track.create", R"({"kind":"midi","name":"Kick"})");
+        int64_t kt = trackIdOf(tk);
+        auto ck = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(kt) + ",\"lengthTicks\":15360}");
+        int64_t kcid = clipIdOf(ck);
+        auto tb = exec(d, "track.create", R"({"kind":"midi","name":"Bass"})");
+        int64_t bt = trackIdOf(tb);
+        auto cb = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(bt) + ",\"lengthTicks\":15360}");
+        int64_t bcid = clipIdOf(cb);
+        const int roots[4] = {33, 29, 36, 31};
+        for (int b = 0; b < 4; ++b) {
+            addNote(d, kt, kcid, 36, b * 3840, 400);
+            addNote(d, kt, kcid, 36, b * 3840 + 1920, 400);
+            if (b == 2) addNote(d, kt, kcid, 36, b * 3840 + 2400, 300); // variacion
+            if (b == 3) addNote(d, kt, kcid, 36, b * 3840 + 960, 300);  // variacion
+            addNote(d, bt, bcid, roots[b], b * 3840 + 480, 900);  // bajo desplazado del kick
+            addNote(d, bt, bcid, roots[b] + 12, b * 3840 + 2880, 700);
+        }
+        auto ev = exec(d, "music.evaluate", "{}");
+        double high = ev.ok && ev.result.find("highIssueCount") ? ev.result.find("highIssueCount")->asDouble() : -1;
+        CHECK(ev.ok && high == 0, "music.evaluate: patron coordinado sin issues high");
+    }
+}
+
 // Registro de suites (Fase de optimizacion): niveles smoke < integration < full.
 // Sin argumentos se ejecuta FULL (compatibilidad total con el comportamiento previo).
 struct SuiteCase {
@@ -3146,6 +3239,7 @@ static const SuiteCase kSuites[] = {
     {"native-effects", "integration", "audio-effects,render,audio", testNativeEffects},
     {"composition", "integration", "core,commands,audio", testComposition},
     {"advanced-audio", "integration", "audio,analysis,render,commands", testAdvancedAudio},
+    {"music-eval", "integration", "core,commands", testMusicEval},
 };
 
 static int levelRank(const std::string& lvl) {
