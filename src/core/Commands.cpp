@@ -18,6 +18,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -486,6 +487,8 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"path", "string", true, ""}}),
         S("analysis.stereo", "Analiza imagen estereo de un WAV (correlacion, energia mid/side).", "read", false, false,
           {P{"path", "string", true, ""}}),
+        S("sound.analyze_samples", "Sound Intelligence: rasgos medidos por sample (ataque, decaimiento, bandas, crest, transitorios, ZCR) + rol sugerido por funcion.", "read", false, false,
+          {P{"paths", "array", true, "rutas permitidas (max 500)"}}),
         S("render.master", "Mastering: render + normalizacion LUFS + limiter de techo true-peak + dither.", "export", false, false,
           {P{"outputPath", "string", true, ""}, P{"targetLufs", "number", false, "defecto -14"},
            P{"ceilingDbTp", "number", false, "defecto -1"}, P{"sampleRate", "integer", false, ""},
@@ -630,6 +633,10 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
            P{"timingTicks", "integer", false, "defecto 20"}, P{"velocityAmount", "integer", false, "defecto 15"},
            P{"seed", "integer", false, "defecto 1"}}),
+        S("midi.groove_humanize", "Humanizacion musical por funcion ritmica: acentos por clase de tiempo, timing escalado (beat casi fijo), deriva por compas. Determinista por semilla.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"seed", "integer", false, "defecto 1"}, P{"amount", "number", false, "0..1 defecto 0.6"},
+           P{"timingTicks", "integer", false, "defecto 24"}, P{"velocityAmount", "integer", false, "defecto 16"}}),
         S("midi.detect_key", "Detecta tonalidad probable del clip (histograma de clases).", "read", false, false,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}}),
         S("midi.detect_chords", "Detecta acordes por grupos de inicio simultaneo.", "read", false, false,
@@ -1526,6 +1533,212 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (!audio::writeWav(canonOut, outW.samples.data(), outW.frames(), outW.channels, outW.sampleRate, depth, werr))
                 return errOut("IO_ERROR", werr, "outputPath");
         }
+        return okOut(std::move(j));
+    }
+    if (name == "sound.analyze_samples") {
+        const Value* arr = params.find("paths");
+        if (!arr || !arr->isArray()) return errOut("VALIDATION_MISSING_FIELD", "paths (array) requerido", "paths");
+        if (arr->asArray().size() > 500) return errOut("VALIDATION_OUT_OF_RANGE", "maximo 500 rutas", "paths");
+        auto rangeScore = [](double v, double lo, double hi) {
+            if (v >= lo && v <= hi) return 1.0;
+            double d = v < lo ? lo - v : v - hi;
+            return std::max(0.0, 1.0 - (d / std::max(hi - lo, 1e-9)) * 0.7);
+        };
+        auto fftMag = [](const std::vector<double>& in) {
+            const size_t n = in.size();
+            std::vector<std::complex<double>> a(n);
+            for (size_t i = 0; i < n; ++i) a[i] = in[i];
+            for (size_t i = 1, j = 0; i < n; ++i) {
+                size_t bit = n >> 1;
+                for (; j & bit; bit >>= 1) j ^= bit;
+                j ^= bit;
+                if (i < j) std::swap(a[i], a[j]);
+            }
+            for (size_t len = 2; len <= n; len <<= 1) {
+                double ang = -2.0 * 3.14159265358979323846 / static_cast<double>(len);
+                std::complex<double> wlen(std::cos(ang), std::sin(ang));
+                for (size_t i = 0; i < n; i += len) {
+                    std::complex<double> w(1.0, 0.0);
+                    for (size_t j = 0; j < len / 2; ++j) {
+                        auto u = a[i + j];
+                        auto v = a[i + j + len / 2] * w;
+                        a[i + j] = u + v;
+                        a[i + j + len / 2] = u - v;
+                        w *= wlen;
+                    }
+                }
+            }
+            std::vector<double> mag(n / 2);
+            for (size_t i = 0; i < n / 2; ++i) mag[i] = std::abs(a[i]);
+            return mag;
+        };
+        Value samples = Value::array();
+        for (const auto& pv : arr->asArray()) {
+            if (!pv.isString()) return errOut("VALIDATION_INVALID_TYPE", "paths debe contener textos", "paths");
+            std::string path = pv.asString();
+            Value j = Value::object();
+            j.set("path", Value::str(path));
+            std::string canon;
+            if (!pathAllowed(path, canon)) {
+                j.set("ok", Value::boolean(false));
+                j.set("error", Value::str("ruta fuera de los directorios permitidos"));
+                samples.push(std::move(j));
+                continue;
+            }
+            audio::AudioFileMeta meta = audio::probeAudioFile(canon, true);
+            j.set("format", Value::str(meta.format));
+            j.set("durationSeconds", Value::number(meta.durationSeconds));
+            j.set("sampleRate", Value::integer(meta.sampleRate));
+            j.set("channels", Value::integer(meta.channels));
+            if (!meta.decodedOk || meta.decoded.frames() <= 0) {
+                j.set("ok", Value::boolean(false));
+                j.set("error", Value::str(meta.error.empty() ? "sin decodificacion en este motor" : meta.error));
+                samples.push(std::move(j));
+                continue;
+            }
+            const audio::WavData& w = meta.decoded;
+            const int64_t frames = w.frames();
+            const int sr = std::max(1, w.sampleRate);
+            std::vector<double> mono(static_cast<size_t>(frames), 0.0);
+            for (int64_t i = 0; i < frames; ++i) {
+                double acc = 0;
+                for (int cch = 0; cch < w.channels; ++cch)
+                    acc += w.samples[static_cast<size_t>(i) * static_cast<size_t>(w.channels) + static_cast<size_t>(cch)];
+                mono[static_cast<size_t>(i)] = acc / std::max(1, w.channels);
+            }
+            double peak = 0, sumSq = 0;
+            int64_t ipk = 0, crossings = 0;
+            for (int64_t i = 0; i < frames; ++i) {
+                double av = std::fabs(mono[static_cast<size_t>(i)]);
+                if (av > peak) { peak = av; ipk = i; }
+                sumSq += mono[static_cast<size_t>(i)] * mono[static_cast<size_t>(i)];
+                if (i > 0 && ((mono[static_cast<size_t>(i - 1)] < 0 && mono[static_cast<size_t>(i)] >= 0) ||
+                              (mono[static_cast<size_t>(i - 1)] > 0 && mono[static_cast<size_t>(i)] <= 0)))
+                    ++crossings;
+            }
+            double rms = frames > 0 ? std::sqrt(sumSq / static_cast<double>(frames)) : 0.0;
+            double crestDb = (peak > 0 && rms > 0) ? 20.0 * std::log10(peak / rms) : 0.0;
+            int64_t i90 = ipk;
+            for (int64_t i = 0; i < frames; ++i)
+                if (std::fabs(mono[static_cast<size_t>(i)]) >= 0.9 * peak) { i90 = i; break; }
+            double attackMs = 1000.0 * static_cast<double>(i90) / sr;
+            double decay20Ms = 1000.0 * static_cast<double>(frames - ipk) / sr;
+            {
+                const int64_t win = 64;
+                for (int64_t i = ipk; i < frames; ++i) {
+                    double env = 0;
+                    for (int64_t k = i; k < std::min(frames, i + win); ++k)
+                        env = std::max(env, std::fabs(mono[static_cast<size_t>(k)]));
+                    if (env < 0.1 * peak) { decay20Ms = 1000.0 * static_cast<double>(i - ipk) / sr; break; }
+                }
+            }
+            // Transitorios por novedad de energia (ventanas 10 ms / hop 5 ms).
+            int64_t transientCount = 0;
+            {
+                const int64_t win = std::max<int64_t>(1, sr / 100), hop = std::max<int64_t>(1, sr / 200);
+                std::vector<double> en;
+                for (int64_t s0 = 0; s0 + win <= frames; s0 += hop) {
+                    double e = 0;
+                    for (int64_t k = s0; k < s0 + win; ++k) e += mono[static_cast<size_t>(k)] * mono[static_cast<size_t>(k)];
+                    en.push_back(e / static_cast<double>(win));
+                }
+                if (en.size() > 2) {
+                    std::vector<double> nov(en.size(), 0.0);
+                    for (size_t i = 1; i < en.size(); ++i) nov[i] = std::max(0.0, en[i] - en[i - 1]);
+                    double mean = 0;
+                    for (double e : nov) mean += e;
+                    mean /= static_cast<double>(nov.size());
+                    double var = 0;
+                    for (double e : nov) var += (e - mean) * (e - mean);
+                    double sd = std::sqrt(var / static_cast<double>(nov.size()));
+                    double thr = mean + 2.5 * sd;
+                    for (size_t i = 1; i < nov.size(); ++i)
+                        if (nov[i] > thr) ++transientCount;
+                }
+            }
+            // Bandas + centroide (FFT de los primeros 4096 mono con Hann).
+            double lowR = 0, midR = 0, highR = 0, centroid = 0;
+            {
+                const size_t N = 4096;
+                std::vector<double> seg(N, 0.0);
+                size_t take = std::min<size_t>(N, mono.size());
+                for (size_t i = 0; i < take; ++i) {
+                    double winv = 0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(N - 1));
+                    seg[i] = mono[i] * winv;
+                }
+                auto mag = fftMag(seg);
+                double tot = 0, wsum = 0, lo = 0, mid = 0, hi = 0;
+                for (size_t b = 0; b < mag.size(); ++b) {
+                    double f = static_cast<double>(b) * sr / static_cast<double>(N);
+                    tot += mag[b];
+                    wsum += f * mag[b];
+                    if (f < 150) lo += mag[b];
+                    else if (f < 4000) mid += mag[b];
+                    else hi += mag[b];
+                }
+                if (tot > 0) {
+                    lowR = lo / tot; midR = mid / tot; highR = hi / tot;
+                    centroid = wsum / tot;
+                }
+            }
+            double dur = meta.durationSeconds;
+            double zcr = frames > 0 ? static_cast<double>(crossings) * sr / static_cast<double>(frames) : 0.0;
+            j.set("ok", Value::boolean(true));
+            j.set("peak", Value::number(peak));
+            j.set("rms", Value::number(rms));
+            j.set("crestDb", Value::number(crestDb));
+            j.set("attackMs", Value::number(attackMs));
+            j.set("decay20Ms", Value::number(decay20Ms));
+            j.set("centroidHz", Value::number(centroid));
+            j.set("lowRatio", Value::number(lowR));
+            j.set("midRatio", Value::number(midR));
+            j.set("highRatio", Value::number(highR));
+            j.set("zeroCrossingRate", Value::number(zcr));
+            j.set("transientCount", Value::integer(transientCount));
+            // Rol sugerido: mandan los rasgos medidos; el nombre solo ajusta la confianza.
+            struct RoleScore { const char* role; double score; };
+            std::vector<RoleScore> scores = {
+                {"kick", rangeScore(dur, 0.08, 0.6) * 0.3 + rangeScore(lowR, 0.25, 1.0) * 0.35 +
+                            rangeScore(attackMs, 0, 60) * 0.2 + rangeScore(peak, 0.6, 1.01) * 0.15},
+                {"bass", rangeScore(dur, 0.25, 3.0) * 0.3 + rangeScore(lowR, 0.5, 1.0) * 0.4 +
+                            rangeScore(centroid, 0, 800) * 0.3},
+                {"snare", rangeScore(dur, 0.08, 0.5) * 0.3 + rangeScore(centroid, 1800, 6000) * 0.3 +
+                            rangeScore(attackMs, 0, 30) * 0.2 + rangeScore(peak, 0.55, 1.01) * 0.2},
+                {"clap", rangeScore(dur, 0.15, 1.5) * 0.3 + rangeScore(centroid, 1000, 5000) * 0.3 +
+                           rangeScore(decay20Ms, 80, 1500) * 0.25 + rangeScore(attackMs, 0, 60) * 0.15},
+                {"chat", rangeScore(dur, 0.0, 0.25) * 0.4 + rangeScore(centroid, 4500, 16000) * 0.4 +
+                           rangeScore(peak, 0.3, 1.01) * 0.2},
+                {"ohat", rangeScore(dur, 0.25, 1.5) * 0.4 + rangeScore(centroid, 4000, 16000) * 0.4 +
+                           rangeScore(peak, 0.25, 1.01) * 0.2},
+                {"shaker", rangeScore(dur, 0.08, 0.6) * 0.3 + rangeScore(centroid, 4500, 16000) * 0.35 +
+                             rangeScore(attackMs, 5, 120) * 0.2 + rangeScore(peak, 0.2, 1.01) * 0.15},
+                {"perc", rangeScore(dur, 0.02, 0.3) * 0.35 + rangeScore(centroid, 600, 4500) * 0.35 +
+                           rangeScore(peak, 0.35, 1.01) * 0.3},
+                {"crash", rangeScore(dur, 0.8, 4.0) * 0.45 + rangeScore(centroid, 3500, 14000) * 0.35 +
+                            rangeScore(peak, 0.25, 0.95) * 0.2},
+            };
+            const RoleScore* best = nullptr;
+            for (const auto& rs : scores)
+                if (!best || rs.score > best->score) best = &rs;
+            std::string lowPath = path;
+            for (char& ch : lowPath) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            double conf = best ? best->score : 0.0;
+            if (best) {
+                std::string roleName = best->role;
+                bool nameMatch = lowPath.find(roleName) != std::string::npos ||
+                                 (roleName == "chat" && lowPath.find("hat") != std::string::npos) ||
+                                 (roleName == "kick" && lowPath.find("bom") != std::string::npos);
+                if (nameMatch) conf = std::min(1.0, conf + 0.15);
+                else conf = std::max(0.0, conf - 0.1);
+                j.set("suggestedRole", Value::str(roleName));
+            } else {
+                j.set("suggestedRole", Value::str("unknown"));
+            }
+            j.set("roleConfidence", Value::number(conf));
+            samples.push(std::move(j));
+        }
+        Value j = Value::object();
+        j.set("samples", std::move(samples));
         return okOut(std::move(j));
     }
     if (name == "analysis.transients" || name == "analysis.stereo") {
@@ -2434,6 +2647,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     }
     if (name == "midi.generate_chords" || name == "midi.generate_melody" || name == "midi.generate_bass" ||
         name == "midi.generate_drums" || name == "midi.arpeggiate" || name == "midi.humanize" ||
+        name == "midi.groove_humanize" ||
         name == "midi.detect_key" || name == "midi.detect_chords") {
         int64_t tid = 0, cid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
@@ -2562,6 +2776,62 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             Value j = Value::object();
             j.set("id", Value::integer(c->id));
             j.set("noteCount", Value::integer(static_cast<int64_t>(c->notes.size())));
+            return okOut(std::move(j));
+        }
+        if (name == "midi.groove_humanize") {
+            int64_t seed = 1, timing = 24, velAmt = 16;
+            double amount = 0.6;
+            if (auto e = optInt(params, "seed", seed)) return errOut(*e);
+            if (auto e = optInt(params, "timingTicks", timing)) return errOut(*e);
+            if (auto e = optInt(params, "velocityAmount", velAmt)) return errOut(*e);
+            if (auto e = optNum(params, "amount", amount)) return errOut(*e);
+            if (!(amount >= 0.0 && amount <= 1.0))
+                return errOut("VALIDATION_OUT_OF_RANGE", "amount fuera de 0..1", "amount");
+            if (timing < 0 || timing > 480 || velAmt < 0 || velAmt > 64)
+                return errOut("VALIDATION_OUT_OF_RANGE", "timingTicks/velocityAmount fuera de rango", "timingTicks");
+            const int64_t barTicks = 960LL * std::max(1, p.timeSigNumerator) * 4 / std::max(1, p.timeSigDenominator);
+            const int64_t beatTicks = barTicks / 4, eighthTicks = barTicks / 8;
+            std::mt19937 rng(static_cast<uint32_t>(seed));
+            std::vector<MidiNote> copies = c->notes;
+            std::sort(copies.begin(), copies.end(), [](const MidiNote& a, const MidiNote& b) {
+                if (a.startTick != b.startTick) return a.startTick < b.startTick;
+                return a.pitch < b.pitch;
+            });
+            static const double kAccentCycle[4] = {1.0, 0.78, 0.88, 0.70};
+            for (auto& n : copies) {
+                int64_t absTick = c->startTick + n.startTick;
+                int64_t posInBar = ((absTick % barTicks) + barTicks) % barTicks;
+                int64_t step16 = posInBar / std::max<int64_t>(1, barTicks / 16);
+                int cls = (posInBar % beatTicks == 0) ? 0 : (posInBar % eighthTicks == 0 ? 1 : 2);
+                double tScale = cls == 0 ? 0.12 : (cls == 1 ? 0.5 : 1.0);
+                int64_t maxShift = static_cast<int64_t>(std::llround(static_cast<double>(timing) * amount * tScale));
+                int64_t shift = 0;
+                if (maxShift > 0) {
+                    std::uniform_int_distribution<int64_t> d(-maxShift, maxShift);
+                    shift = d(rng);
+                }
+                double target = cls == 0 ? 112.0 : (cls == 1 ? 96.0 : 84.0 * kAccentCycle[step16 % 4]);
+                int64_t barIdx = absTick / barTicks;
+                double drift = (barIdx % 4 == 3) ? 0.95 : ((barIdx % 2 == 1) ? 1.03 : 1.0);
+                target *= drift;
+                int jitter = 0;
+                if (velAmt > 0) {
+                    std::uniform_int_distribution<int> dv(-velAmt, velAmt);
+                    jitter = dv(rng);
+                }
+                double blended = 0.5 * n.velocity + 0.5 * target + jitter * amount;
+                int64_t ns = n.startTick + shift;
+                ns = std::max<int64_t>(0, std::min(ns, std::max<int64_t>(0, c->lengthTicks - n.lengthTicks)));
+                n.startTick = ns;
+                n.velocity = static_cast<int>(std::max<int64_t>(1, std::min<int64_t>(127, static_cast<int64_t>(std::llround(blended)))));
+            }
+            for (const auto& n : copies)
+                if (auto v = validate(n, c->lengthTicks)) return errOut(*v);
+            c->notes = std::move(copies);
+            Value j = Value::object();
+            j.set("id", Value::integer(c->id));
+            j.set("noteCount", Value::integer(static_cast<int64_t>(c->notes.size())));
+            j.set("seed", Value::integer(seed));
             return okOut(std::move(j));
         }
         // Generacion: acumular en temporal y validar antes de insertar.

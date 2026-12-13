@@ -3196,6 +3196,113 @@ static void testMusicEval() {
     }
 }
 
+static void testSoundIntel() {
+    g_current = "sound-intel";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    const int sr = 48000;
+    const double kPiT = 3.141592653589793;
+    auto writeStereo = [&](const char* name, const std::vector<float>& inter) {
+        std::string werr;
+        return daw::audio::writeWav((g_tmp / name).string(), inter.data(),
+                                     static_cast<int>(inter.size() / 2), 2, sr,
+                                     daw::audio::BitDepth::Pcm16, werr);
+    };
+    // Seno 100 Hz (grave, centroid bajo, ratio <150 Hz alto).
+    std::vector<float> sine(static_cast<size_t>(sr / 2) * 2, 0.0f);
+    for (int i = 0; i < sr / 2; ++i) {
+        float v = static_cast<float>(0.6 * std::sin(2.0 * kPiT * 100.0 * i / sr));
+        sine[static_cast<size_t>(i) * 2] = v;
+        sine[static_cast<size_t>(i) * 2 + 1] = v;
+    }
+    CHECK(writeStereo("si_sine.wav", sine), "wav seno para sound intel");
+    // Ruido (centroide alto, ZCR alto).
+    std::vector<float> noise(static_cast<size_t>(sr / 4) * 2, 0.0f);
+    uint32_t lcg = 12345u;
+    for (int i = 0; i < sr / 4; ++i) {
+        lcg = lcg * 1664525u + 1013904223u;
+        float v = static_cast<float>(0.7 * (static_cast<int>(lcg >> 9) % 2000 - 1000) / 1000.0);
+        noise[static_cast<size_t>(i) * 2] = v;
+        noise[static_cast<size_t>(i) * 2 + 1] = v;
+    }
+    CHECK(writeStereo("si_noise.wav", noise), "wav ruido para sound intel");
+
+    auto an = exec(d, "sound.analyze_samples",
+                   "{\"paths\":[\"" + (g_tmp / "si_sine.wav").string() + "\",\"" +
+                       (g_tmp / "si_noise.wav").string() + "\",\"" +
+                       (g_tmp / "si_missing.wav").string() + "\"]}");
+    CHECK(an.ok && an.result.find("samples") && an.result.find("samples")->asArray().size() == 3,
+          "sound.analyze_samples devuelve 3 entradas");
+    if (an.ok && an.result.find("samples") && an.result.find("samples")->asArray().size() == 3) {
+        const auto& s0 = an.result.find("samples")->asArray()[0];
+        const auto& s1 = an.result.find("samples")->asArray()[1];
+        const auto& s2 = an.result.find("samples")->asArray()[2];
+        CHECK(s0.find("ok") && s0.find("ok")->asBool() &&
+                  s0.find("centroidHz")->asDouble() < 300.0 && s0.find("lowRatio")->asDouble() > 0.4,
+              "seno 100 Hz: centroide bajo y ratio grave alto");
+        CHECK(s1.find("ok") && s1.find("ok")->asBool() &&
+                  s1.find("centroidHz")->asDouble() > 2500.0 &&
+                  s1.find("zeroCrossingRate")->asDouble() > 5000.0,
+              "ruido: centroide y ZCR altos");
+        CHECK(s2.find("ok") && !s2.find("ok")->asBool(), "ruta ausente -> ok=false sin romper el lote");
+        CHECK(s0.find("suggestedRole") && s0.find("roleConfidence"), "rol sugerido + confianza presentes");
+    }
+
+    // Groove humanize: determinista, downbeats casi fijos, acentos por clase.
+    auto buildClip = [](Dispatcher& dd) {
+        auto tr = exec(dd, "track.create", R"({"kind":"midi","name":"Hat"})");
+        int64_t tid = trackIdOf(tr);
+        auto cl = exec(dd, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":7680}");
+        int64_t cid = clipIdOf(cl);
+        for (int i = 0; i < 32; ++i)
+            exec(dd, "midi.add_note",
+                 "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                     ",\"pitch\":42,\"startTick\":" + std::to_string(i * 240) +
+                     ",\"lengthTicks\":200,\"velocity\":80}");
+        return std::pair<int64_t, int64_t>(tid, cid);
+    };
+    auto notesOf = [](Dispatcher& dd, int64_t tid) {
+        auto tg = exec(dd, "track.get", "{\"trackId\":" + std::to_string(tid) + "}");
+        std::vector<std::pair<int64_t, int64_t>> out;
+        if (tg.ok && tg.result.find("midiClips") && !tg.result.find("midiClips")->asArray().empty())
+            for (const auto& n : tg.result.find("midiClips")->asArray()[0].find("notes")->asArray())
+                out.push_back({n.find("startTick")->asInt(), n.find("velocity")->asInt()});
+        return out;
+    };
+    Dispatcher g1, g2;
+    g1.allowDir(g_tmp.string());
+    g2.allowDir(g_tmp.string());
+    auto [gt1, gc1] = buildClip(g1);
+    auto [gt2, gc2] = buildClip(g2);
+    auto gh1 = exec(g1, "midi.groove_humanize",
+                    "{\"trackId\":" + std::to_string(gt1) + ",\"clipId\":" + std::to_string(gc1) +
+                        ",\"seed\":7,\"amount\":1.0,\"timingTicks\":24,\"velocityAmount\":16}");
+    auto gh2 = exec(g2, "midi.groove_humanize",
+                    "{\"trackId\":" + std::to_string(gt2) + ",\"clipId\":" + std::to_string(gc2) +
+                        ",\"seed\":7,\"amount\":1.0,\"timingTicks\":24,\"velocityAmount\":16}");
+    CHECK(gh1.ok && gh2.ok, "groove_humanize ok en ambas instancias");
+    auto n1 = notesOf(g1, gt1);
+    auto n2 = notesOf(g2, gt2);
+    CHECK(n1.size() == 32 && n1 == n2, "groove_humanize determinista por semilla");
+    if (n1.size() == 32) {
+        bool beatsStable = true;
+        double beatVel = 0, offVel = 0;
+        int beatN = 0, offN = 0;
+        for (size_t i = 0; i < n1.size(); ++i) {
+            int64_t orig = static_cast<int64_t>(i) * 240;
+            if (orig % 960 == 0) {
+                if (std::llabs(n1[i].first - orig) > 3) beatsStable = false;
+                beatVel += n1[i].second; ++beatN;
+            } else {
+                offVel += n1[i].second; ++offN;
+            }
+        }
+        CHECK(beatsStable, "downbeats casi fijos (<=3 ticks con timing 24)");
+        CHECK(beatN > 0 && offN > 0 && beatVel / beatN > offVel / offN,
+              "acentos: velocidad media en tiempos > semicorcheas");
+    }
+}
+
 // Registro de suites (Fase de optimizacion): niveles smoke < integration < full.
 // Sin argumentos se ejecuta FULL (compatibilidad total con el comportamiento previo).
 struct SuiteCase {
@@ -3240,6 +3347,7 @@ static const SuiteCase kSuites[] = {
     {"composition", "integration", "core,commands,audio", testComposition},
     {"advanced-audio", "integration", "audio,analysis,render,commands", testAdvancedAudio},
     {"music-eval", "integration", "core,commands", testMusicEval},
+    {"sound-intel", "integration", "audio,commands", testSoundIntel},
 };
 
 static int levelRank(const std::string& lvl) {

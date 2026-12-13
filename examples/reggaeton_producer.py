@@ -518,6 +518,8 @@ def main():
     ap.add_argument("--iterations", type=int, default=3)
     ap.add_argument("--knowledge", default=r"C:\Users\artur\Documents\projects\teoriaMusical\reggaeton_classic_knowledge",
                     help="base de conocimiento reggaeton_classic_knowledge (patrones CC0)")
+    ap.add_argument("--phase7", choices=["baseline", "sound", "groove", "full"], default="baseline",
+                    help="baseline | sound (Sound Intelligence) | groove (humanizacion) | full (todo)")
     args = ap.parse_args()
 
     out = pathlib.Path(args.out); out.mkdir(parents=True, exist_ok=True)
@@ -544,6 +546,7 @@ def main():
             if r:
                 by_role.setdefault(r, []).append(e)
         chosen = {}
+        scored_by_role = {}
         for role in ("kick", "snare", "clap", "chat", "ohat", "shaker", "perc", "palitos", "crash"):
             cands = by_role.get(role, [])
             dur_ok = [e for e in cands if 0.01 <= (e.get("durationSeconds") or 0) <= 3.5]
@@ -551,12 +554,13 @@ def main():
             if len(dur_ok) > 28:
                 idxs = sorted(set(int(i * (len(dur_ok) - 1) / 27) for i in range(28)))
                 dur_ok = [dur_ok[i] for i in idxs]
-            best, best_sc, best_f = None, -1.0, None
+            scored = []
             for e in dur_ok:
                 f = audio_features(e["path"])
-                sc = score_candidate(role, f)
-                if sc > best_sc:
-                    best, best_sc, best_f = e, sc, f
+                scored.append((score_candidate(role, f), e, f))
+            scored.sort(key=lambda t: -t[0])
+            scored_by_role[role] = scored
+            best_sc, best, best_f = (scored[0][0], scored[0][1], scored[0][2]) if scored else (-1.0, None, None)
             if best is not None and best_sc > 0.45:
                 chosen[role] = best["path"]
                 report["sampleChoices"][role] = {
@@ -567,6 +571,58 @@ def main():
                       f"dur={best_f['duration']:.2f}s low={best_f['lowRatio']:.2f} cent={best_f['centroid']:.0f}Hz")
             else:
                 print(f"[productor] {role}: sin candidato claro (mejor={best_sc:.2f}) -> drum-machine nativa")
+
+        # ---- Fase 7: Sound Intelligence (rasgos del motor para finalistas)
+        layer_candidate = {}  # role -> (path, attack_ms) para layering
+        if args.phase7 in ("sound", "full"):
+            finalist_paths = []
+            for role, scored in scored_by_role.items():
+                for sc, e, _f in scored[:3]:
+                    if e["path"] not in finalist_paths:
+                        finalist_paths.append(e["path"])
+            if finalist_paths:
+                ana = m.call("sound.analyze_samples", {"paths": finalist_paths}, actor="productor")
+                eng = {s["path"]: s for s in ana.get("samples", []) if s.get("ok")}
+                report["soundIntel"] = {}
+                for role, scored in scored_by_role.items():
+                    best_final, best_final_sc, second = None, -1.0, None
+                    ranked = []
+                    for lsc, e, _lf in scored[:3]:
+                        g = eng.get(e["path"])
+                        if not g:
+                            continue
+                        feats = {"duration": g["durationSeconds"], "peak": g["peak"],
+                                 "attack": g["attackMs"] / 1000.0, "decay20": g["decay20Ms"] / 1000.0,
+                                 "centroid": g["centroidHz"], "lowRatio": g["lowRatio"]}
+                        esc = score_candidate(role, feats)
+                        if g.get("suggestedRole") == role:
+                            esc += 0.2
+                        elif g.get("suggestedRole") in ("kick", "snare", "clap", "chat", "ohat", "shaker", "perc", "crash", "bass"):
+                            esc -= 0.15
+                        fin = 0.55 * lsc + 0.45 * min(1.0, esc)
+                        ranked.append((fin, e, g))
+                    ranked.sort(key=lambda t: -t[0])
+                    if ranked:
+                        fin, e, g = ranked[0]
+                        chosen[role] = e["path"]
+                        report["soundIntel"][role] = {
+                            "path": e["path"], "finalScore": round(fin, 3),
+                            "suggestedRole": g.get("suggestedRole"),
+                            "roleConfidence": round(g.get("roleConfidence", 0), 3),
+                            "attackMs": round(g["attackMs"], 2), "decay20Ms": round(g["decay20Ms"], 1),
+                            "crestDb": round(g["crestDb"], 1), "transientCount": g["transientCount"],
+                            "lowRatio": round(g["lowRatio"], 3), "midRatio": round(g["midRatio"], 3),
+                            "highRatio": round(g["highRatio"], 3)}
+                        print(f"[sound-intel] {role}: {pathlib.Path(e['path']).name} rol={g.get('suggestedRole')} "
+                              f"conf={g.get('roleConfidence', 0):.2f} crest={g['crestDb']:.1f}dB trans={g['transientCount']}")
+                        if len(ranked) > 1 and ranked[1][0] >= 0.5:
+                            e2, g2 = ranked[1][1], ranked[1][2]
+                            layer_candidate[role] = (e2["path"], g2["attackMs"])
+                    elif scored:
+                        chosen[role] = scored[0][1]["path"]
+                        layer_candidate[role] = (scored[1][1]["path"], (scored[1][2] or {}).get("attack", 0) * 1000.0) \
+                            if len(scored) > 1 else None
+        report["phase7"] = args.phase7
 
         # ---- Proyecto y pistas
         m.call("transport.set_tempo", {"bpm": args.bpm}, actor="productor")
@@ -614,6 +670,7 @@ def main():
 
         def write_patterns():
             notes, total_bars = build_current()
+            state["_last_notes"] = notes
             total = total_bars * PBAR
             for role, tid in role_track.items():
                 if role not in clips:
@@ -646,8 +703,91 @@ def main():
         # solo si el servidor lo permite; si no, se recrea el proyecto (ver bucle abajo).
 
         bars = write_patterns()
+
+        def add_fx(role, kind, params=None):
+            r = m.call("effects.add", {"trackId": role_track[role], "kind": kind}, actor="mezclador")
+            fid = r.get("id") if isinstance(r, dict) else None
+            if fid is None:
+                lst = m.call("effects.list", {"trackId": role_track[role]}, actor="mezclador")
+                effs = lst.get("effects", lst) if isinstance(lst, dict) else lst
+                fid = effs[-1]["id"]
+            if params:
+                m.call("effects.update", {"trackId": role_track[role], "effectId": fid,
+                                          "params": params}, actor="mezclador")
+            return fid
+
+        GROOVE_CFG = {"kick": (0.35, 12), "snare": (0.5, 16), "clap": (0.5, 16),
+                      "chat": (0.8, 24), "ohat": (0.6, 20), "shaker": (0.7, 20),
+                      "perc": (0.6, 18), "palitos": (0.6, 18), "crash": (0.25, 8)}
+
+        def apply_groove(roles=None):
+            if args.phase7 not in ("groove", "full"):
+                return
+            for i, (role, (amount, timing)) in enumerate(GROOVE_CFG.items()):
+                if roles is not None and role not in roles:
+                    continue
+                if role not in clips:
+                    continue
+                m.call("midi.groove_humanize",
+                       {"trackId": role_track[role], "clipId": clips[role],
+                        "seed": args.seed + i * 13, "amount": amount,
+                        "timingTicks": timing, "velocityAmount": 16}, actor="productor")
+            report.setdefault("grooveApplied", []).append(list(roles) if roles else "all")
+
+        def write_layer():
+            if args.phase7 != "full":
+                return
+            cand = layer_candidate.get("kick")
+            if not cand or not state.get("_last_notes"):
+                return
+            path2, atk2 = cand
+            total_ticks_local = bars * PBAR
+            if role_track.get("_kick_layer") is None:
+                t = m.call("track.create", {"kind": "midi", "name": "KickBody"}, actor="productor")
+                m.call("instrument.set_native", {"trackId": t["id"], "instrumentId": "dawai.sampler",
+                                                 "sourcePath": path2}, actor="productor")
+                m.call("mixer.set_gain_db", {"trackId": t["id"], "gainDb": -9.0}, actor="mezclador")
+                role_track["_kick_layer"] = t["id"]
+                c = m.call("midi.create_clip", {"trackId": t["id"], "startTick": 0,
+                                                "lengthTicks": total_ticks_local}, actor="compositor")
+                clips["_kick_layer"] = c["id"]
+            else:
+                m.call("midi.clear_clip", {"trackId": role_track["_kick_layer"],
+                                           "clipId": clips["_kick_layer"]},
+                       actor="compositor", confirm=True)
+            atk1 = (report.get("soundIntel", {}).get("kick") or {}).get("attackMs")
+            if atk1 is None:
+                atk1 = ((scored_by_role.get("kick") or [None])[0][2] or {}).get("attack", 0) * 1000.0 if scored_by_role.get("kick") else 0.0
+            off = int(round((atk1 - atk2) / 1000.0 * (args.bpm / 60.0) * 960))
+            off = max(-120, min(120, off))
+            for (tick, pitch, dur, vel) in state["_last_notes"].get("kick", []):
+                nt = tick + off
+                if nt < 0 or nt + dur > total_ticks_local:
+                    continue
+                m.call("midi.add_note", {"trackId": role_track["_kick_layer"],
+                                         "clipId": clips["_kick_layer"], "pitch": 60,
+                                         "startTick": nt, "lengthTicks": dur,
+                                         "velocity": max(1, int(vel * 0.8))}, actor="compositor")
+            report["layering"] = {"kickBody": path2, "attackOffsetTicks": off,
+                                  "mainAttackMs": round(float(atk1), 2), "layerAttackMs": round(float(atk2), 2)}
+            print(f"[layering] KickBody {pathlib.Path(path2).name} offset={off} ticks (ataques alineados)")
+
+        apply_groove()
+        write_layer()
         m.call("effects.add", {"trackId": role_track["chords"], "kind": "chorus"}, actor="mezclador")
         m.call("effects.add", {"trackId": role_track["lead"], "kind": "compressor"}, actor="mezclador")
+        if args.phase7 == "full":
+            # Procesamiento por rol (distinto por instrumento, sin disfraz global)
+            add_fx("kick", "saturation", {"driveDb": 4.0, "mode": 0, "mix": 0.25, "outputDb": -1.5})
+            add_fx("snare", "transient-shaper", {"attack": 18, "sustain": -10})
+            add_fx("clap", "compressor", {"thresholdDb": -20.0, "ratio": 3.0, "attackMs": 3.0,
+                                          "releaseMs": 80.0, "makeupDb": 2.0})
+            for r in ("chat", "shaker"):
+                if r in role_track:
+                    add_fx(r, "eq", {"hpFreq": 250.0})
+            add_fx("bass", "compressor", {"thresholdDb": -16.0, "ratio": 3.0, "attackMs": 10.0,
+                                          "releaseMs": 120.0, "makeupDb": 2.0})
+            report["processing"] = "por rol: kick saturation, snare transient-shaper, clap comp, hats/shaker eq hp250, bass comp"
 
         # ---- Bucle de produccion: render -> evaluar -> corregir
         total_ticks = bars * PBAR
@@ -694,6 +834,7 @@ def main():
                     redo = list(dict.fromkeys(redo + ["chat"]))
                 if any("solape" in f for f in fixes):
                     redo = list(dict.fromkeys(redo + ["bass"]))
+                state["_last_notes"] = notes
                 for role in redo:
                     tid = role_track[role]
                     ok = m.call("midi.clear_clip", {"trackId": tid, "clipId": clips[role]},
@@ -707,6 +848,9 @@ def main():
                         m.call("midi.add_note", {"trackId": tid, "clipId": clips[role], "pitch": pp,
                                                  "startTick": tick, "lengthTicks": dur,
                                                  "velocity": vel}, actor="compositor")
+                apply_groove(redo)
+                if "kick" in redo:
+                    write_layer()
                 continue
             break
 
