@@ -2085,8 +2085,110 @@ static void testPluginStateCommands() {
           "plugin.presets responde (vacia en este fixture, sin inventar)");
 }
 
-int main() {
-    g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
+// Registro de suites (Fase de optimizacion): niveles smoke < integration < full.
+// Sin argumentos se ejecuta FULL (compatibilidad total con el comportamiento previo).
+struct SuiteCase {
+    const char* name;
+    const char* level; // smoke | integration | full
+    const char* deps;
+    void (*fn)();
+};
+static const SuiteCase kSuites[] = {
+    {"json", "smoke", "json", testJson},
+    {"validation", "smoke", "core,commands", testValidationAndPermissions},
+    {"transport", "smoke", "audio,commands", testTransportHonest},
+    {"midi-crud", "integration", "core,commands,audio", testMidiCrudAndUndo},
+    {"batch", "integration", "core,commands", testBatchAtomic},
+    {"persistence", "integration", "core,storage", testPersistence},
+    {"render-wav", "integration", "audio,render,core", testRenderAndWav},
+    {"audio-clip", "integration", "audio,render", testAudioClip},
+    {"mcp", "integration", "ai-mcp,commands", testMcpInProcess},
+    {"acceptance", "integration", "core,commands,audio,render", testAcceptance},
+    {"automation-buses", "integration", "core,audio,render", testAutomationAndBuses},
+    {"midi-processing", "integration", "core,commands,audio", testMidiProcessingAndClips},
+    {"stems-analysis", "integration", "audio,analysis,render", testStemsAndAnalysis},
+    {"clap-host", "integration", "plugins-clap", testClapHost},
+    {"backup-stress", "full", "core,storage,render", testBackupAndStress},
+    {"library", "integration", "core,commands,audio", testLibrary},
+    {"effects", "integration", "audio-effects,render", testEffects},
+    {"delay-echo", "integration", "audio-effects,render", testDelayEcho},
+    {"pdc", "integration", "audio-pdc,render,audio-effects", testPdc},
+    {"loudness", "integration", "audio-loudness,analysis", testLoudness},
+    {"mp3", "integration", "audio-mp3,render", testMp3},
+    {"recording", "full", "audio-recording,wasapi,render", testRecording},
+    {"vst3-host", "integration", "plugins-vst3", testVst3HostDirect},
+    {"vst3-integration", "integration", "plugins-vst3,plugins-clap,core,render,audio-pdc", testVst3Integration},
+    {"activity-events", "integration", "core,commands,ai-mcp", testActivityEvents},
+    {"jobs", "full", "core,commands,render,audio-mp3,audio-loudness", testJobs},
+    {"extensions", "integration", "extensions,scripting,commands", testExtensionsAndScripting},
+    {"mcp-acceptance", "integration", "ai-mcp,commands,render,plugins-vst3", testMcpAcceptance},
+    {"plugin-state", "integration", "plugins-vst3,core,commands", testPluginStateCommands},
+};
+
+static int levelRank(const std::string& lvl) {
+    if (lvl == "smoke") return 0;
+    if (lvl == "integration") return 1;
+    if (lvl == "full") return 2;
+    return -1;
+}
+
+int main(int argc, char** argv) {
+    std::string level = "full";
+    std::vector<std::string> only;
+    bool listOnly = false;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--list") listOnly = true;
+        else if (a == "--level" && i + 1 < argc) level = argv[++i];
+        else if (a.rfind("--level=", 0) == 0) level = a.substr(8);
+        else if (a == "--only" && i + 1 < argc) {
+            std::string spec = argv[++i];
+            size_t pos = 0;
+            while (pos <= spec.size()) {
+                size_t comma = spec.find(',', pos);
+                std::string tok = spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+                if (!tok.empty()) only.push_back(tok);
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
+        } else if (a.rfind("--only=", 0) == 0) {
+            std::string spec = a.substr(7);
+            size_t pos = 0;
+            while (pos <= spec.size()) {
+                size_t comma = spec.find(',', pos);
+                std::string tok = spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+                if (!tok.empty()) only.push_back(tok);
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
+        } else {
+            std::cerr << "opcion no reconocida: " << a << "\n";
+            return 2;
+        }
+    }
+    if (listOnly) {
+        for (const auto& s : kSuites)
+            std::cout << s.name << "\t" << s.level << "\t" << s.deps << "\n";
+        return 0;
+    }
+    int wantRank = levelRank(level);
+    if (wantRank < 0) {
+        std::cerr << "nivel invalido: " << level << " (smoke|integration|full)\n";
+        return 2;
+    }
+    // Validar nombres de --only antes de ejecutar nada.
+    for (const auto& name : only) {
+        bool known = false;
+        for (const auto& s : kSuites) if (name == s.name) known = true;
+        if (!known) {
+            std::cerr << "suite desconocida: " << name << " (usa --list)\n";
+            return 2;
+        }
+    }
+
+    // Temp por proceso: permite ejecuciones paralelas de shards sin colision.
+    g_tmp = fs::temp_directory_path() /
+            ("daw_phase1_tests_" + std::to_string(static_cast<long long>(GetCurrentProcessId())));
     std::error_code ec;
     fs::remove_all(g_tmp, ec);
     fs::create_directories(g_tmp, ec);
@@ -2095,36 +2197,17 @@ int main() {
         return 2;
     }
     std::cout << "temp tests: " << g_tmp.string() << "\n";
-
-    testJson();
-    testValidationAndPermissions();
-    testMidiCrudAndUndo();
-    testBatchAtomic();
-    testPersistence();
-    testRenderAndWav();
-    testAudioClip();
-    testTransportHonest();
-    testMcpInProcess();
-    testAcceptance();
-    testAutomationAndBuses();
-    testMidiProcessingAndClips();
-    testStemsAndAnalysis();
-    testClapHost();
-    testBackupAndStress();
-    testLibrary();
-    testEffects();
-    testDelayEcho();
-    testPdc();
-    testLoudness();
-    testMp3();
-    testRecording();
-    testVst3HostDirect();
-    testVst3Integration();
-    testActivityEvents();
-    testJobs();
-    testExtensionsAndScripting();
-    testMcpAcceptance();
-    testPluginStateCommands();
+    std::cout << "nivel: " << level << " suites: ";
+    int ran = 0;
+    for (const auto& s : kSuites) {
+        bool selected = only.empty() ? (levelRank(s.level) <= wantRank)
+                                     : std::find(only.begin(), only.end(), std::string(s.name)) != only.end();
+        if (!selected) continue;
+        std::cout << s.name << " ";
+        s.fn();
+        ++ran;
+    }
+    std::cout << "\n suites ejecutadas: " << ran << "\n";
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";
