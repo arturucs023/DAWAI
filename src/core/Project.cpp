@@ -129,6 +129,7 @@ double Project::automationLaneValueAt(const AutomationLane& lane, int64_t tick, 
             const auto& b = pts[i];
             double span = static_cast<double>(std::max<int64_t>(1, b.tick - a.tick));
             double t = static_cast<double>(tick - a.tick) / span;
+            if (a.curve == "step") return a.value; // escalonada: mantener hasta el siguiente punto
             if (b.curve == "smooth" || a.curve == "smooth") t = t * t * (3.0 - 2.0 * t); // smoothstep
             return a.value + (b.value - a.value) * t;
         }
@@ -198,10 +199,19 @@ std::optional<Error> validate(const Project& p) {
         }
     }
     for (const auto& lane : p.automationLanes) {
-        if (!p.findTrack(lane.trackId))
+        if (lane.target == "masterGainDb") {
+            if (lane.trackId != kInvalidId)
+                return validationError("CONFLICT", "la lane masterGainDb debe tener trackId 0", "trackId");
+        } else if (!p.findTrack(lane.trackId))
             return validationError("CONFLICT", "automatización hacia pista inexistente", "trackId");
-        if (lane.target != "gainDb" && lane.target != "pan" && lane.target != "fxParam")
+        if (lane.target != "gainDb" && lane.target != "pan" && lane.target != "fxParam" &&
+            lane.target != "masterGainDb" && lane.target != "sendDb")
             return validationError("VALIDATION_OUT_OF_RANGE", "target de automatización no soportado: " + lane.target, "target");
+        if (lane.target == "sendDb") {
+            const Track* bus = p.findTrack(lane.effectId);
+            if (!bus || bus->kind != TrackKind::Bus)
+                return validationError("CONFLICT", "sendDb debe referenciar un bus (effectId)", "effectId");
+        }
         if (lane.target == "fxParam" && lane.effectId != kInvalidId) {
             const Track* lt = p.findTrack(lane.trackId);
             bool exists = false;
@@ -215,10 +225,12 @@ std::optional<Error> validate(const Project& p) {
             if (pt.tick < prevTick)
                 return validationError("CONFLICT", "puntos de automatización desordenados", "tick");
             prevTick = pt.tick;
-            if (pt.curve != "linear" && pt.curve != "smooth")
+            if (pt.curve != "linear" && pt.curve != "smooth" && pt.curve != "step")
                 return validationError("VALIDATION_OUT_OF_RANGE", "curva no soportada: " + pt.curve, "curve");
             if (lane.target == "gainDb" && !(pt.value >= -60.0 && pt.value <= 24.0))
                 return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -60..24", "value");
+            if ((lane.target == "masterGainDb" || lane.target == "sendDb") && !(pt.value >= -60.0 && pt.value <= 12.0))
+                return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -60..12", "value");
             if (lane.target == "pan" && !(pt.value >= -1.0 && pt.value <= 1.0))
                 return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -1..1", "value");
             if (lane.target == "fxParam" && !(pt.value >= 0.0 && pt.value <= 1.0))

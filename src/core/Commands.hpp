@@ -73,6 +73,10 @@ struct TransportHooks {
     std::function<std::optional<std::string>(int64_t trackId, int64_t effectId, uint64_t parentHwnd)> openEditor;
     std::function<bool(int64_t trackId, int64_t effectId)> closeEditor;
     std::function<bool(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error)> capturePluginState;
+    // Preview de audio en un motor separado (no toca el transporte principal).
+    std::function<std::optional<std::string>(const std::string& path)> previewPlay;
+    std::function<void()> previewStop;
+    std::function<bool()> previewIsPlaying;
 };
 
 struct CommandOutcome {
@@ -149,6 +153,7 @@ private:
     std::vector<json::Value> redoStack_;
     bool hasLastRender_ = false;
     json::Value lastRenderStats_ = json::Value::null();
+    std::string lastPreviewPath_;
     bool hasPluginScan_ = false;
     json::Value lastPluginScan_ = json::Value::null();
     bool hasLibrary_ = false;

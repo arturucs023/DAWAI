@@ -567,6 +567,28 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             double gl = 1.0, gr = 1.0;
             panGains(project.automationValueAt(t.id, "pan", blkTick0, t.pan), gl, gr);
             double gain = dbToGain(project.automationValueAt(t.id, "gainDb", blkTick0, t.gainDb));
+            // Ganancias efectivas de sends en este bloque (automatizacion sendDb si existe).
+            float effSendGain[16];
+            int effSendCount = 0;
+            for (const auto& snd0 : sendsByTrack[ti]) {
+                float eff = snd0.second;
+                if (static_cast<size_t>(snd0.first) < busTrackIdxs.size()) {
+                    const Track& busT = project.tracks[static_cast<size_t>(busTrackIdxs[static_cast<size_t>(snd0.first)])];
+                    double baseDb = 0.0;
+                    for (const auto& sr2 : t.sends)
+                        if (sr2.busTrackId == busT.id) baseDb = sr2.gainDb;
+                    for (const auto& lane : project.automationLanes) {
+                        if (lane.target == "sendDb" && lane.trackId == t.id && lane.effectId == busT.id) {
+                            eff = static_cast<float>(dbToGain(project.automationLaneValueAt(lane, blkTick0, baseDb)));
+                            break;
+                        }
+                    }
+                }
+                if (effSendCount < 16) effSendGain[effSendCount++] = eff;
+            }
+            auto sendGainAt = [&](size_t k, float fallback) {
+                return k < static_cast<size_t>(effSendCount) ? effSendGain[k] : fallback;
+            };
             int64_t directDelay = (ti < directDelays_.size()) ? directDelays_[ti].delay : 0;
             bool anySendDelay = false;
             for (const auto& snd : sendsByTrack[ti])
@@ -580,15 +602,17 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
                     pdcTmp_[static_cast<size_t>(f) * 2] = buf[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
                     pdcTmp_[static_cast<size_t>(f) * 2 + 1] = buf[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
                 }
-                for (const auto& snd : sendsByTrack[ti]) {
+                for (size_t sk = 0; sk < sendsByTrack[ti].size(); ++sk) {
+                    const auto& snd = sendsByTrack[ti][sk];
                     if (sendTmp_.size() < trackNeed) sendTmp_.assign(trackNeed, 0.0f);
                     std::copy(pdcTmp_.begin(), pdcTmp_.begin() + static_cast<long>(trackNeed), sendTmp_.begin());
                     if (ti < sendDelays_.size() && static_cast<size_t>(snd.first) < sendDelays_[ti].size())
                         sendDelays_[ti][static_cast<size_t>(snd.first)].process(sendTmp_.data(), frames);
                     for (int f = 0; f < frames; ++f) {
                         float* b = busScratch.data() + (static_cast<size_t>(snd.first) * static_cast<size_t>(frames) + static_cast<size_t>(f)) * 2;
-                        b[0] += sendTmp_[static_cast<size_t>(f) * 2] * static_cast<float>(snd.second);
-                        b[1] += sendTmp_[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(snd.second);
+                        float sg = sendGainAt(sk, snd.second);
+                        b[0] += sendTmp_[static_cast<size_t>(f) * 2] * sg;
+                        b[1] += sendTmp_[static_cast<size_t>(f) * 2 + 1] * sg;
                     }
                 }
                 if (ti < directDelays_.size()) directDelays_[ti].process(pdcTmp_.data(), frames);
@@ -607,10 +631,12 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
                 float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
                 if (channels >= 2) { dst[0] += l; dst[1] += r; }
                 else dst[0] += (l + r) * 0.5f;
-                for (const auto& snd : sendsByTrack[ti]) {
+                for (size_t sk = 0; sk < sendsByTrack[ti].size(); ++sk) {
+                    const auto& snd = sendsByTrack[ti][sk];
                     float* b = busScratch.data() + (static_cast<size_t>(snd.first) * static_cast<size_t>(frames) + static_cast<size_t>(f)) * 2;
-                    b[0] += l * static_cast<float>(snd.second);
-                    b[1] += r * static_cast<float>(snd.second);
+                    float sg = sendGainAt(sk, snd.second);
+                    b[0] += l * sg;
+                    b[1] += r * sg;
                 }
             }
         }
@@ -656,11 +682,15 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         }
     }
 
-    // Ganancia master del proyecto (post-suma de pistas y buses).
-    if (project.masterGainDb != 0.0) {
-        float mg = static_cast<float>(dbToGain(project.masterGainDb));
-        int64_t total = static_cast<int64_t>(frames) * channels;
-        for (int64_t i = 0; i < total; ++i) out[static_cast<size_t>(i)] *= mg;
+    // Ganancia master del proyecto (post-suma), con automatizacion masterGainDb por bloque.
+    {
+        int64_t blkTickM = samplesToTicks(project, startSampleAbs, sampleRate);
+        double mgDb = project.automationValueAt(0, "masterGainDb", blkTickM, project.masterGainDb);
+        if (mgDb != 0.0) {
+            float mg = static_cast<float>(dbToGain(mgDb));
+            int64_t total = static_cast<int64_t>(frames) * channels;
+            for (int64_t i = 0; i < total; ++i) out[static_cast<size_t>(i)] *= mg;
+        }
     }
 }
 

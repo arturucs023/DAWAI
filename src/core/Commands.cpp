@@ -469,6 +469,10 @@ std::vector<CommandSpec> buildSpecs() {
         S("audio.list_clips", "Lista los clips de audio de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
         S("audio.delete_clip", "Elimina un clip de audio (destructivo).", "delete", true, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}}),
+        S("audio.preview", "Previsualiza un WAV en el motor de preview (no toca el transporte).", "file", false, false,
+          {P{"path", "string", true, "Ruta del WAV"}}),
+        S("audio.preview_stop", "Detiene la previsualizacion de audio.", "edit", false, false, {}),
+        S("audio.preview_status", "Estado de la previsualizacion (playing/path/disponible).", "read", false, false, {}),
         S("transport.get", "Estado del transporte.", "read", false, false, {}),
         S("transport.set_tempo", "Fija el tempo del proyecto (20..300 BPM).", "edit", false, true, {P{"bpm", "number", true, ""}}),
         S("transport.set_position", "Mueve la posición de reproducción (ticks).", "edit", false, true, {P{"tick", "integer", true, ">=0"}}),
@@ -524,16 +528,16 @@ std::vector<CommandSpec> buildSpecs() {
         S("learn.pause", "Pausa o reanuda la leccion activa.", "edit", false, false, {P{"paused", "boolean", true, ""}}),
         S("learn.reset", "Reinicia una leccion y retira su marca de completada.", "edit", false, false, {P{"lessonId", "string", true, ""}}),
         S("tutor.ask", "Pregunta al tutor contextual (explicar/recomendar; no modifica nada).", "read", false, false,
-          {P{"question", "string", true, ""}}),
+          {P{"question", "string", true, ""}, P{"module", "string", false, "playlist|piano|mixer|rack|automation|browser|learn"}}),
         S("tutor.apply", "Ejecuta una propuesta del tutor con tus permisos (queda en bitacora como actor tutor).", "edit", false, true,
           {P{"command", "string", true, ""}, P{"params", "object", false, ""}}),
         S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
           {P{"trackId", "integer", false, ""}}),
-        S("automation.create", "Crea una lane (gainDb|pan|fxParam) para una pista.", "edit", false, true,
-          {P{"trackId", "integer", true, ""}, P{"target", "string", true, "gainDb|pan|fxParam"},
-           P{"effectId", "integer", false, "fxParam: efecto (0=instrumento)"}, P{"paramId", "integer", false, "fxParam: id de parametro"}}),
-        S("automation.add_point", "Añade un punto (tick, valor, curva linear|smooth).", "edit", false, true,
-          {P{"laneId", "integer", true, ""}, P{"tick", "integer", true, ">=0"}, P{"value", "number", true, ""}, P{"curve", "string", false, "linear|smooth"}}),
+        S("automation.create", "Crea una lane (gainDb|pan|fxParam|masterGainDb|sendDb).", "edit", false, true,
+          {P{"trackId", "integer", true, "0 si target=masterGainDb"}, P{"target", "string", true, "gainDb|pan|fxParam|masterGainDb|sendDb"},
+           P{"effectId", "integer", false, "fxParam: efecto (0=instrumento); sendDb: busTrackId"}, P{"paramId", "integer", false, "fxParam: id de parametro"}}),
+        S("automation.add_point", "Añade un punto (tick, valor, curva linear|smooth|step).", "edit", false, true,
+          {P{"laneId", "integer", true, ""}, P{"tick", "integer", true, ">=0"}, P{"value", "number", true, ""}, P{"curve", "string", false, "linear|smooth|step"}}),
         S("automation.update_point", "Modifica un punto.", "edit", false, true,
           {P{"laneId", "integer", true, ""}, P{"pointId", "integer", true, ""}, P{"tick", "integer", false, ""},
            P{"value", "number", false, ""}, P{"curve", "string", false, ""}}),
@@ -1351,6 +1355,35 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return okOut(clipJson(*c));
         }
     }
+    if (name == "audio.preview" || name == "audio.preview_stop" || name == "audio.preview_status") {
+        if (name == "audio.preview_status") {
+            Value j = Value::object();
+            j.set("available", Value::boolean(static_cast<bool>(transport.previewPlay)));
+            j.set("playing", Value::boolean(transport.previewIsPlaying ? transport.previewIsPlaying() : false));
+            j.set("path", Value::str(lastPreviewPath_));
+            return okOut(std::move(j));
+        }
+        if (name == "audio.preview_stop") {
+            if (transport.previewStop) transport.previewStop();
+            return okOut(Value::object());
+        }
+        std::string src;
+        if (auto e = reqStr(params, "path", src)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(src, canon))
+            return errOut("PERMISSION_DENIED", "path fuera de los directorios permitidos: " + src, "path");
+        audio::WavData wav;
+        std::string werr;
+        if (!audio::readWav(canon, wav, werr)) return errOut("IO_ERROR", werr, "path");
+        if (!transport.previewPlay) return errOut("TRANSPORT_ERROR", "sin motor de preview configurado en este proceso");
+        if (auto perr = transport.previewPlay(canon)) return errOut("TRANSPORT_ERROR", *perr, "path");
+        lastPreviewPath_ = canon;
+        Value j = Value::object();
+        j.set("playing", Value::boolean(true));
+        j.set("path", Value::str(canon));
+        j.set("durationSeconds", Value::number(wav.durationSeconds()));
+        return okOut(std::move(j));
+    }
     if (name == "audio.create_clip" || name == "audio.list_clips" || name == "audio.delete_clip") {
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
@@ -1665,6 +1698,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return errOut("VALIDATION_OUT_OF_RANGE", "valor pan fuera de -1..1", "value");
         if (target == "fxParam" && !(v >= 0.0 && v <= 1.0))
             return errOut("VALIDATION_OUT_OF_RANGE", "valor fxParam normalizado fuera de 0..1", "value");
+        if ((target == "masterGainDb" || target == "sendDb") && !(v >= -60.0 && v <= 12.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "valor fuera de -60..12", "value");
         return std::nullopt;
     };
 
@@ -1681,12 +1716,24 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         if (auto e = reqStr(params, "target", target)) return errOut(*e);
         Track* t = nullptr;
-        if (auto o = needTrack(tid, t)) return *o;
-        if (target != "gainDb" && target != "pan" && target != "fxParam")
-            return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser gainDb|pan|fxParam", "target");
+        if (!(tid == 0 && target == "masterGainDb")) {
+            if (auto o = needTrack(tid, t)) return *o;
+        }
+        if (target != "gainDb" && target != "pan" && target != "fxParam" &&
+            target != "masterGainDb" && target != "sendDb")
+            return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser gainDb|pan|fxParam|masterGainDb|sendDb", "target");
         int64_t effId = 0, prmId = 0;
         if (auto e = optInt(params, "effectId", effId)) return errOut(*e);
         if (auto e = optInt(params, "paramId", prmId)) return errOut(*e);
+        if (target == "sendDb") {
+            const Track* bus = p.findTrack(effId);
+            if (!bus) return errOut("NOT_FOUND", "bus no encontrado", "effectId");
+            if (bus->kind != TrackKind::Bus) return errOut("CONFLICT", "sendDb debe referenciar un bus", "effectId");
+            bool hasSend = false;
+            for (const auto& snd : t->sends)
+                if (snd.busTrackId == effId) hasSend = true;
+            if (!hasSend) return errOut("CONFLICT", "crea primero el envio con mixer.create_send", "effectId");
+        }
         if (target == "fxParam") {
             if (effId == 0) {
                 if (!t->instrument || !(t->instrument->kind.rfind("vst3:", 0) == 0 || t->instrument->kind.rfind("clap:", 0) == 0))
@@ -1700,9 +1747,9 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         }
         for (const auto& l : p.automationLanes) {
             if (l.trackId != tid || l.target != target) continue;
-            if (target == "fxParam") {
+            if (target == "fxParam" || target == "sendDb") {
                 if (l.effectId == effId && l.paramId == static_cast<uint32_t>(prmId))
-                    return errOut("CONFLICT", "ya existe una lane fxParam para ese efecto/parametro");
+                    return errOut("CONFLICT", "ya existe una lane para ese efecto/parametro/bus");
             } else {
                 return errOut("CONFLICT", "ya existe una lane para esta pista/target");
             }
@@ -1736,7 +1783,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (auto o = checkAutoValue(lane->target, vv->asDouble())) return *o;
             std::string curve = "linear";
             if (auto e = optStr(params, "curve", curve)) return errOut(*e);
-            if (curve != "linear" && curve != "smooth") return errOut("VALIDATION_OUT_OF_RANGE", "curve debe ser linear|smooth", "curve");
+            if (curve != "linear" && curve != "smooth" && curve != "step") return errOut("VALIDATION_OUT_OF_RANGE", "curve debe ser linear|smooth|step", "curve");
             for (const auto& pt : lane->points)
                 if (pt.tick == tick) return errOut("CONFLICT", "ya hay un punto en ese tick", "tick");
             AutomationPoint pt;
@@ -1770,7 +1817,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (auto o = checkAutoValue(lane->target, val)) return *o;
         std::string curve = found->curve;
         if (auto e = optStr(params, "curve", curve)) return errOut(*e);
-        if (curve != "linear" && curve != "smooth") return errOut("VALIDATION_OUT_OF_RANGE", "curve debe ser linear|smooth", "curve");
+        if (curve != "linear" && curve != "smooth" && curve != "step") return errOut("VALIDATION_OUT_OF_RANGE", "curve debe ser linear|smooth|step", "curve");
         for (const auto& pt : lane->points)
             if (pt.id != pointId && pt.tick == tick) return errOut("CONFLICT", "ya hay un punto en ese tick", "tick");
         found->tick = tick; found->value = val; found->curve = curve;
@@ -3751,9 +3798,9 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     // ---- Fase 5 G1: Learning System + Tutor IA
     {
         struct LessonStepDef { const char* id; const char* instruction; const char* hint; };
-        struct LessonDef { const char* id; const char* title; std::vector<LessonStepDef> steps; };
+        struct LessonDef { const char* id; const char* title; const char* level; std::vector<LessonStepDef> steps; };
         static const std::vector<LessonDef> kLessons = {
-            {"first_production", "Tu primera produccion", {
+            {"first_production", "Tu primera produccion", "Principiante", {
                 {"create_track", "Crea una pista MIDI (boton + Pista MIDI o comando track.create).", "Usa el boton '+ Pista MIDI' de la barra superior."},
                 {"create_clip", "Crea un clip MIDI dentro de la pista (en Arrangement o Piano Roll).", "Selecciona la pista y crea un clip; en el Piano Roll las notas viven dentro de un clip."},
                 {"add_notes", "Anade al menos 4 notas en el clip (clic en el Piano Roll).", "Cada clic en la rejilla del Piano Roll crea una nota."},
@@ -3761,16 +3808,34 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 {"save_project", "Guarda el proyecto (Guardar).", "Un .daw.json guarda pistas, notas, efectos y automatizaciones."},
                 {"export_project", "Exporta un WAV (Render WAV).", "El render mezcla tu proyecto a un archivo de audio real."},
             }},
-            {"mixer_basics", "Mezcla basica: nivel, panorama y un efecto", {
+            {"mixer_basics", "Mezcla basica: nivel, panorama y un efecto", "Principiante", {
                 {"set_gain", "Ajusta el volumen de una pista en el Mixer (o mixer.set_gain_db).", "Arrastra el fader de un canal en la pestana Mixer."},
                 {"set_pan", "Ajusta el panorama de una pista.", "Arrastra el control de pan del canal a izquierda o derecha."},
                 {"add_effect", "Anade un efecto a una pista (Browser > Insertar efecto, o effects.add).", "EQ y compresor internos ya estan disponibles."},
                 {"render_mix", "Renderiza la mezcla para escucharla fuera.", "Usa Render WAV y escucha el resultado."},
             }},
-            {"automation_intro", "Automatizacion de volumen", {
+            {"automation_intro", "Automatizacion de volumen", "Principiante", {
                 {"create_lane", "Crea una lane de automatizacion de ganancia (Automation > Nueva lane).", "La pestana Automation crea lanes gainDb/pan/fxParam."},
                 {"add_points", "Anade al menos 2 puntos a la lane (clic en el editor).", "Cada clic crea un punto valor/tiempo."},
                 {"move_point", "Mueve un punto arrastrandolo (o automation.update_point).", "Arrastra un punto del editor."},
+            }},
+            {"piano_roll_basics", "Piano Roll: acordes, cuantizar y velocidad", "Principiante", {
+                {"create_clip", "Crea un clip MIDI en una pista (doble clic en la Playlist o boton + Pista MIDI).", "El Piano Roll edita las notas de un clip concreto."},
+                {"add_chord", "Crea un acorde: al menos 3 notas que empiecen en el mismo tick (herramienta Dibujar).", "Coloca 3 notas en vertical sobre la misma linea de tiempo."},
+                {"quantize_notes", "Pulsa Cuantizar en el Piano Roll para alinear los inicios a la rejilla.", "El boton Cuantizar usa el Snap vigente (1/32 a 1/4)."},
+                {"set_velocity", "Cambia la velocidad de alguna nota desde el carril inferior VELOCIDAD.", "Arrastra la barra de una nota en el carril inferior."},
+                {"play", "Reproduce el proyecto para escuchar el acorde.", "Boton Reproducir de la barra superior."},
+            }},
+            {"effects_and_master", "Efectos, envios y ganancia master", "Intermedio", {
+                {"add_effect", "Anade un efecto a una pista (efectos internos desde el Mixer o effects.add).", "Inserta un EQ o compresor y escucha la diferencia."},
+                {"set_master", "Mueve el fader MASTER del Mixer (o mixer.set_master_gain).", "El fader blanco de la derecha es la ganancia master."},
+                {"create_send_any", "Crea un bus y un envio: pista bus + envio desde un canal (fila de envios del Mixer).", "La fila de envios del canal ofrece crear el envio al primer bus."},
+                {"render_mix", "Renderiza la mezcla para comprobar el resultado.", "Boton Render WAV de la barra superior."},
+            }},
+            {"automation_master", "Automatizacion de la ganancia master", "Intermedio", {
+                {"create_master_lane", "Crea la lane Master en la pestana Automation (boton Lane master).", "La lane masterGainDb controla el fader master en el tiempo."},
+                {"add_master_points", "Anade al menos 2 puntos a la curva master (clic en el editor).", "Por ejemplo -12 dB al inicio y 0 dB al final: un fade-in general."},
+                {"play", "Reproduce y escucha como sube el volumen general.", "El motor evalua la curva en cada bloque de audio."},
             }},
         };
         auto findLesson = [&](const std::string& id) -> const LessonDef* {
@@ -3832,6 +3897,39 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 return n >= 2;
             }
             if (stepId == "move_point") return logHas("automation.update_point", true);
+            if (stepId == "add_chord") {
+                for (const auto& t : p.tracks)
+                    for (const auto& c : t.midiClips) {
+                        std::map<int64_t, int> byStart;
+                        for (const auto& n : c.notes)
+                            if (++byStart[n.startTick] >= 3) return true;
+                    }
+                return false;
+            }
+            if (stepId == "quantize_notes") return logHas("midi.quantize", true);
+            if (stepId == "set_velocity") {
+                for (const auto& t : p.tracks)
+                    for (const auto& c : t.midiClips)
+                        for (const auto& n : c.notes)
+                            if (n.velocity != 100) return true;
+                return false;
+            }
+            if (stepId == "set_master") return p.masterGainDb != 0.0;
+            if (stepId == "create_send_any") {
+                for (const auto& t : p.tracks)
+                    if (!t.sends.empty()) return true;
+                return false;
+            }
+            if (stepId == "create_master_lane") {
+                for (const auto& l : p.automationLanes)
+                    if (l.target == "masterGainDb") return true;
+                return false;
+            }
+            if (stepId == "add_master_points") {
+                for (const auto& l : p.automationLanes)
+                    if (l.target == "masterGainDb" && l.points.size() >= 2) return true;
+                return false;
+            }
             return false;
         };
         auto stepJson = [&](const LessonDef& lesson, size_t idx) {
@@ -3873,6 +3971,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 Value j = Value::object();
                 j.set("id", Value::str(l.id));
                 j.set("title", Value::str(l.title));
+                j.set("level", Value::str(l.level));
                 j.set("stepCount", Value::integer(static_cast<int64_t>(l.steps.size())));
                 j.set("completed", Value::boolean(progressListHas("completed", l.id)));
                 j.set("skipped", Value::boolean(progressListHas("skipped", l.id)));
@@ -3979,6 +4078,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (name == "tutor.ask") {
             std::string q;
             if (auto e = reqStr(params, "question", q)) return errOut(*e);
+            std::string moduleName;
+            optStr(params, "module", moduleName);
             std::string lq = q;
             for (char& c : lq) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             auto contains = [&](const char* needle) { return lq.find(needle) != std::string::npos; };
@@ -3995,6 +4096,20 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             context.set("noteCount", Value::integer(noteCount));
             context.set("tempoBpm", Value::number(p.tempoBpm));
             context.set("hasRender", Value::boolean(hasLastRender_));
+            context.set("module", Value::str(moduleName.empty() ? std::string("general") : moduleName));
+            context.set("masterGainDb", Value::number(p.masterGainDb));
+            {
+                int64_t audioClips = 0, fxCount = 0, sendCount = 0;
+                for (const auto& t : p.tracks) {
+                    audioClips += static_cast<int64_t>(t.audioClips.size());
+                    fxCount += static_cast<int64_t>(t.effects.size());
+                    sendCount += static_cast<int64_t>(t.sends.size());
+                }
+                context.set("audioClipCount", Value::integer(audioClips));
+                context.set("effectCount", Value::integer(fxCount));
+                context.set("sendCount", Value::integer(sendCount));
+                context.set("automationLaneCount", Value::integer(static_cast<int64_t>(p.automationLanes.size())));
+            }
             if (hottest) context.set("hottestTrack", Value::str(hottest->name));
             if (hasLastRender_) {
                 if (const Value* pk = lastRenderStats_.find("peak")) context.set("lastPeak", *pk);
@@ -4092,7 +4207,38 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                          "Preguntame por como crear un bajo, una melodia, usar un plugin, automatizar una transicion, "
                          "por que una mezcla satura o como exportar. Si solo quieres explorar, la leccion 'first_production' te guia paso a paso.";
             }
+            // Deteccion de problemas reales del proyecto (sin modificar nada)
+            std::vector<std::string> problems;
+            {
+                double pk = 0;
+                if (const Value* pv = lastRenderStats_.find("peak"); pv && pv->isNumber()) pk = pv->asDouble();
+                if (pk >= 0.99)
+                    problems.push_back("El ultimo render recorta (pico " + std::to_string(pk) + "): baja canales o el master.");
+                std::string hot;
+                for (const auto& t : p.tracks)
+                    if (t.gainDb > 6.0) { if (!hot.empty()) hot += ", "; hot += t.name; }
+                if (!hot.empty()) problems.push_back("Canales muy calientes (>"+ std::string("6 dB") + "): " + hot + ".");
+                bool anyMidiClips = false, anyMidiAudible = false;
+                for (const auto& t : p.tracks)
+                    if (t.kind == TrackKind::Midi && !t.midiClips.empty()) {
+                        anyMidiClips = true;
+                        if (!t.mute) anyMidiAudible = true;
+                    }
+                if (anyMidiClips && !anyMidiAudible)
+                    problems.push_back("Todas las pistas MIDI con clips estan en mute: no sonara nada.");
+                if (p.tracks.empty())
+                    problems.push_back("El proyecto esta vacio: crea una pista para empezar.");
+                if (p.masterGainDb <= -30.0)
+                    problems.push_back("La ganancia master esta muy baja (" + std::to_string(p.masterGainDb) + " dB).");
+            }
+            if (!problems.empty()) {
+                answer += "\nProblemas detectados:";
+                for (const auto& pr2 : problems) answer += "\n- " + pr2;
+            }
+            Value problemsJson = Value::array();
+            for (const auto& pr2 : problems) problemsJson.push(Value::str(pr2));
             Value j = Value::object();
+            j.set("problems", std::move(problemsJson));
             j.set("mode", Value::str(mode));
             j.set("answer", Value::str(answer));
             j.set("context", std::move(context));

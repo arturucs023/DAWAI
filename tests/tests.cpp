@@ -413,6 +413,33 @@ static void testTransportHonest() {
     CHECK(r.ok, "set_position ok");
     auto g = exec(d, "transport.get", "{}");
     CHECK(g.ok && g.result.find("positionTick")->asInt() == 1920, "posición consultable = 1920");
+
+    // Preview de audio: sin hook -> TRANSPORT_ERROR honesto; con hook falso -> ok + estado
+    {
+        std::vector<float> samples(4800 * 2, 0.25f);
+        std::string werr;
+        fs::path pv = g_tmp / "prev.wav";
+        CHECK(daw::audio::writeWav(pv.string(), samples.data(), 4800, 2, 48000, daw::audio::BitDepth::Pcm16, werr),
+              "WAV de preview generado");
+        auto pr = exec(d, "audio.preview", "{\"path\":\"" + pv.string() + "\"}");
+        CHECK(!pr.ok && pr.error.code == "TRANSPORT_ERROR", "preview sin motor -> TRANSPORT_ERROR honesto");
+        int playCalls = 0, stopCalls = 0;
+        d.transport.previewPlay = [&playCalls](const std::string&) -> std::optional<std::string> {
+            ++playCalls;
+            return std::nullopt;
+        };
+        d.transport.previewStop = [&stopCalls]() { ++stopCalls; };
+        d.transport.previewIsPlaying = [&playCalls]() { return playCalls > 0; };
+        pr = exec(d, "audio.preview", "{\"path\":\"" + pv.string() + "\"}");
+        CHECK(pr.ok && playCalls == 1 && pr.result.find("durationSeconds")->asDouble() > 0.09,
+              "preview con hook: ok y duración real");
+        auto pst = exec(d, "audio.preview_status", "{}");
+        CHECK(pst.ok && pst.result.find("playing")->asBool() &&
+                  pst.result.find("path")->asString().find("prev.wav") != std::string::npos,
+              "preview_status refleja reproducción y ruta");
+        auto pstop = exec(d, "audio.preview_stop", "{}");
+        CHECK(pstop.ok && stopCalls == 1, "preview_stop detenido vía hook");
+    }
 }
 
 static void testMcpInProcess() {
@@ -594,6 +621,53 @@ static void testAutomationAndBuses() {
     CHECK(gd.ok, "grupo eliminado");
     auto tg = exec(d, "track.get", "{\"trackId\":" + std::to_string(tid) + "}");
     CHECK(tg.result.find("groupId")->asInt() == 0, "al borrar el grupo la pista queda desasignada");
+
+    // Automatizacion master (trackId 0): lane -20 dB constante reduce el pico x0.1
+    auto ml = exec(d, "automation.create", R"({"trackId":0,"target":"masterGainDb"})");
+    CHECK(ml.ok, "lane masterGainDb creada (trackId 0)");
+    int64_t mlaneId = ml.result.find("id")->asInt();
+    exec(d, "automation.add_point",
+         "{\"laneId\":" + std::to_string(mlaneId) + ",\"tick\":0,\"value\":-20}");
+    exec(d, "automation.add_point",
+         "{\"laneId\":" + std::to_string(mlaneId) + ",\"tick\":3840,\"value\":-20}");
+    auto rrm = exec(d, "render.offline",
+                    "{\"outputPath\":\"" + (g_tmp / "automaster.wav").string() + "\",\"endTick\":1920}");
+    double peakMasterAuto = rrm.result.find("stats")->find("peak")->asDouble();
+    CHECK(rrm.ok && peakMasterAuto > 0 && peakMasterAuto < peakNoBus * 0.2,
+          "automatizacion master audible (pico x0.1)");
+    auto mdel = exec(d, "automation.delete_lane", "{\"laneId\":" + std::to_string(mlaneId) + "}", true);
+    CHECK(mdel.ok, "lane master eliminada");
+
+    // Automatizacion de envio: lane sendDb a -60 silencia la aportacion del bus
+    auto sd2 = exec(d, "mixer.create_send",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"busTrackId\":" + std::to_string(busId) + "}");
+    CHECK(sd2.ok, "send recreado para automatizacion");
+    auto sl = exec(d, "automation.create",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"target\":\"sendDb\",\"effectId\":" +
+                       std::to_string(busId) + "}");
+    CHECK(sl.ok, "lane sendDb creada");
+    int64_t slaneId = sl.result.find("id")->asInt();
+    exec(d, "automation.add_point",
+         "{\"laneId\":" + std::to_string(slaneId) + ",\"tick\":0,\"value\":-60}");
+    exec(d, "automation.add_point",
+         "{\"laneId\":" + std::to_string(slaneId) + ",\"tick\":3840,\"value\":-60}");
+    auto rrs = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "autosend.wav").string() + "\"}");
+    double peakSendAuto = rrs.result.find("stats")->find("peak")->asDouble();
+    CHECK(rrs.ok && peakSendAuto < peakBus * 0.85, "automatizacion de envio audible (bus silenciado)");
+
+    // Curva escalonada: mantiene el valor hasta el siguiente punto (primera mitad a 0 dB)
+    {
+        auto lanes = exec(d, "automation.list", "{\"trackId\":" + std::to_string(tid) + "}");
+        int64_t firstPoint = lanes.result.asArray()[0].find("points")->asArray()[0].find("id")->asInt();
+        auto upd = exec(d, "automation.update_point",
+                        "{\"laneId\":" + std::to_string(laneId) + ",\"pointId\":" + std::to_string(firstPoint) +
+                            ",\"tick\":0,\"value\":0,\"curve\":\"step\"}");
+        CHECK(upd.ok, "curva step aceptada");
+        auto rrst = exec(d, "render.offline",
+                         "{\"outputPath\":\"" + (g_tmp / "autostep.wav").string() + "\",\"endTick\":960}");
+        double peakStep = rrst.result.find("stats")->find("peak")->asDouble();
+        CHECK(rrst.ok && peakStep > peakNoBus * 0.5, "curva step mantiene valor (audible en la primera mitad)");
+    }
 }
 
 static void testMidiProcessingAndClips() {
@@ -2159,7 +2233,15 @@ static void testLearnTutor() {
     d.allowDir(g_tmp.string());
 
     auto lst = exec(d, "learn.list", "{}");
-    CHECK(lst.ok && lst.result.asArray().size() == 3, "learn.list muestra 3 lecciones");
+    CHECK(lst.ok && lst.result.asArray().size() == 6, "learn.list muestra 6 lecciones por niveles");
+    {
+        bool hasLevel = false, hasIntermedio = false;
+        for (const auto& l : lst.result.asArray()) {
+            if (l.find("level") && l.find("level")->asString() == "Intermedio") hasIntermedio = true;
+            if (l.find("level") && !l.find("level")->asString().empty()) hasLevel = true;
+        }
+        CHECK(hasLevel && hasIntermedio, "learn.list expone level (Principiante/Intermedio)");
+    }
     auto st0 = exec(d, "learn.state", "{}");
     CHECK(st0.ok && !st0.result.find("active")->asBool(), "sin leccion activa al principio");
     auto badStart = exec(d, "learn.start", R"({"lessonId":"no.existe"})");
