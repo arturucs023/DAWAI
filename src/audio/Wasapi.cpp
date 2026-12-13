@@ -102,6 +102,26 @@ void WasapiEngine::seekSamples(int64_t sampleAbs) {
     seekRequest_.store(sampleAbs, std::memory_order_release);
 }
 
+bool WasapiEngine::openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error) {
+    std::shared_ptr<BlockRenderer> renderer;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        renderer = published_;
+    }
+    if (!renderer) { error = "sin renderer en vivo (motor no arrancado)"; return false; }
+    return renderer->openEditorFor(trackId, effectId, parentHwnd, error);
+}
+
+bool WasapiEngine::closeEditorFor(int64_t trackId, int64_t effectId) {
+    std::shared_ptr<BlockRenderer> renderer;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        renderer = published_;
+    }
+    if (!renderer) return false;
+    return renderer->closeEditorFor(trackId, effectId);
+}
+
 void WasapiEngine::setMonitorRing(std::shared_ptr<SampleRing> ring) {
     std::lock_guard<std::mutex> lk(mutex_);
     monitorRing_ = std::move(ring);
@@ -116,6 +136,8 @@ bool WasapiEngine::publish(const daw::core::Project& project, const std::string&
     if (!renderer->init(project, sr, ch, baseDir, error)) return false;
     {
         std::lock_guard<std::mutex> lk(mutex_);
+        // Los editores del renderer anterior se cierran antes de sustituirlo.
+        if (published_) published_->closeAllEditors();
         renderer->setMonitorRing(monitorRing_);
         published_ = std::move(renderer);
         fallbackProject_ = project;

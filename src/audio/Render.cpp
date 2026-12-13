@@ -1,4 +1,5 @@
 #include "Render.hpp"
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -13,6 +14,59 @@ int64_t ticksToSamples(const Project& p, int64_t ticks, int sampleRate) {
 }
 int64_t samplesToTicks(const Project& p, int64_t samples, int sampleRate) {
     return p.secondsToTicks(static_cast<double>(samples) / static_cast<double>(sampleRate));
+}
+
+bool BlockRenderer::openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error) {
+    int tidx = -1;
+    for (size_t i = 0; i < project.tracks.size(); ++i)
+        if (project.tracks[i].id == trackId) tidx = static_cast<int>(i);
+    if (tidx < 0) { error = "pista no encontrada"; return false; }
+    if (effectId == 0) {
+        for (auto& ps : pluginTracks) {
+            if (ps.trackIdx != tidx) continue;
+            if (ps.isVst3 && ps.vst3) return ps.vst3->openEditor(parentHwnd, error);
+            error = "instrumento CLAP: editor todavía no implementado (ext/gui pendiente)";
+            return false;
+        }
+        error = "la pista no tiene instrumento de plugin";
+        return false;
+    }
+    if (static_cast<size_t>(tidx) < trackChains.size()) {
+        for (const auto& entry : trackChains[static_cast<size_t>(tidx)].entries()) {
+            if (entry.id == effectId && entry.proc) return entry.proc->openEditor(parentHwnd, error);
+        }
+    }
+    error = "efecto no encontrado en la pista";
+    return false;
+}
+
+bool BlockRenderer::closeEditorFor(int64_t trackId, int64_t effectId) {
+    int tidx = -1;
+    for (size_t i = 0; i < project.tracks.size(); ++i)
+        if (project.tracks[i].id == trackId) tidx = static_cast<int>(i);
+    if (tidx < 0) return false;
+    if (effectId == 0) {
+        for (auto& ps : pluginTracks) {
+            if (ps.trackIdx != tidx) continue;
+            if (ps.vst3) ps.vst3->closeEditor();
+            return true;
+        }
+        return false;
+    }
+    if (static_cast<size_t>(tidx) < trackChains.size()) {
+        for (const auto& entry : trackChains[static_cast<size_t>(tidx)].entries()) {
+            if (entry.id == effectId && entry.proc) { entry.proc->closeEditor(); return true; }
+        }
+    }
+    return false;
+}
+
+void BlockRenderer::closeAllEditors() {
+    for (auto& ps : pluginTracks)
+        if (ps.vst3) ps.vst3->closeEditor();
+    for (auto& chain : trackChains)
+        for (const auto& entry : chain.entries())
+            if (entry.proc) entry.proc->closeEditor();
 }
 
 int presetIndex(const std::string& preset) {
@@ -122,7 +176,22 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
         int preset = 0;
         if (t.instrument) preset = presetIndex(t.instrument->preset);
         int plugIdx = -1;
-        if (t.instrument && t.instrument->kind.rfind("clap:", 0) == 0) {
+        if (t.instrument && t.instrument->kind.rfind("vst3:", 0) == 0) {
+            std::string path = t.instrument->kind.substr(5);
+            PluginTrackState st;
+            st.trackIdx = static_cast<int>(ti);
+            st.isVst3 = true;
+            st.vst3 = std::make_unique<daw::plugins::Vst3PluginInstance>();
+            daw::plugins::PluginInfo info;
+            std::string perr;
+            if (!st.vst3->load(path, t.instrument->pluginClassId, sr, 8192, t.instrument->params,
+                                t.instrument->pluginStateBase64, info, perr)) {
+                error = "instrumento VST3 no cargó (" + t.name + "): " + perr;
+                return false;
+            }
+            pluginTracks.push_back(std::move(st));
+            plugIdx = static_cast<int>(pluginTracks.size()) - 1;
+        } else if (t.instrument && t.instrument->kind.rfind("clap:", 0) == 0) {
             std::string path = t.instrument->kind.substr(5);
             PluginTrackState st;
             st.trackIdx = static_cast<int>(ti);
@@ -224,7 +293,10 @@ void BlockRenderer::seekSample(int64_t sampleAbs) {
 
     // Plugins CLAP: apagar notas activas y rearmar índices al destino.
     for (auto& ps : pluginTracks) {
-        if (ps.inst && !ps.activePitches.empty()) {
+        if (ps.isVst3 && ps.vst3 && !ps.activePitches.empty()) {
+            ps.vst3->allNotesOff(ps.activePitches);
+            ps.activePitches.clear();
+        } else if (ps.inst && !ps.activePitches.empty()) {
             std::vector<daw::plugins::PluginNoteEvent> offs;
             for (int pitch : ps.activePitches) {
                 daw::plugins::PluginNoteEvent e;
@@ -317,7 +389,31 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         const size_t need = static_cast<size_t>(frames) * 2;
         if (ps.scratch.size() < need) ps.scratch.assign(need, 0.0f);
         std::string perr;
-        if (!ps.inst->processStereo(ps.scratch.data(), frames, evts, perr)) ps.lastError = perr;
+        {
+            const Track& pt = project.tracks[static_cast<size_t>(ps.trackIdx)];
+            int64_t blkTickP = samplesToTicks(project, startSampleAbs, sampleRate);
+            double ppqPos = static_cast<double>(blkTickP) / static_cast<double>(kPpq);
+            // Automatización fxParam del instrumento (effectId=0).
+            std::vector<std::pair<uint32_t, double>> fxParams;
+            for (const auto& lane : project.automationLanes) {
+                if (lane.target != "fxParam" || lane.trackId != pt.id || lane.effectId != 0) continue;
+                double v = project.automationLaneValueAt(lane, blkTickP, 0.0);
+                fxParams.push_back({lane.paramId, v});
+            }
+            if (ps.isVst3 && ps.vst3) {
+                if (!ps.vst3->processStereo(ps.scratch.data(), frames, evts, fxParams, ppqPos, perr,
+                                            project.tempoBpm, project.timeSigNumerator, project.timeSigDenominator))
+                    ps.lastError = perr;
+            } else if (ps.inst) {
+                for (const auto& kv : fxParams) {
+                    double real = kv.second;
+                    for (const auto& pp : ps.inst->info().params)
+                        if (pp.id == kv.first) real = pp.minValue + kv.second * (pp.maxValue - pp.minValue);
+                    ps.inst->setParam(kv.first, real);
+                }
+                if (!ps.inst->processStereo(ps.scratch.data(), frames, evts, perr)) ps.lastError = perr;
+            }
+        }
         for (int f = 0; f < frames; ++f) {
             addSample(ps.trackIdx, f, ps.scratch[static_cast<size_t>(f) * 2],
                       ps.scratch[static_cast<size_t>(f) * 2 + 1]);
@@ -424,7 +520,20 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             if (!trackAudible[ti]) continue;
             float* buf = trackScratch[ti].data();
             if (buf == nullptr || trackScratch[ti].size() < trackNeed) continue;
-            if (ti < trackChains.size()) trackChains[ti].process(buf, frames, 2);
+            if (ti < trackChains.size()) {
+                const Track& tt = project.tracks[ti];
+                double ppqPos = static_cast<double>(blkTick0) / static_cast<double>(kPpq);
+                for (const auto& entry : trackChains[ti].entries()) {
+                    if (!entry.proc) continue;
+                    entry.proc->setContext(ppqPos, project.tempoBpm, project.timeSigNumerator, project.timeSigDenominator);
+                    for (const auto& lane : project.automationLanes) {
+                        if (lane.target != "fxParam" || lane.trackId != tt.id || lane.effectId != entry.id) continue;
+                        double v = project.automationLaneValueAt(lane, blkTick0, 0.0);
+                        entry.proc->setParamNormalized(lane.paramId, v);
+                    }
+                }
+                trackChains[ti].process(buf, frames, 2);
+            }
             const Track& t = project.tracks[ti];
             double gl = 1.0, gr = 1.0;
             panGains(project.automationValueAt(t.id, "pan", blkTick0, t.pan), gl, gr);

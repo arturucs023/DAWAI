@@ -30,14 +30,15 @@ public:
                        const std::vector<PluginNoteEvent>& noteEvents,
                        const std::vector<std::pair<uint32_t, double>>& paramEventsNormalized,
                        double ppqPositionQuarters,
-                       std::string& error);
+                       std::string& error, double tempoBpm = 120.0, int timeSigNum = 4, int timeSigDen = 4);
     // Efecto: procesa la entrada dada.
     bool processEffect(const float* inInterleaved, float* outInterleaved, int frames,
                        const std::vector<std::pair<uint32_t, double>>& paramEventsNormalized,
                        double ppqPositionQuarters,
-                       std::string& error);
+                       std::string& error, double tempoBpm = 120.0, int timeSigNum = 4, int timeSigDen = 4);
 
     void setParamNormalized(uint32_t paramId, double value); // desde control (cola al siguiente bloque)
+    void allNotesOff(const std::vector<int>& pitches);
     bool getStateBase64(std::string& outBase64, std::string& error);
     int64_t latencySamples() const { return info_.latencySamples; }
     const PluginInfo& info() const { return info_; }
@@ -56,6 +57,7 @@ private:
     void* component_ = nullptr;
     void* controller_ = nullptr;
     void* editorView_ = nullptr;
+    void* ownedEditorWindow_ = nullptr; // ventana top-level creada si parentHwnd==null
     std::pair<int, int> editorSize_{0, 0};
     int sampleRate_ = 0;
     int maxFrames_ = 0;
@@ -67,7 +69,8 @@ private:
     bool processInternal(const float* inInterleaved, float* outInterleaved, int frames,
                          const std::vector<PluginNoteEvent>& noteEvents,
                          const std::vector<std::pair<uint32_t, double>>& paramEventsNormalized,
-                         double ppqPositionQuarters, std::string& error);
+                         double ppqPositionQuarters, double tempoBpm, int timeSigNum, int timeSigDen,
+                         std::string& error);
     void destroy();
 };
 

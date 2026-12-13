@@ -311,7 +311,7 @@ static void refreshClips() {
 }
 
 enum {
-    IDC_PLAY = 1001, IDC_STOP, IDC_TRACKS, IDC_CLIPS, IDC_SAVE, IDC_LOAD, IDC_ADDTRACK, IDC_RENDER
+    IDC_PLAY = 1001, IDC_STOP, IDC_TRACKS, IDC_CLIPS, IDC_SAVE, IDC_LOAD, IDC_ADDTRACK, IDC_RENDER, IDC_EDITOR
 };
 
 static bool browseSave(std::string& out) {
@@ -349,6 +349,7 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CreateWindowA("BUTTON", "Guardar", WS_CHILD | WS_VISIBLE, 370, 10, 90, 30, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SAVE)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Cargar", WS_CHILD | WS_VISIBLE, 470, 10, 90, 30, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LOAD)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Render WAV", WS_CHILD | WS_VISIBLE, 570, 10, 120, 30, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RENDER)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Editor", WS_CHILD | WS_VISIBLE, 700, 10, 90, 30, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDITOR)), nullptr, nullptr);
         g_trackList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY, 10, 55, 220, 180, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TRACKS)), nullptr, nullptr);
         g_clipList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY, 10, 245, 220, 140, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_CLIPS)), nullptr, nullptr);
         g_roll = CreateWindowA("DawPianoRoll", "", WS_CHILD | WS_VISIBLE | WS_BORDER, 245, 55, 820, 330, hwnd, nullptr, nullptr, nullptr);
@@ -419,6 +420,16 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     refreshClips();
                 } else setStatus(std::string("Error: ") + r.error.code + " " + r.error.message);
             }
+        } else if (id == IDC_EDITOR) {
+            if (g_selTrack == 0) {
+                setStatus("Selecciona una pista con instrumento VST3 primero");
+            } else {
+                auto p = obj();
+                p.set("trackId", json::Value::integer(g_selTrack));
+                p.set("parentHwnd", json::Value::integer(0));
+                auto r = exec("plugin.open_editor", p);
+                setStatus(r.ok ? "Editor abierto" : std::string("Error: ") + r.error.code + " " + r.error.message);
+            }
         } else if (id == IDC_RENDER) {
             std::string path;
             if (browseSave(path)) {
@@ -478,6 +489,12 @@ static void attachAudioHooks() {
         if (sr > 0) eng->seekSamples(daw::audio::ticksToSamples(g_d.project(), tick, sr));
     };
     g_d.transport.setMonitorRing = [eng](std::shared_ptr<daw::audio::SampleRing> ring) { eng->setMonitorRing(ring); };
+    g_d.transport.openEditor = [eng](int64_t trackId, int64_t effectId, uint64_t parentHwnd) -> std::optional<std::string> {
+        std::string e;
+        if (!eng->openEditorFor(trackId, effectId, reinterpret_cast<void*>(static_cast<uintptr_t>(parentHwnd)), e)) return e;
+        return std::nullopt;
+    };
+    g_d.transport.closeEditor = [eng](int64_t trackId, int64_t effectId) { return eng->closeEditorFor(trackId, effectId); };
     g_d.transport.deviceName = [eng]() { return eng->deviceName(); };
     g_d.transport.sampleRate = [eng]() { return eng->sampleRate(); };
     std::string err;

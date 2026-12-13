@@ -679,8 +679,8 @@ static void testStemsAndAnalysis() {
     CHECK(sv.ok, "guardado tras migración ok");
     std::ifstream in(v2);
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(content.find("\"formatVersion\": 3") != std::string::npos || content.find("\"formatVersion\":3") != std::string::npos,
-          "el archivo guardado es formatVersion 3 (migra v1/v2)");
+    CHECK(content.find("\"formatVersion\": 4") != std::string::npos || content.find("\"formatVersion\":4") != std::string::npos,
+          "el archivo guardado es formatVersion 4 (migra v1/v2/v3)");
     CHECK(content.find("automationLanes") != std::string::npos, "el v2 incluye automationLanes");
 }
 
@@ -1452,6 +1452,227 @@ static void testVst3HostDirect() {
     }
 }
 
+static void testVst3Integration() {
+    g_current = "vst3-integracion";
+    fs::path plug = exeDirPath() / "daw-test-vst.vst3";
+    fs::path clapPlug = exeDirPath() / "daw-test.clap";
+    if (!fs::exists(plug)) {
+        std::cerr << "SKIP [vst3-int] fixture no encontrado\n";
+        return;
+    }
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    d.allowDir(exeDirPath().string());
+
+    // Scan real a traves del dispatcher: 2 clases VST3 cargables verificadas.
+    auto scan = exec(d, "plugin.scan", "{\"directories\":[\"" + exeDirPath().string() + "\"]}");
+    CHECK(scan.ok, "plugin.scan ok");
+    std::string sineClass, latencyClass;
+    if (scan.ok) {
+        for (const auto& e : scan.result.find("plugins")->asArray()) {
+            if (!e.find("format") || e.find("format")->asString() != "vst3") continue;
+            std::string nm = e.find("name") ? e.find("name")->asString() : "";
+            bool loadable = e.find("loadable") && e.find("loadable")->asBool();
+            if (nm.find("Sine") != std::string::npos && loadable) {
+                sineClass = e.find("classId")->asString();
+                CHECK(e.find("hasEditor")->asBool(), "scan: Sine declara editor");
+            }
+            if (nm.find("Latency") != std::string::npos && loadable) {
+                latencyClass = e.find("classId")->asString();
+                CHECK(e.find("latencySamples")->asInt() == 256, "scan: Latency declara 256");
+            }
+        }
+    }
+    CHECK(!sineClass.empty() && !latencyClass.empty(), "scan encuentra Sine y Latency VST3 cargables");
+
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"VST3Lead"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":127}");
+
+    auto set = exec(d, "instrument.set_vst3",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"path\":\"" + plug.string() +
+                        "\",\"classId\":\"" + sineClass + "\"}");
+    CHECK(set.ok, "instrument.set_vst3 ok: " + (set.ok ? std::string("") : set.error.message));
+
+    auto gp = exec(d, "instrument.get_params", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(gp.ok && gp.result.find("valueSemantics") && gp.result.find("valueSemantics")->asString() == "normalized",
+          "get_params VST3: semantica normalizada declarada");
+
+    auto renderPeak = [&](Dispatcher& dd, const char* fname) {
+        auto rr = exec(dd, "render.offline", "{\"outputPath\":\"" + (g_tmp / fname).string() + "\"}");
+        return rr.ok ? rr.result.find("stats")->find("peak")->asDouble() : -1.0;
+    };
+    double pk08 = renderPeak(d, "vst3-08.wav");
+    CHECK(pk08 > 0.3, "VST3 suena en el render del proyecto (peak>0.3)");
+
+    auto sp0 = exec(d, "instrument.set_param",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":0,\"value\":0}");
+    CHECK(sp0.ok, "set_param gain 0 ok");
+    double pk0 = renderPeak(d, "vst3-00.wav");
+    CHECK(pk0 >= 0 && pk0 < 0.01, "gain 0 -> silencio por el instrumento VST3");
+
+    exec(d, "instrument.set_param",
+         "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":0,\"value\":0.8}");
+    auto badv = exec(d, "instrument.set_param",
+                     "{\"trackId\":" + std::to_string(tid) + ",\"paramId\":0,\"value\":2}");
+    CHECK(!badv.ok && badv.error.code == "VALIDATION_OUT_OF_RANGE", "valor normalizado >1 rechazado en VST3");
+
+    // Automatizacion fxParam del instrumento: rampa 0->1 sobre nota sostenida.
+    {
+        auto tr2 = exec(d, "track.create", R"({"kind":"midi","name":"AutoFX"})");
+        int64_t t2 = trackIdOf(tr2);
+        exec(d, "instrument.set_vst3",
+             "{\"trackId\":" + std::to_string(t2) + ",\"path\":\"" + plug.string() +
+                 "\",\"classId\":\"" + sineClass + "\"}");
+        exec(d, "mixer.set_mute", "{\"trackId\":" + std::to_string(tid) + ",\"mute\":true}");
+        auto cl2 = exec(d, "midi.create_clip",
+                        "{\"trackId\":" + std::to_string(t2) + ",\"lengthTicks\":1920}");
+        exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(t2) + ",\"clipId\":" + std::to_string(clipIdOf(cl2)) +
+                 ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":1920,\"velocity\":127}");
+        auto lane = exec(d, "automation.create",
+                         "{\"trackId\":" + std::to_string(t2) +
+                             ",\"target\":\"fxParam\",\"effectId\":0,\"paramId\":0}");
+        CHECK(lane.ok, "lane fxParam del instrumento creada");
+        int64_t laneId = lane.result.find("id")->asInt();
+        exec(d, "automation.add_point",
+             "{\"laneId\":" + std::to_string(laneId) + ",\"tick\":0,\"value\":0}");
+        exec(d, "automation.add_point",
+             "{\"laneId\":" + std::to_string(laneId) + ",\"tick\":1920,\"value\":1}");
+        fs::path wp = g_tmp / "vst3-auto.wav";
+        auto rr = exec(d, "render.offline",
+                       "{\"outputPath\":\"" + wp.string() + "\",\"endTick\":1920}");
+        daw::audio::WavData w;
+        std::string err;
+        bool okw = rr.ok && daw::audio::readWav(wp.string(), w, err);
+        CHECK(okw, "render con automatizacion fxParam legible");
+        if (okw) {
+            auto winPeak = [&](int64_t a, int64_t b) {
+                double pk = 0;
+                for (int64_t f = a; f < b && f < w.frames(); ++f)
+                    pk = std::max(pk, static_cast<double>(std::fabs(w.samples[static_cast<size_t>(f * w.channels)])));
+                return pk;
+            };
+            double first = winPeak(0, 4800);
+            double last = winPeak(43000, 47900);
+            std::cout << "  [vst3] auto fxParam first=" << first << " last=" << last << "\n";
+            CHECK(last > std::max(0.15, first * 3), "la rampa fxParam 0->1 se oye (crece >x3)");
+        }
+        exec(d, "mixer.set_mute", "{\"trackId\":" + std::to_string(t2) + ",\"mute\":true}");
+        exec(d, "mixer.set_mute", "{\"trackId\":" + std::to_string(tid) + ",\"mute\":false}");
+    }
+
+    // Persistencia: clase + parametros sobreviven y el render se reproduce.
+    fs::path pf = g_tmp / "vst3.daw.json";
+    auto sv = exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(sv.ok, "guardar proyecto VST3");
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    d2.allowDir(exeDirPath().string());
+    auto ld = exec(d2, "project.load", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(ld.ok, "recargar proyecto VST3");
+    double pkReload = renderPeak(d2, "vst3-reload.wav");
+    CHECK(std::fabs(pkReload - pk08) < 1e-6, "render tras recarga identico (metadatos+params persistidos)");
+
+    // Efecto VST3 con latencia en cadena + PDC.
+    {
+        Dispatcher d3;
+        d3.allowDir(g_tmp.string());
+        d3.allowDir(exeDirPath().string());
+        auto mk = [&](const char* name, double pan) {
+            auto t = exec(d3, "track.create", "{\"kind\":\"midi\",\"name\":\"" + std::string(name) + "\"}");
+            int64_t id = trackIdOf(t);
+            exec(d3, "mixer.set_pan", "{\"trackId\":" + std::to_string(id) + ",\"pan\":" + std::to_string(pan) + "}");
+            auto c = exec(d3, "midi.create_clip",
+                          "{\"trackId\":" + std::to_string(id) + ",\"lengthTicks\":1920}");
+            exec(d3, "midi.add_note",
+                 "{\"trackId\":" + std::to_string(id) + ",\"clipId\":" + std::to_string(clipIdOf(c)) +
+                     ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":120,\"velocity\":127}");
+            return id;
+        };
+        int64_t ta = mk("ConLatencyFX", -1);
+        int64_t tb = mk("Plana", 1);
+        auto addFx = exec(d3, "effects.add_plugin",
+                          "{\"trackId\":" + std::to_string(ta) +
+                              ",\"format\":\"vst3\",\"path\":\"" + plug.string() +
+                              "\",\"classId\":\"" + latencyClass + "\"}");
+        CHECK(addFx.ok, "effects.add_plugin VST3 ok: " + (addFx.ok ? std::string("") : addFx.error.message));
+        auto pdc = exec(d3, "pdc.get", "{}");
+        CHECK(pdc.ok && pdc.result.find("globalMaxLatencySamples")->asInt() == 256,
+              "PDC ve la latencia VST3 (256) en la ruta");
+        (void)tb;
+        fs::path wp = g_tmp / "vst3-pdc.wav";
+        auto rr = exec(d3, "render.offline", "{\"outputPath\":\"" + wp.string() + "\"}");
+        daw::audio::WavData w;
+        std::string err;
+        bool okw = rr.ok && daw::audio::readWav(wp.string(), w, err);
+        CHECK(okw, "render PDC VST3 legible");
+        if (okw) {
+            auto firstCross = [&](int ch) {
+                double pk = 0;
+                for (int64_t f = 0; f < std::min<int64_t>(w.frames(), 4800); ++f)
+                    pk = std::max(pk, static_cast<double>(std::fabs(w.samples[static_cast<size_t>(f * w.channels + ch)])));
+                for (int64_t f = 0; f < w.frames(); ++f)
+                    if (std::fabs(w.samples[static_cast<size_t>(f * w.channels + ch)]) > 0.1 * pk)
+                        return f;
+                return static_cast<int64_t>(-1);
+            };
+            int64_t xl = firstCross(0), xr = firstCross(1);
+            std::cout << "  [vst3] PDC xl=" << xl << " xr=" << xr << "\n";
+            CHECK(std::llabs(xl - xr) <= 2, "PDC alinea el efecto VST3 latente con la pista plana");
+        }
+    }
+
+    // CLAP como efecto en cadena (gain por parametro normalizado).
+    if (fs::exists(clapPlug)) {
+        Dispatcher d4;
+        d4.allowDir(g_tmp.string());
+        d4.allowDir(exeDirPath().string());
+        // fuente: wav
+        fs::path src = g_tmp / "clapfx-src.wav";
+        {
+            std::vector<float> samples(12000 * 2, 0.0f);
+            for (int i = 0; i < 12000; ++i) {
+                float s = static_cast<float>(0.8 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0));
+                samples[static_cast<size_t>(i) * 2] = s;
+                samples[static_cast<size_t>(i) * 2 + 1] = s;
+            }
+            std::string err;
+            daw::audio::writeWav(src.string(), samples.data(), 12000, 2, 48000, daw::audio::BitDepth::Pcm16, err);
+        }
+        auto t = exec(d4, "track.create", R"({"kind":"audio","name":"ClapFX"})");
+        int64_t tid4 = trackIdOf(t);
+        exec(d4, "audio.create_clip",
+             "{\"trackId\":" + std::to_string(tid4) + ",\"sourcePath\":\"" + src.string() + "\"}");
+        auto add = exec(d4, "effects.add_plugin",
+                        "{\"trackId\":" + std::to_string(tid4) +
+                            ",\"format\":\"clap\",\"path\":\"" + clapPlug.string() + "\"}");
+        CHECK(add.ok, "effects.add_plugin CLAP ok: " + (add.ok ? std::string("") : add.error.message));
+        if (add.ok) {
+            int64_t fxId = add.result.find("effectId")->asInt();
+            auto rr1 = exec(d4, "render.offline", "{\"outputPath\":\"" + (g_tmp / "clapfx1.wav").string() + "\"}");
+            CHECK(rr1.ok && rr1.result.find("stats")->find("peak")->asDouble() > 0.05,
+                  "CLAP en cadena procesa (pasa señal)");
+            auto up = exec(d4, "effects.update",
+                           "{\"trackId\":" + std::to_string(tid4) + ",\"effectId\":" + std::to_string(fxId) +
+                               ",\"params\":{\"0\":0}}");
+            CHECK(up.ok, "effects.update plugin param 0 = 0");
+            auto rr2 = exec(d4, "render.offline", "{\"outputPath\":\"" + (g_tmp / "clapfx2.wav").string() + "\"}");
+            CHECK(rr2.ok && rr2.result.find("stats")->find("peak")->asDouble() < 0.01,
+                  "param CLAP a 0 silencia la cadena");
+        }
+    }
+
+    // Editor por comando sin motor vivo: error honesto, nunca exito fingido.
+    auto ed = exec(d, "plugin.open_editor", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(!ed.ok && ed.error.code == "TRANSPORT_ERROR", "open_editor sin motor -> TRANSPORT_ERROR honesto");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1486,6 +1707,7 @@ int main() {
     testMp3();
     testRecording();
     testVst3HostDirect();
+    testVst3Integration();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

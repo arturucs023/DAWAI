@@ -1,6 +1,10 @@
 #include "audio/Pdc.hpp"
+#include "plugins/ClapHost.hpp"
+#include "plugins/Vst3Host.hpp"
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <mutex>
 
 namespace daw::audio {
 using namespace daw::core;
@@ -12,6 +16,28 @@ int64_t chainLatencySamples(const std::vector<EffectDef>& defs, int sampleRate) 
         if (d.kind == "compressor") {
             double ms = d.paramOr("lookaheadMs", 0);
             total += static_cast<int64_t>(std::llround(ms * 0.001 * sampleRate));
+        } else if (d.kind == "vst3" || d.kind == "clap") {
+            // Latencia declarada por el plugin (escaneo cacheado por ruta+clase+sr).
+            static std::mutex cacheMutex;
+            static std::map<std::string, int64_t> cache;
+            std::string key = d.kind + "|" + d.pluginPath + "|" + d.pluginClassId + "|" + std::to_string(sampleRate);
+            int64_t lat = 0;
+            {
+                std::lock_guard<std::mutex> lk(cacheMutex);
+                auto it = cache.find(key);
+                if (it != cache.end()) lat = it->second;
+            }
+            if (lat == 0) {
+                daw::plugins::PluginInfo info;
+                std::string err;
+                bool ok = (d.kind == "vst3")
+                              ? daw::plugins::scanVst3Plugin(d.pluginPath, d.pluginClassId, info, err)
+                              : daw::plugins::scanClapPlugin(d.pluginPath, info, err);
+                if (ok) lat = info.latencySamples;
+                std::lock_guard<std::mutex> lk(cacheMutex);
+                cache[key] = lat;
+            }
+            total += lat;
         }
         // EQ (IIR fase mínima) y delay (vía seca sin retardo): 0 muestras.
     }

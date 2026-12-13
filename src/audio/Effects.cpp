@@ -1,4 +1,7 @@
 #include "audio/Effects.hpp"
+#include <cstdio>
+#include "plugins/ClapHost.hpp"
+#include "plugins/Vst3Host.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -204,6 +207,79 @@ void DelayProcessor::reset() {
     std::fill(buf_.begin(), buf_.end(), 0.0f);
 }
 
+// ---------------- Wrappers de plugin (Fase 3) ----------------
+class Vst3EffectWrapper final : public IEffect {
+public:
+    bool load(const daw::core::EffectDef& def, int sampleRate, int maxFrames, std::string& error) {
+        daw::plugins::PluginInfo info;
+        if (!inst_.load(def.pluginPath, def.pluginClassId, sampleRate, maxFrames, def.pluginParams, "", info, error))
+            return false;
+        maxFrames_ = maxFrames;
+        return true;
+    }
+    void process(float* data, int frames, int channels) override {
+        (void)channels;
+        std::string err;
+        // in==out es seguro: la copia al scratch interno ocurre antes de process().
+        if (!inst_.processEffect(data, data, frames, {}, ppq_, err, tempo_, tNum_, tDen_))
+            lastError_ = err;
+    }
+    void reset() override {}
+    int64_t latencySamples() const override { return inst_.latencySamples(); }
+    std::string kind() const override { return "vst3"; }
+    void setParamNormalized(uint32_t id, double v) override { inst_.setParamNormalized(id, v); }
+    void setContext(double ppq, double tempo, int num, int den) override {
+        ppq_ = ppq; tempo_ = tempo; tNum_ = num; tDen_ = den;
+    }
+    bool openEditor(void* parent, std::string& e) override { return inst_.openEditor(parent, e); }
+    void closeEditor() override { inst_.closeEditor(); }
+    bool editorOpen() const override { return inst_.editorOpen(); }
+    std::string lastError_;
+private:
+    daw::plugins::Vst3PluginInstance inst_;
+    int maxFrames_ = 8192;
+    double ppq_ = 0, tempo_ = 120;
+    int tNum_ = 4, tDen_ = 4;
+};
+
+class ClapEffectWrapper final : public IEffect {
+public:
+    bool load(const daw::core::EffectDef& def, int sampleRate, int maxFrames, std::string& error) {
+        daw::plugins::PluginInfo info;
+        // pluginParams del modelo son normalizados; CLAP los aplica como
+        // valores reales en su tabla de rangos (convertidos aquí).
+        // Se resuelven tras una precarga de metadatos ligera sin instanciar:
+        // la propia instancia los conoce en info(); convertimos en dos pasos
+        // cargando primero sin params para leer rangos.
+        if (!inst_.load(def.pluginPath, sampleRate, maxFrames, {}, info, error)) return false;
+        for (const auto& kv : def.pluginParams) {
+            double real = kv.second;
+            for (const auto& pp : info.params) {
+                if (pp.id == kv.first) real = pp.minValue + kv.second * (pp.maxValue - pp.minValue);
+            }
+            inst_.setParam(kv.first, real);
+        }
+        return true;
+    }
+    void process(float* data, int frames, int channels) override {
+        (void)channels;
+        std::string err;
+        if (!inst_.processEffect(data, data, frames, {}, err)) lastError_ = err;
+    }
+    void reset() override {}
+    int64_t latencySamples() const override { return inst_.info().latencySamples; }
+    std::string kind() const override { return "clap"; }
+    void setParamNormalized(uint32_t id, double v) override {
+        double real = v;
+        for (const auto& pp : inst_.info().params)
+            if (pp.id == id) real = pp.minValue + v * (pp.maxValue - pp.minValue);
+        inst_.setParam(id, real);
+    }
+    std::string lastError_;
+private:
+    daw::plugins::ClapPluginInstance inst_;
+};
+
 // ---------------- Cadena ----------------
 bool EffectChain::init(const std::vector<daw::core::EffectDef>& defs, int sampleRate, int channels, std::string& error) {
     entries_.clear();
@@ -216,6 +292,17 @@ bool EffectChain::init(const std::vector<daw::core::EffectDef>& defs, int sample
         if (d.kind == "eq") e.proc = std::make_unique<EqProcessor>(d, sampleRate, channels);
         else if (d.kind == "compressor") e.proc = std::make_unique<CompressorProcessor>(d, sampleRate);
         else if (d.kind == "delay") e.proc = std::make_unique<DelayProcessor>(d, sampleRate);
+        else if (d.kind == "vst3") {
+            auto w = std::make_unique<Vst3EffectWrapper>();
+            std::string lerr;
+            if (!w->load(d, sampleRate, 8192, lerr)) { error = "plugin VST3 no cargó (" + d.pluginPath + "): " + lerr; return false; }
+            e.proc = std::move(w);
+        } else if (d.kind == "clap") {
+            auto w = std::make_unique<ClapEffectWrapper>();
+            std::string lerr;
+            if (!w->load(d, sampleRate, 8192, lerr)) { error = "plugin CLAP no cargó (" + d.pluginPath + "): " + lerr; return false; }
+            e.proc = std::move(w);
+        }
         else { error = "kind de efecto no soportado: " + d.kind; return false; }
         entries_.push_back(std::move(e));
     }

@@ -239,13 +239,33 @@ bool ClapPluginInstance::load(const std::string& path, int sampleRate, int maxFr
     return true;
 }
 
+void ClapPluginInstance::setParam(uint32_t paramId, double realValue) {
+    pendingParams_.push_back({paramId, realValue});
+}
+
 bool ClapPluginInstance::processStereo(float* outInterleaved, int frames,
+                                       const std::vector<PluginNoteEvent>& events, std::string& error) {
+    return processCommon(nullptr, outInterleaved, frames, events, error);
+}
+
+bool ClapPluginInstance::processEffect(const float* inInterleaved, float* outInterleaved, int frames,
+                                       const std::vector<PluginNoteEvent>& events, std::string& error) {
+    return processCommon(inInterleaved, outInterleaved, frames, events, error);
+}
+
+bool ClapPluginInstance::processCommon(const float* inInterleaved, float* outInterleaved, int frames,
                                        const std::vector<PluginNoteEvent>& events, std::string& error) {
     if (!plugin_ || !plugin_->process) { error = "instancia CLAP no cargada"; return false; }
     frames = std::min(frames, maxFrames_);
     if (frames < 0) frames = 0;
     std::fill(outScratch_.begin(), outScratch_.end(), 0.0f);
     std::fill(inScratch_.begin(), inScratch_.end(), 0.0f);
+    if (inInterleaved && inChannels_ > 0) {
+        for (int f = 0; f < frames; ++f)
+            for (int c = 0; c < inChannels_; ++c)
+                inScratch_[static_cast<size_t>(c) * static_cast<size_t>(maxFrames_) + f] =
+                    inInterleaved[static_cast<size_t>(f) * static_cast<size_t>(inChannels_) + c];
+    }
 
     EventListCtx ctx;
     ctx.params.reserve(pendingParams_.size());

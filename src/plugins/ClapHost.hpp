@@ -69,11 +69,17 @@ public:
     // Procesa un bloque a estéreo interleaved (salida del plugin; resto silencio).
     bool processStereo(float* outInterleaved, int frames,
                        const std::vector<PluginNoteEvent>& events, std::string& error);
+    // Como efecto: procesa la entrada dada.
+    bool processEffect(const float* inInterleaved, float* outInterleaved, int frames,
+                       const std::vector<PluginNoteEvent>& events, std::string& error);
+    void setParam(uint32_t paramId, double realValue);
     void allNotesOff();
     const PluginInfo& info() const { return info_; }
     bool loaded() const { return plugin_ != nullptr; }
 
 private:
+    bool processCommon(const float* inInterleaved, float* outInterleaved, int frames,
+                       const std::vector<PluginNoteEvent>& events, std::string& error);
     void destroy();
     const clap_plugin* plugin_ = nullptr;
     const clap_plugin_entry* entry_ = nullptr;

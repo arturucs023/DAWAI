@@ -241,8 +241,9 @@ std::vector<CommandSpec> buildSpecs() {
         S("history.redo", "Rehace la última operación deshecha.", "edit", false, true, {}),
         S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
           {P{"trackId", "integer", false, ""}}),
-        S("automation.create", "Crea una lane (target: gainDb|pan) para una pista.", "edit", false, true,
-          {P{"trackId", "integer", true, ""}, P{"target", "string", true, "gainDb|pan"}}),
+        S("automation.create", "Crea una lane (gainDb|pan|fxParam) para una pista.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"target", "string", true, "gainDb|pan|fxParam"},
+           P{"effectId", "integer", false, "fxParam: efecto (0=instrumento)"}, P{"paramId", "integer", false, "fxParam: id de parametro"}}),
         S("automation.add_point", "Añade un punto (tick, valor, curva linear|smooth).", "edit", false, true,
           {P{"laneId", "integer", true, ""}, P{"tick", "integer", true, ">=0"}, P{"value", "number", true, ""}, P{"curve", "string", false, "linear|smooth"}}),
         S("automation.update_point", "Modifica un punto.", "edit", false, true,
@@ -313,6 +314,15 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}}),
         S("instrument.set_param", "Fija un parámetro CLAP por id estable (se persiste en el proyecto).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"paramId", "integer", true, ""}, P{"value", "number", true, ""}}),
+        S("instrument.set_vst3", "Asigna un plugin VST3 a una pista MIDI (verifica la clase).", "file", false, true,
+          {P{"trackId", "integer", true, ""}, P{"path", "string", true, "Ruta del .vst3"}, P{"classId", "string", false, "hex32; defecto primera clase"}}),
+        S("effects.add_plugin", "Añade un efecto plugin (vst3|clap) a la cadena de una pista/bus.", "file", false, true,
+          {P{"trackId", "integer", true, ""}, P{"format", "string", true, "vst3|clap"}, P{"path", "string", true, ""},
+           P{"classId", "string", false, "solo VST3"}, P{"enabled", "boolean", false, ""}}),
+        S("plugin.open_editor", "Abre el editor nativo del plugin (instrumento o efecto) en el motor vivo.", "edit", false, false,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}, P{"parentHwnd", "integer", false, "defecto 0 = ventana propia"}}),
+        S("plugin.close_editor", "Cierra el editor abierto de un plugin.", "edit", false, false,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}}),
         S("library.index", "Indexa WAVs de directorios (metadatos; no modifica originales).", "file", false, false,
           {P{"directories", "array", true, "Array de rutas permitidas"}}),
         S("library.search", "Busca en el último índice por texto en el nombre.", "read", false, false,
@@ -1189,6 +1199,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("id", Value::integer(l.id));
         j.set("trackId", Value::integer(l.trackId));
         j.set("target", Value::str(l.target));
+        j.set("effectId", Value::integer(l.effectId));
+        j.set("paramId", Value::integer(l.paramId));
         Value pts = Value::array();
         for (const auto& pt : l.points) {
             Value pj3 = Value::object();
@@ -1210,6 +1222,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return errOut("VALIDATION_OUT_OF_RANGE", "valor gainDb fuera de -60..24", "value");
         if (target == "pan" && !(v >= -1.0 && v <= 1.0))
             return errOut("VALIDATION_OUT_OF_RANGE", "valor pan fuera de -1..1", "value");
+        if (target == "fxParam" && !(v >= 0.0 && v <= 1.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "valor fxParam normalizado fuera de 0..1", "value");
         return std::nullopt;
     };
 
@@ -1227,12 +1241,35 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (auto e = reqStr(params, "target", target)) return errOut(*e);
         Track* t = nullptr;
         if (auto o = needTrack(tid, t)) return *o;
-        if (target != "gainDb" && target != "pan") return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser gainDb|pan", "target");
-        for (const auto& l : p.automationLanes)
-            if (l.trackId == tid && l.target == target)
+        if (target != "gainDb" && target != "pan" && target != "fxParam")
+            return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser gainDb|pan|fxParam", "target");
+        int64_t effId = 0, prmId = 0;
+        if (auto e = optInt(params, "effectId", effId)) return errOut(*e);
+        if (auto e = optInt(params, "paramId", prmId)) return errOut(*e);
+        if (target == "fxParam") {
+            if (effId == 0) {
+                if (!t->instrument || !(t->instrument->kind.rfind("vst3:", 0) == 0 || t->instrument->kind.rfind("clap:", 0) == 0))
+                    return errOut("CONFLICT", "fxParam de instrumento requiere instrumento plugin VST3/CLAP", "effectId");
+            } else {
+                bool exists = false;
+                for (const auto& e : t->effects) if (e.id == effId) exists = true;
+                if (!exists) return errOut("NOT_FOUND", "efecto no encontrado en la pista", "effectId");
+            }
+            if (prmId < 0) return errOut("VALIDATION_OUT_OF_RANGE", "paramId negativo", "paramId");
+        }
+        for (const auto& l : p.automationLanes) {
+            if (l.trackId != tid || l.target != target) continue;
+            if (target == "fxParam") {
+                if (l.effectId == effId && l.paramId == static_cast<uint32_t>(prmId))
+                    return errOut("CONFLICT", "ya existe una lane fxParam para ese efecto/parametro");
+            } else {
                 return errOut("CONFLICT", "ya existe una lane para esta pista/target");
+            }
+        }
         AutomationLane lane;
         lane.id = p.allocId(); lane.trackId = tid; lane.target = target;
+        lane.effectId = effId;
+        lane.paramId = static_cast<uint32_t>(prmId);
         p.automationLanes.push_back(std::move(lane));
         return okOut(laneJson(p.automationLanes.back()));
     }
@@ -1757,7 +1794,11 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     auto pluginInfoJson = [](const daw::plugins::PluginInfo& info) {
         Value j = Value::object();
         j.set("path", Value::str(info.path));
-        j.set("format", Value::str("clap"));
+        j.set("format", Value::str(info.format.empty() ? "clap" : info.format));
+        j.set("classId", Value::str(info.classId));
+        j.set("latencySamples", Value::integer(info.latencySamples));
+        j.set("hasEditor", Value::boolean(info.hasEditor));
+        j.set("isInstrument", Value::boolean(info.isInstrument));
         j.set("pluginId", Value::str(info.pluginId));
         j.set("name", Value::str(info.name));
         j.set("vendor", Value::str(info.vendor));
@@ -1828,12 +1869,30 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                     }
                     results.push(std::move(entry));
                 } else if (endsWith(".vst3")) {
-                    Value entry = Value::object();
-                    entry.set("path", Value::str(it->path().string()));
-                    entry.set("format", Value::str("vst3"));
-                    entry.set("loadable", Value::boolean(false));
-                    entry.set("note", Value::str("indexado por archivo; host VST3 aún no integrado (no se cargan VST3 en esta fase)"));
-                    results.push(std::move(entry));
+                    std::string serr;
+                    auto classes = daw::plugins::scanVst3Classes(it->path().string(), serr);
+                    if (classes.empty()) {
+                        Value entry = Value::object();
+                        entry.set("path", Value::str(it->path().string()));
+                        entry.set("format", Value::str("vst3"));
+                        entry.set("loadable", Value::boolean(false));
+                        entry.set("error", Value::str(serr));
+                        results.push(std::move(entry));
+                    }
+                    for (auto& ci : classes) {
+                        if (!ci.loadError.empty()) {
+                            Value entry = Value::object();
+                            entry.set("path", Value::str(ci.path));
+                            entry.set("format", Value::str("vst3"));
+                            entry.set("classId", Value::str(ci.classId));
+                            entry.set("name", Value::str(ci.name));
+                            entry.set("loadable", Value::boolean(false));
+                            entry.set("error", Value::str(ci.loadError));
+                            results.push(std::move(entry));
+                        } else {
+                            results.push(pluginInfoJson(ci));
+                        }
+                    }
                 }
             }
         }
@@ -1847,7 +1906,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (!hasPluginScan_) return errOut("INVALID_OPERATION", "aún no se ha ejecutado plugin.scan en esta sesión");
         return okOut(lastPluginScan_);
     }
-    if (name == "instrument.set_clap" || name == "instrument.set_synth" ||
+    if (name == "instrument.set_clap" || name == "instrument.set_vst3" || name == "instrument.set_synth" ||
         name == "instrument.get_params" || name == "instrument.set_param") {
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
@@ -1869,7 +1928,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return okOut(std::move(j));
         }
         if (!t->instrument) {
-            if (name == "instrument.set_clap") {
+            if (name == "instrument.set_clap" || name == "instrument.set_vst3") {
                 // se crea abajo
             } else {
                 return errOut("INVALID_OPERATION", "la pista no tiene instrumento asignado");
@@ -1877,6 +1936,10 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         }
         auto clapPathOf = [](const Track& tr) -> std::string {
             if (tr.instrument && tr.instrument->kind.rfind("clap:", 0) == 0) return tr.instrument->kind.substr(5);
+            return "";
+        };
+        auto vst3PathOf = [](const Track& tr) -> std::string {
+            if (tr.instrument && tr.instrument->kind.rfind("vst3:", 0) == 0) return tr.instrument->kind.substr(5);
             return "";
         };
         if (name == "instrument.set_clap") {
@@ -1897,8 +1960,42 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             t->instrument = ref;
             return okOut(pluginInfoJson(info));
         }
+        if (name == "instrument.set_vst3") {
+            if (t->kind != TrackKind::Midi)
+                return errOut("CONFLICT", "un instrumento requiere una pista MIDI", "trackId");
+            std::string path, classId;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            if (auto e = optStr(params, "classId", classId)) return errOut(*e);
+            std::string canon;
+            if (!pathAllowed(path, canon))
+                return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+            daw::plugins::PluginInfo info;
+            std::string serr;
+            if (!daw::plugins::scanVst3Plugin(canon, classId, info, serr))
+                return errOut("IO_ERROR", "el .vst3 no se pudo cargar/verificar: " + serr, "path");
+            InstrumentRef ref;
+            ref.kind = "vst3:" + canon;
+            ref.preset = "";
+            ref.pluginClassId = info.classId;
+            t->instrument = ref;
+            return okOut(pluginInfoJson(info));
+        }
         std::string cpath = clapPathOf(*t);
+        std::string vpath = vst3PathOf(*t);
         if (name == "instrument.get_params") {
+            if (!vpath.empty()) {
+                daw::plugins::PluginInfo info;
+                std::string serr;
+                if (!daw::plugins::scanVst3Plugin(vpath, t->instrument->pluginClassId, info, serr))
+                    return errOut("IO_ERROR", "no se pudo leer el plugin: " + serr);
+                for (auto& pp : info.params) {
+                    for (const auto& kv : t->instrument->params)
+                        if (kv.first == pp.id) pp.currentValue = kv.second;
+                }
+                Value j = pluginInfoJson(info);
+                j.set("valueSemantics", Value::str("normalized"));
+                return okOut(std::move(j));
+            }
             if (cpath.empty()) {
                 Value j = Value::object();
                 j.set("kind", Value::str(t->instrument ? t->instrument->kind : ""));
@@ -1922,8 +2019,33 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return okOut(pluginInfoJson(info));
         }
         // instrument.set_param
+        if (!vpath.empty()) {
+            int64_t pid = 0;
+            if (auto e = reqInt(params, "paramId", pid, *spec)) return errOut(*e);
+            const Value* vv = params.find("value");
+            if (!vv || !vv->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "value numérico requerido", "value");
+            if (!rangeCheckNum(vv->asDouble(), 0.0, 1.0, "value", err)) return errOut(err);
+            daw::plugins::PluginInfo info;
+            std::string serr;
+            if (!daw::plugins::scanVst3Plugin(vpath, t->instrument->pluginClassId, info, serr))
+                return errOut("IO_ERROR", "no se pudo leer el plugin: " + serr);
+            bool found = false;
+            for (const auto& pp : info.params) if (pp.id == static_cast<uint32_t>(pid)) found = true;
+            if (!found) return errOut("NOT_FOUND", "paramId no existe en este plugin", "paramId");
+            bool replaced = false;
+            for (auto& kv : t->instrument->params) {
+                if (kv.first == static_cast<uint32_t>(pid)) { kv.second = vv->asDouble(); replaced = true; }
+            }
+            if (!replaced) t->instrument->params.push_back({static_cast<uint32_t>(pid), vv->asDouble()});
+            Value j = Value::object();
+            j.set("trackId", Value::integer(tid));
+            j.set("paramId", Value::integer(pid));
+            j.set("value", Value::number(vv->asDouble()));
+            j.set("valueSemantics", Value::str("normalized"));
+            return okOut(std::move(j));
+        }
         if (cpath.empty())
-            return errOut("UNSUPPORTED", "set_param solo aplica a instrumentos CLAP (el interno usa presets)");
+            return errOut("UNSUPPORTED", "set_param solo aplica a instrumentos CLAP/VST3 (el interno usa presets)");
         int64_t pid = 0;
         if (auto e = reqInt(params, "paramId", pid, *spec)) return errOut(*e);
         const Value* vv = params.find("value");
@@ -2022,6 +2144,18 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             j.set("id", Value::integer(e.id));
             j.set("kind", Value::str(e.kind));
             j.set("enabled", Value::boolean(e.enabled));
+            if (!e.pluginPath.empty()) j.set("pluginPath", Value::str(e.pluginPath));
+            if (!e.pluginClassId.empty()) j.set("pluginClassId", Value::str(e.pluginClassId));
+            if (!e.pluginParams.empty()) {
+                Value pps = Value::array();
+                for (const auto& kv : e.pluginParams) {
+                    Value pj3 = Value::object();
+                    pj3.set("id", Value::integer(kv.first));
+                    pj3.set("value", Value::number(kv.second));
+                    pps.push(std::move(pj3));
+                }
+                j.set("pluginParams", std::move(pps));
+            }
             Value ps = Value::object();
             for (const auto& s : effectParamSpecs(e.kind))
                 ps.set(s.name, Value::number(e.paramOr(s.name, s.defaultValue)));
@@ -2036,6 +2170,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (name == "effects.add") {
             std::string kind;
             if (auto e = reqStr(params, "kind", kind)) return errOut(*e);
+            if (kind == "vst3" || kind == "clap")
+                return errOut("VALIDATION_OUT_OF_RANGE", "usa effects.add_plugin para efectos de plugin", "kind");
             if (!isKnownEffectKind(kind))
                 return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser eq|compressor|delay", "kind");
             bool enabled = true;
@@ -2084,6 +2220,31 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         }
         if (const Value* ps = params.find("params")) {
             if (!ps->isObject()) return errOut("VALIDATION_INVALID_TYPE", "params debe ser un objeto", "params");
+            if (found->kind == "vst3" || found->kind == "clap") {
+                // Claves = paramId decimal; valores normalizados 0..1.
+                daw::plugins::PluginInfo pinfo;
+                std::string serr;
+                bool okScan = (found->kind == "vst3")
+                                  ? daw::plugins::scanVst3Plugin(found->pluginPath, found->pluginClassId, pinfo, serr)
+                                  : daw::plugins::scanClapPlugin(found->pluginPath, pinfo, serr);
+                if (!okScan) return errOut("IO_ERROR", "no se pudo leer el plugin: " + serr);
+                for (const auto& kv : ps->asObject()) {
+                    uint32_t pid = 0;
+                    try { size_t used = 0; long v = std::stol(kv.first, &used); if (used != kv.first.size() || v < 0) return errOut("VALIDATION_INVALID_TYPE", "clave de parametro no numerica", kv.first); pid = static_cast<uint32_t>(v); }
+                    catch (...) { return errOut("VALIDATION_INVALID_TYPE", "clave de parametro no numerica", kv.first); }
+                    if (!kv.second.isNumber()) return errOut("VALIDATION_INVALID_TYPE", "valor debe ser numero", kv.first);
+                    if (!rangeCheckNum(kv.second.asDouble(), 0.0, 1.0, kv.first.c_str(), err)) return errOut(err);
+                    bool exists = false;
+                    for (const auto& pp : pinfo.params) if (pp.id == pid) exists = true;
+                    if (!exists) return errOut("NOT_FOUND", "paramId no existe en este plugin", kv.first);
+                    bool replaced = false;
+                    for (auto& cur : found->pluginParams) {
+                        if (cur.first == pid) { cur.second = kv.second.asDouble(); replaced = true; }
+                    }
+                    if (!replaced) found->pluginParams.push_back({pid, kv.second.asDouble()});
+                }
+                return okOut(effectJson(*found));
+            }
             const auto& specs = effectParamSpecs(found->kind);
             for (const auto& kv : ps->asObject()) {
                 const EffectParamSpec* sp = nullptr;
@@ -2376,6 +2537,72 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("durationSeconds", Value::number(sr > 0 ? static_cast<double>(frames) / sr : 0));
         j.set("startTick", Value::integer(startTick));
         j.set("lengthTicks", Value::integer(lenTicks));
+        return okOut(std::move(j));
+    }
+    // ---- Fase 3 Bloque 3: efectos plugin y editores
+    if (name == "effects.add_plugin") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "effects.add_plugin exige ademas el permiso 'file'");
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        std::string format, path, classId;
+        if (auto e = reqStr(params, "format", format)) return errOut(*e);
+        if (auto e = reqStr(params, "path", path)) return errOut(*e);
+        if (auto e = optStr(params, "classId", classId)) return errOut(*e);
+        if (format != "vst3" && format != "clap")
+            return errOut("VALIDATION_OUT_OF_RANGE", "format debe ser vst3|clap", "format");
+        std::string canon;
+        if (!pathAllowed(path, canon))
+            return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        bool enabled = true;
+        if (auto e = optBool(params, "enabled", enabled)) return errOut(*e);
+        daw::plugins::PluginInfo info;
+        std::string serr;
+        bool ok = (format == "vst3")
+                      ? daw::plugins::scanVst3Plugin(canon, classId, info, serr)
+                      : daw::plugins::scanClapPlugin(canon, info, serr);
+        if (!ok) return errOut("IO_ERROR", "el plugin no se pudo cargar/verificar: " + serr, "path");
+        EffectDef def;
+        def.id = p.allocId();
+        def.kind = format;
+        def.enabled = enabled;
+        def.pluginPath = canon;
+        def.pluginClassId = info.classId;
+        t->effects.push_back(std::move(def));
+        Value j = pluginInfoJson(info);
+        j.set("effectId", Value::integer(t->effects.back().id));
+        j.set("trackId", Value::integer(tid));
+        return okOut(std::move(j));
+    }
+    if (name == "plugin.open_editor" || name == "plugin.close_editor") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        int64_t effId = 0;
+        if (auto e = optInt(params, "effectId", effId)) return errOut(*e);
+        if (name == "plugin.open_editor") {
+            if (!transport.openEditor)
+                return errOut("TRANSPORT_ERROR", "sin motor en vivo adjunto: el editor necesita la GUI o daw serve con audio");
+            int64_t parent = 0;
+            if (auto e = optInt(params, "parentHwnd", parent)) return errOut(*e);
+            auto herr = transport.openEditor(tid, effId, static_cast<uint64_t>(parent));
+            if (herr) return errOut("TRANSPORT_ERROR", *herr);
+            Value j = Value::object();
+            j.set("trackId", Value::integer(tid));
+            j.set("effectId", Value::integer(effId));
+            j.set("open", Value::boolean(true));
+            return okOut(std::move(j));
+        }
+        if (!transport.closeEditor)
+            return errOut("TRANSPORT_ERROR", "sin motor en vivo adjunto");
+        bool closed = transport.closeEditor(tid, effId);
+        Value j = Value::object();
+        j.set("trackId", Value::integer(tid));
+        j.set("effectId", Value::integer(effId));
+        j.set("closed", Value::boolean(closed));
         return okOut(std::move(j));
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);

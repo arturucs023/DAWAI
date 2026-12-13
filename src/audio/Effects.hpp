@@ -44,6 +44,18 @@ public:
     virtual void reset() {}
     virtual int64_t latencySamples() const { return 0; }
     virtual std::string kind() const = 0;
+    // Plugins externos (Fase 3): valor normalizado 0..1, aplicado en el
+    // siguiente bloque por los wrappers. Sin efecto en procesadores internos.
+    virtual void setParamNormalized(uint32_t /*paramId*/, double /*value*/) {}
+    // Contexto de transporte para wrappers de plugin (ppq en negras).
+    virtual void setContext(double /*ppqQuarters*/, double /*tempoBpm*/, int /*num*/, int /*den*/) {}
+    // Editor nativo (solo wrappers de plugin).
+    virtual bool openEditor(void* /*parentHwnd*/, std::string& error) {
+        error = "este procesador no tiene editor";
+        return false;
+    }
+    virtual void closeEditor() {}
+    virtual bool editorOpen() const { return false; }
 };
 
 class EqProcessor final : public IEffect {

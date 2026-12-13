@@ -37,7 +37,10 @@ clap_plugin_descriptor_t kDescriptor = {
 
 // ---- lifecycle
 bool pluginInit(const clap_plugin_t* p) { (void)p; return true; }
-void pluginDestroy(const clap_plugin_t* p) { delete static_cast<TestPlugin*>(p->plugin_data); }
+void pluginDestroy(const clap_plugin_t* p) {
+    delete static_cast<TestPlugin*>(p->plugin_data);
+    delete const_cast<clap_plugin_t*>(p);
+}
 bool pluginActivate(const clap_plugin_t* p, double sampleRate, uint32_t, uint32_t) {
     auto* self = static_cast<TestPlugin*>(p->plugin_data);
     self->sampleRate = sampleRate;
@@ -48,11 +51,11 @@ bool pluginStart(const clap_plugin_t* p) { (void)p; return true; }
 void pluginStop(const clap_plugin_t* p) { (void)p; }
 
 // ---- audio ports
-uint32_t portsCount(const clap_plugin_t*, bool isInput) { return isInput ? 0u : 1u; }
+uint32_t portsCount(const clap_plugin_t*, bool /*isInput*/) { return 1u; }
 bool portsGet(const clap_plugin_t*, uint32_t index, bool isInput, clap_audio_port_info_t* info) {
-    if (isInput || index != 0) return false;
+    if (index != 0) return false;
     info->id = 0;
-    std::snprintf(info->name, sizeof(info->name), "Salida");
+    std::snprintf(info->name, sizeof(info->name), isInput ? "Entrada" : "Salida");
     info->flags = CLAP_AUDIO_PORT_IS_MAIN;
     info->channel_count = 2;
     info->port_type = CLAP_PORT_STEREO;
@@ -152,8 +155,16 @@ clap_process_status pluginProcess(const clap_plugin_t* p, const clap_process_t* 
         double s = std::sin(2.0 * 3.14159265358979323846 * self->phase) * self->amp;
         self->phase += self->freq * dt;
         if (self->phase >= 1.0) self->phase -= std::floor(self->phase);
+        // Paso de entrada (si el host la proporciona): entrada x gain + seno.
+        float inSample = 0.0f;
+        if (proc->audio_inputs_count > 0 && proc->audio_inputs[0].data32 && proc->audio_inputs[0].channel_count > 0)
+            inSample = proc->audio_inputs[0].data32[0][f];
+        float mixed = static_cast<float>(inSample * self->gain + s);
         for (uint32_t c = 0; c < out.channel_count && c < 2; ++c) {
-            if (out.data32[c]) out.data32[c][f] = static_cast<float>(s);
+            float v = mixed;
+            if (c == 1 && proc->audio_inputs_count > 0 && proc->audio_inputs[0].data32 && proc->audio_inputs[0].channel_count > 1)
+                v = static_cast<float>(proc->audio_inputs[0].data32[1][f] * self->gain + s);
+            if (out.data32[c]) out.data32[c][f] = v;
         }
     }
     return CLAP_PROCESS_CONTINUE;
@@ -162,22 +173,24 @@ clap_process_status pluginProcess(const clap_plugin_t* p, const clap_process_t* 
 uint32_t factoryGetCount(const clap_plugin_factory_t*) { return 1; }
 const clap_plugin_descriptor_t* factoryGetDesc(const clap_plugin_factory_t*, uint32_t) { return &kDescriptor; }
 const clap_plugin_t* factoryCreate(const clap_plugin_factory_t*, const clap_host_t*, const char*) {
-    static clap_plugin_t plugin{}; // almacén de la vtable (una instancia basta)
+    // Una estructura plugin por instancia (como cualquier host real espera):
+    // nada de singletons compartidos entre instancias vivas.
+    auto* plugin = new clap_plugin_t{};
     auto* self = new TestPlugin();
-    self->plugin = &plugin;
-    plugin.desc = &kDescriptor;
-    plugin.plugin_data = self;
-    plugin.init = pluginInit;
-    plugin.destroy = pluginDestroy;
-    plugin.activate = pluginActivate;
-    plugin.deactivate = pluginDeactivate;
-    plugin.start_processing = pluginStart;
-    plugin.stop_processing = pluginStop;
-    plugin.reset = nullptr;
-    plugin.process = pluginProcess;
-    plugin.get_extension = pluginGetExtension;
-    plugin.on_main_thread = pluginOnMainThread;
-    return &plugin;
+    self->plugin = plugin;
+    plugin->desc = &kDescriptor;
+    plugin->plugin_data = self;
+    plugin->init = pluginInit;
+    plugin->destroy = pluginDestroy;
+    plugin->activate = pluginActivate;
+    plugin->deactivate = pluginDeactivate;
+    plugin->start_processing = pluginStart;
+    plugin->stop_processing = pluginStop;
+    plugin->reset = nullptr;
+    plugin->process = pluginProcess;
+    plugin->get_extension = pluginGetExtension;
+    plugin->on_main_thread = pluginOnMainThread;
+    return plugin;
 }
 clap_plugin_factory_t kFactory = {factoryGetCount, factoryGetDesc, factoryCreate};
 

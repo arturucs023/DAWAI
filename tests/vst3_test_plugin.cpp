@@ -98,11 +98,11 @@ public:
                 if (data.inputEvents->getEvent(i, ev) != kResultTrue) continue;
                 if (ev.type == Event::kNoteOnEvent) {
                     freq_ = 440.0 * std::pow(2.0, (ev.noteOn.pitch - 69) / 12.0);
-                    ampTarget_ = gain_ * ev.noteOn.velocity;
+                    velOn_ = ev.noteOn.velocity;
                     active_ = true;
                 } else if (ev.type == Event::kNoteOffEvent) {
                     active_ = false;
-                    ampTarget_ = 0.0;
+                    velOn_ = 0.0;
                 }
             }
         }
@@ -111,7 +111,7 @@ public:
             float* outR = data.outputs[0].channelBuffers32[1];
             double dt = sampleRate_ > 0 ? 1.0 / sampleRate_ : 1.0 / 48000.0;
             for (int32 f = 0; f < data.numSamples; ++f) {
-                double goal = active_ ? ampTarget_ : 0.0;
+                double goal = active_ ? gain_ * velOn_ : 0.0;
                 amp_ += (goal - amp_) * 0.05;
                 double s = std::sin(2.0 * 3.14159265358979323846 * phase_) * amp_;
                 phase_ += freq_ * dt;
@@ -142,7 +142,7 @@ private:
     double gain_ = 0.8;
     double freq_ = 440.0;
     double amp_ = 0.0;
-    double ampTarget_ = 0.0;
+    double velOn_ = 0.0;
     double phase_ = 0.0;
     bool active_ = false;
 };

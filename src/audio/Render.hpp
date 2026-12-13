@@ -7,6 +7,7 @@
 #include "audio/Effects.hpp"
 #include "audio/Pdc.hpp"
 #include "audio/Recording.hpp"
+#include "plugins/Vst3Host.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -83,7 +84,9 @@ struct BlockRenderer {
     std::vector<AudioSeg> audioSegs;
     struct PluginTrackState {
         int trackIdx = -1;
+        bool isVst3 = false;
         std::unique_ptr<daw::plugins::ClapPluginInstance> inst;
+        std::unique_ptr<daw::plugins::Vst3PluginInstance> vst3;
         std::vector<NoteEvent> events;
         std::vector<char> offSent;
         size_t nextOn = 0;
@@ -150,6 +153,10 @@ struct BlockRenderer {
 
     bool init(const daw::core::Project& proj, int sr, int ch, const std::string& baseDir, std::string& error,
               int64_t onlyTrackId = -1);
+    // Editores nativos de plugin (Fase 3). effectId=0 -> instrumento de la pista.
+    bool openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error);
+    bool closeEditorFor(int64_t trackId, int64_t effectId);
+    void closeAllEditors();
     void seekSample(int64_t sampleAbs);
     // Renderiza `frames` desde la posición absoluta indicada (sin estado oculto
     // de posición: el llamador manda; las voces se reconstruyen al saltar atrás).

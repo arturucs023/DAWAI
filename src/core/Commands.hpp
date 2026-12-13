@@ -64,6 +64,8 @@ struct TransportHooks {
     std::function<int()> sampleRate;
     std::function<std::vector<std::string>()> outputDevices;
     std::function<void(std::shared_ptr<daw::audio::SampleRing>)> setMonitorRing;
+    std::function<std::optional<std::string>(int64_t trackId, int64_t effectId, uint64_t parentHwnd)> openEditor;
+    std::function<bool(int64_t trackId, int64_t effectId)> closeEditor;
 };
 
 struct CommandOutcome {

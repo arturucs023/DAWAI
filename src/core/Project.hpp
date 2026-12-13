@@ -12,7 +12,7 @@ namespace daw::core {
 using Id = int64_t;
 inline constexpr Id kInvalidId = 0;
 inline constexpr int64_t kPpq = 960;
-inline constexpr int kFormatVersion = 3; // v1/v2 se migran al cargar (ver VALIDATION)
+inline constexpr int kFormatVersion = 4; // v1/v2/v3 se migran al cargar (ver VALIDATION)
 
 struct Error {
     std::string code;
@@ -61,6 +61,7 @@ struct InstrumentRef {
     std::string kind = "builtin.synth"; // builtin.synth (Fase 1) | clap:<ruta .clap> (Fase 3)
     std::string preset = "sine";        // sine | saw | square
     std::string pluginStateBase64;      // estado opaco del plugin (Fase 3)
+    std::string pluginClassId;          // hex32 (VST3) / id (CLAP)
     std::vector<std::pair<uint32_t, double>> params; // (paramId, valor) fijados por el usuario
 };
 
@@ -79,7 +80,9 @@ struct AutomationPoint {
 struct AutomationLane {
     Id id = kInvalidId;
     Id trackId = kInvalidId;
-    std::string target = "gainDb"; // gainDb | pan
+    std::string target = "gainDb"; // gainDb | pan | fxParam
+    Id effectId = kInvalidId;      // fxParam: efecto de la cadena (0 = instrumento)
+    uint32_t paramId = 0;          // fxParam: id de parámetro del plugin
     std::vector<AutomationPoint> points;
 };
 
@@ -109,8 +112,12 @@ bool isKnownEffectKind(const std::string& kind);
 
 struct EffectDef {
     Id id = kInvalidId;
-    std::string kind; // eq | compressor | delay
+    std::string kind; // eq | compressor | delay | vst3 | clap
     bool enabled = true;
+    // Plugin externo (kind vst3/clap): ruta, clase y parámetros normalizados.
+    std::string pluginPath;
+    std::string pluginClassId;
+    std::vector<std::pair<uint32_t, double>> pluginParams; // (paramId, valor normalizado 0..1)
     std::vector<std::pair<std::string, double>> params;
     const double* param(const std::string& name) const {
         for (const auto& kv : params) if (kv.first == name) return &kv.second;
@@ -165,6 +172,7 @@ struct Project {
 
     // Valor automatizado (o fallback) en un tick: interpola lineal/suave.
     double automationValueAt(Id trackId, const std::string& target, int64_t tick, double fallback) const;
+    double automationLaneValueAt(const AutomationLane& lane, int64_t tick, double fallback) const;
 
     Id allocId() { return nextId++; }
     Track* findTrack(Id id);

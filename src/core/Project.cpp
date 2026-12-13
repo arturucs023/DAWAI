@@ -82,13 +82,25 @@ const std::vector<EffectParamSpec>& effectParamSpecs(const std::string& kind) {
 }
 
 bool isKnownEffectKind(const std::string& kind) {
-    return kind == "eq" || kind == "compressor" || kind == "delay";
+    return kind == "eq" || kind == "compressor" || kind == "delay" || kind == "vst3" || kind == "clap";
 }
 
 namespace {
 std::optional<Error> validateEffect(const EffectDef& e) {
     if (!isKnownEffectKind(e.kind))
         return validationError("VALIDATION_OUT_OF_RANGE", "kind de efecto no soportado: " + e.kind, "kind");
+    if (e.kind == "vst3" || e.kind == "clap") {
+        if (e.pluginPath.empty())
+            return validationError("VALIDATION_MISSING_FIELD", "efecto plugin sin pluginPath", "pluginPath");
+        for (size_t i = 0; i < e.pluginParams.size(); ++i) {
+            if (!(e.pluginParams[i].second >= 0.0 && e.pluginParams[i].second <= 1.0))
+                return validationError("VALIDATION_OUT_OF_RANGE", "pluginParam normalizado fuera de 0..1", "pluginParams");
+            for (size_t j = 0; j < i; ++j)
+                if (e.pluginParams[j].first == e.pluginParams[i].first)
+                    return validationError("CONFLICT", "pluginParam duplicado", "pluginParams");
+        }
+        return std::nullopt;
+    }
     const auto& specs = effectParamSpecs(e.kind);
     for (size_t i = 0; i < e.params.size(); ++i) {
         const auto& kv = e.params[i];
@@ -106,13 +118,9 @@ std::optional<Error> validateEffect(const EffectDef& e) {
 }
 } // namespace
 
-double Project::automationValueAt(Id trackId, const std::string& target, int64_t tick, double fallback) const {
-    const AutomationLane* lane = nullptr;
-    for (const auto& l : automationLanes) {
-        if (l.trackId == trackId && l.target == target) { lane = &l; break; }
-    }
-    if (!lane || lane->points.empty()) return fallback;
-    const auto& pts = lane->points; // ordenados por tick (invariante de validación)
+double Project::automationLaneValueAt(const AutomationLane& lane, int64_t tick, double fallback) const {
+    if (lane.points.empty()) return fallback;
+    const auto& pts = lane.points; // ordenados por tick (invariante de validación)
     if (tick <= pts.front().tick) return pts.front().value;
     if (tick >= pts.back().tick) return pts.back().value;
     for (size_t i = 1; i < pts.size(); ++i) {
@@ -126,6 +134,13 @@ double Project::automationValueAt(Id trackId, const std::string& target, int64_t
         }
     }
     return pts.back().value;
+}
+
+double Project::automationValueAt(Id trackId, const std::string& target, int64_t tick, double fallback) const {
+    for (const auto& l : automationLanes) {
+        if (l.trackId == trackId && l.target == target) return automationLaneValueAt(l, tick, fallback);
+    }
+    return fallback;
 }
 
 std::optional<Error> validate(const MidiNote& n, int64_t clipLengthTicks) {
@@ -183,8 +198,15 @@ std::optional<Error> validate(const Project& p) {
     for (const auto& lane : p.automationLanes) {
         if (!p.findTrack(lane.trackId))
             return validationError("CONFLICT", "automatización hacia pista inexistente", "trackId");
-        if (lane.target != "gainDb" && lane.target != "pan")
+        if (lane.target != "gainDb" && lane.target != "pan" && lane.target != "fxParam")
             return validationError("VALIDATION_OUT_OF_RANGE", "target de automatización no soportado: " + lane.target, "target");
+        if (lane.target == "fxParam" && lane.effectId != kInvalidId) {
+            const Track* lt = p.findTrack(lane.trackId);
+            bool exists = false;
+            if (lt) for (const auto& e : lt->effects) if (e.id == lane.effectId) exists = true;
+            if (!exists)
+                return validationError("CONFLICT", "fxParam referencia un efecto inexistente en la pista", "effectId");
+        }
         int64_t prevTick = -1;
         for (const auto& pt : lane.points) {
             if (pt.tick < 0) return validationError("VALIDATION_OUT_OF_RANGE", "tick de automatización negativo", "tick");
@@ -197,6 +219,8 @@ std::optional<Error> validate(const Project& p) {
                 return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -60..24", "value");
             if (lane.target == "pan" && !(pt.value >= -1.0 && pt.value <= 1.0))
                 return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -1..1", "value");
+            if (lane.target == "fxParam" && !(pt.value >= 0.0 && pt.value <= 1.0))
+                return validationError("VALIDATION_OUT_OF_RANGE", "valor fxParam normalizado fuera de 0..1", "value");
         }
     }
     for (const auto& r : p.regions) {
@@ -224,6 +248,8 @@ Value trackToJson(const Track& t) {
         ins.set("preset", Value::str(t.instrument->preset));
         if (!t.instrument->pluginStateBase64.empty())
             ins.set("pluginStateBase64", Value::str(t.instrument->pluginStateBase64));
+        if (!t.instrument->pluginClassId.empty())
+            ins.set("pluginClassId", Value::str(t.instrument->pluginClassId));
         if (!t.instrument->params.empty()) {
             Value ps = Value::array();
             for (const auto& kv : t.instrument->params) {
@@ -247,6 +273,18 @@ Value trackToJson(const Track& t) {
             ej.set("id", Value::integer(e.id));
             ej.set("kind", Value::str(e.kind));
             ej.set("enabled", Value::boolean(e.enabled));
+            if (!e.pluginPath.empty()) ej.set("pluginPath", Value::str(e.pluginPath));
+            if (!e.pluginClassId.empty()) ej.set("pluginClassId", Value::str(e.pluginClassId));
+            if (!e.pluginParams.empty()) {
+                Value pps = Value::array();
+                for (const auto& kv : e.pluginParams) {
+                    Value pj3 = Value::object();
+                    pj3.set("id", Value::integer(kv.first));
+                    pj3.set("value", Value::number(kv.second));
+                    pps.push(std::move(pj3));
+                }
+                ej.set("pluginParams", std::move(pps));
+            }
             Value ps = Value::object();
             for (const auto& kv : e.params) ps.set(kv.first, Value::number(kv.second));
             ej.set("params", std::move(ps));
@@ -363,7 +401,7 @@ bool optBool(const Value& obj, const char* key, bool& out, Error& err) {
 
 bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
     if (!tj.isObject()) { err = validationError("PARSE_ERROR", "track no es objeto"); return false; }
-    if (!checkKeys(tj, {"id","kind","name","gainDb","pan","mute","solo","color","instrument","groupId","monitor","effects","sends","midiClips","audioClips"}, err, "track")) return false;
+    if (!checkKeys(tj, {"id","kind","name","gainDb","pan","mute","solo","color","instrument","groupId","monitor","effects","sends","midiClips","audioClips"}, err, "track")) return false; // instrument keys checked below
     int64_t id = 0; std::string kindStr, name, color;
     if (!reqInt(tj, "id", id, err) || !reqStr(tj, "kind", kindStr, err) || !reqStr(tj, "name", name, err)) return false;
     auto kind = parseTrackKind(kindStr);
@@ -378,6 +416,7 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
         if (!ins->isObject()) { err = validationError("PARSE_ERROR", "instrument no es objeto", "instrument"); return false; }
         InstrumentRef ref;
         if (!reqStr(*ins, "kind", ref.kind, err) || !reqStr(*ins, "preset", ref.preset, err)) return false;
+        if (!optStr(*ins, "pluginClassId", ref.pluginClassId, err)) return false;
         if (const Value* st = ins->find("pluginStateBase64"); st && st->isString()) ref.pluginStateBase64 = st->asString();
         if (const Value* ps = ins->find("params"); ps && ps->isArray()) {
             for (const auto& pj3 : ps->asArray()) {
@@ -397,11 +436,21 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
         if (const Value* effs = tj.find("effects")) {
             if (!effs->isArray()) { err = validationError("PARSE_ERROR", "effects no es array", "effects"); return false; }
             for (const auto& ej : effs->asArray()) {
-                if (!checkKeys(ej, {"id","kind","enabled","params"}, err, "effect")) return false;
+                if (!checkKeys(ej, {"id","kind","enabled","pluginPath","pluginClassId","pluginParams","params"}, err, "effect")) return false;
                 EffectDef e; int64_t eid = 0;
                 if (!reqInt(ej, "id", eid, err) || !reqStr(ej, "kind", e.kind, err)) return false;
                 e.id = eid;
                 if (!optBool(ej, "enabled", e.enabled, err)) return false;
+                if (!optStr(ej, "pluginPath", e.pluginPath, err) || !optStr(ej, "pluginClassId", e.pluginClassId, err)) return false;
+                if (const Value* pps = ej.find("pluginParams")) {
+                    if (!pps->isArray()) { err = validationError("PARSE_ERROR", "pluginParams no es array", "pluginParams"); return false; }
+                    for (const auto& pj3 : pps->asArray()) {
+                        const Value* pid = pj3.find("id");
+                        const Value* pval = pj3.find("value");
+                        if (pid && pval && pid->type() == Value::Type::Int && pval->isNumber())
+                            e.pluginParams.push_back({static_cast<uint32_t>(pid->asInt()), pval->asDouble()});
+                    }
+                }
                 if (const Value* ps = ej.find("params")) {
                     if (!ps->isObject()) { err = validationError("PARSE_ERROR", "params de efecto no es objeto", "params"); return false; }
                     for (const auto& kv : ps->asObject()) {
@@ -498,6 +547,8 @@ json::Value projectToJson(const Project& p) {
             lj.set("id", Value::integer(l.id));
             lj.set("trackId", Value::integer(l.trackId));
             lj.set("target", Value::str(l.target));
+            lj.set("effectId", Value::integer(l.effectId));
+            lj.set("paramId", Value::integer(l.paramId));
             Value pts = Value::array();
             for (const auto& pt : l.points) {
                 Value pj2 = Value::object();
@@ -595,10 +646,11 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     if (const Value* lanes = pj->find("automationLanes")) {
         if (!lanes->isArray()) return validationError("PARSE_ERROR", "automationLanes no es array", "automationLanes");
         for (const auto& lj : lanes->asArray()) {
-            if (!checkKeys(lj, {"id","trackId","target","points"}, err, "automationLane")) return err;
-            AutomationLane lane; int64_t lid = 0, ltid = 0;
+            if (!checkKeys(lj, {"id","trackId","target","effectId","paramId","points"}, err, "automationLane")) return err;
+            AutomationLane lane; int64_t lid = 0, ltid = 0, leid = 0, lpid = 0;
             if (!reqInt(lj, "id", lid, err) || !reqInt(lj, "trackId", ltid, err) || !reqStr(lj, "target", lane.target, err)) return err;
-            lane.id = lid; lane.trackId = ltid;
+            if (!optInt(lj, "effectId", leid, err) || !optInt(lj, "paramId", lpid, err)) return err;
+            lane.id = lid; lane.trackId = ltid; lane.effectId = leid; lane.paramId = static_cast<uint32_t>(lpid);
             const Value* pts = lj.find("points");
             if (!pts || !pts->isArray()) return validationError("VALIDATION_MISSING_FIELD", "falta points", "points");
             for (const auto& pj2 : pts->asArray()) {

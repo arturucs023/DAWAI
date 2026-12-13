@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -565,7 +566,8 @@ bool Vst3PluginInstance::load(const std::string& path, const std::string& classI
 bool Vst3PluginInstance::processInternal(const float* inInterleaved, float* outInterleaved, int frames,
                                          const std::vector<PluginNoteEvent>& noteEvents,
                                          const std::vector<std::pair<uint32_t, double>>& paramEventsNormalized,
-                                         double ppqPositionQuarters, std::string& error) {
+                                         double ppqPositionQuarters, double tempoBpm, int timeSigNum, int timeSigDen,
+                                         std::string& error) {
     if (!impl_ || !impl_->processor) { error = "instancia VST3 no cargada"; return false; }
     Impl* im = impl_;
     frames = std::min(frames, maxFrames_);
@@ -676,9 +678,9 @@ bool Vst3PluginInstance::processInternal(const float* inInterleaved, float* outI
     ctx.state = ProcessContext::kPlaying | ProcessContext::kTempoValid |
                 ProcessContext::kTimeSigValid | ProcessContext::kProjectTimeMusicValid;
     ctx.sampleRate = sampleRate_;
-    ctx.tempo = 120.0;
-    ctx.timeSigNumerator = 4;
-    ctx.timeSigDenominator = 4;
+    ctx.tempo = tempoBpm;
+    ctx.timeSigNumerator = timeSigNum;
+    ctx.timeSigDenominator = timeSigDen;
     ctx.projectTimeMusic = ppqPositionQuarters;
     ctx.projectTimeSamples = static_cast<TSamples>(ppqPositionQuarters * sampleRate_ * 0.5);
 
@@ -719,15 +721,30 @@ bool Vst3PluginInstance::processInternal(const float* inInterleaved, float* outI
 bool Vst3PluginInstance::processStereo(float* outInterleaved2, int frames,
                                        const std::vector<PluginNoteEvent>& noteEvents,
                                        const std::vector<std::pair<uint32_t, double>>& paramEventsNormalized,
-                                       double ppqPositionQuarters, std::string& error) {
-    return processInternal(nullptr, outInterleaved2, frames, noteEvents, paramEventsNormalized, ppqPositionQuarters, error);
+                                       double ppqPositionQuarters, std::string& error,
+                                       double tempoBpm, int timeSigNum, int timeSigDen) {
+    return processInternal(nullptr, outInterleaved2, frames, noteEvents, paramEventsNormalized, ppqPositionQuarters, tempoBpm, timeSigNum, timeSigDen, error);
 }
 
 bool Vst3PluginInstance::processEffect(const float* inInterleaved, float* outInterleaved, int frames,
                                        const std::vector<std::pair<uint32_t, double>>& paramEventsNormalized,
-                                       double ppqPositionQuarters, std::string& error) {
+                                       double ppqPositionQuarters, std::string& error,
+                                       double tempoBpm, int timeSigNum, int timeSigDen) {
     std::vector<PluginNoteEvent> none;
-    return processInternal(inInterleaved, outInterleaved, frames, none, paramEventsNormalized, ppqPositionQuarters, error);
+    return processInternal(inInterleaved, outInterleaved, frames, none, paramEventsNormalized, ppqPositionQuarters, tempoBpm, timeSigNum, timeSigDen, error);
+}
+
+void Vst3PluginInstance::allNotesOff(const std::vector<int>& pitches) {
+    if (!loaded() || pitches.empty()) return;
+    std::vector<float> tmp(128, 0.0f);
+    std::vector<PluginNoteEvent> offs;
+    for (int p : pitches) {
+        PluginNoteEvent e;
+        e.offset = 0; e.noteOn = false; e.pitch = p;
+        offs.push_back(e);
+    }
+    std::string err;
+    processStereo(tmp.data(), 64, offs, {}, 0.0, err);
 }
 
 void Vst3PluginInstance::setParamNormalized(uint32_t paramId, double value) {
@@ -769,7 +786,31 @@ bool Vst3PluginInstance::openEditor(void* parentHwnd, std::string& error) {
     view->setFrame(im->frame);
     ViewRect rect{};
     if (view->getSize(&rect) == kResultTrue) editorSize_ = {rect.right - rect.left, rect.bottom - rect.top};
-    if (view->attached(parentHwnd, kPlatformTypeHWND) != kResultTrue) {
+    void* parent = parentHwnd;
+    if (!parent) {
+        static std::once_flag flag;
+        std::call_once(flag, []() {
+            WNDCLASSA wc{};
+            wc.lpfnWndProc = DefWindowProcA;
+            wc.hInstance = reinterpret_cast<HINSTANCE>(GetModuleHandleA(nullptr));
+            wc.lpszClassName = "DawPluginEditorHost";
+            RegisterClassA(&wc);
+        });
+        HWND top = CreateWindowExA(0, "DawPluginEditorHost", info_.name.empty() ? "Plugin" : info_.name.c_str(),
+                                   WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                                   std::max(220, editorSize_.first + 16), std::max(150, editorSize_.second + 39),
+                                   nullptr, nullptr, reinterpret_cast<HINSTANCE>(GetModuleHandleA(nullptr)), nullptr);
+        if (!top) {
+            view->release();
+            error = "no se pudo crear la ventana del editor";
+            return false;
+        }
+        ownedEditorWindow_ = top;
+        parent = top;
+        ShowWindow(top, SW_SHOW);
+    }
+    if (view->attached(parent, kPlatformTypeHWND) != kResultTrue) {
+        if (ownedEditorWindow_) { DestroyWindow(static_cast<HWND>(ownedEditorWindow_)); ownedEditorWindow_ = nullptr; }
         view->release();
         error = "IPlugView::attached falló";
         return false;
@@ -780,11 +821,16 @@ bool Vst3PluginInstance::openEditor(void* parentHwnd, std::string& error) {
 }
 
 void Vst3PluginInstance::closeEditor() {
-    if (!impl_ || !impl_->view) return;
-    impl_->view->removed();
-    impl_->view->release();
-    impl_->view = nullptr;
+    if (impl_ && impl_->view) {
+        impl_->view->removed();
+        impl_->view->release();
+        impl_->view = nullptr;
+    }
     editorView_ = nullptr;
+    if (ownedEditorWindow_) {
+        DestroyWindow(static_cast<HWND>(ownedEditorWindow_));
+        ownedEditorWindow_ = nullptr;
+    }
 }
 
 std::vector<PluginInfo> scanVst3Classes(const std::string& path, std::string& error) {
