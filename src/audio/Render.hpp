@@ -147,6 +147,15 @@ struct BlockRenderer {
     std::vector<DelayLine> busDelays_;                             // por bus
     std::vector<float> pdcTmp_, sendTmp_, busTmp_;
     const PdcInfo& pdcInfo() const { return pdc_; }
+    // Picos por pista para medidores (GUI): escritos por el hilo de audio.
+    // (array único: std::atomic no es copiable, un vector no vale aquí)
+    std::unique_ptr<std::atomic<float>[]> trackPeaks_;
+    size_t trackPeakCount_ = 0;
+    float trackPeak(int idx) const {
+        return (trackPeaks_ && idx >= 0 && static_cast<size_t>(idx) < trackPeakCount_)
+                   ? trackPeaks_[static_cast<size_t>(idx)].load(std::memory_order_relaxed)
+                   : 0.0f;
+    }
     // Monitorización en vivo (Fase 2): anillo de captura compartido.
     std::shared_ptr<SampleRing> monitorRing_;
     void setMonitorRing(std::shared_ptr<SampleRing> ring) { monitorRing_ = std::move(ring); }

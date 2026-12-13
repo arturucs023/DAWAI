@@ -161,6 +161,8 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
         }
     }
     trackScratch.assign(proj.tracks.size(), {});
+    trackPeakCount_ = proj.tracks.size();
+    trackPeaks_ = std::make_unique<std::atomic<float>[]>(trackPeakCount_);
     sendsByTrack.assign(proj.tracks.size(), {});
     for (size_t i = 0; i < proj.tracks.size(); ++i) {
         for (const auto& s : proj.tracks[i].sends) {
@@ -557,6 +559,9 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
                     }
                 }
                 trackChains[ti].process(buf, frames, 2);
+                float pk = 0.0f;
+                for (size_t s = 0; s < trackNeed; ++s) pk = std::max(pk, std::fabs(buf[s]));
+                if (trackPeaks_ && ti < trackPeakCount_) trackPeaks_[ti].store(pk, std::memory_order_relaxed);
             }
             const Track& t = project.tracks[ti];
             double gl = 1.0, gr = 1.0;

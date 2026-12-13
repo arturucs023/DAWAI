@@ -360,6 +360,19 @@ static void testAudioClip() {
     CHECK(rr.ok, "render con clip de audio ok");
     CHECK(rr.result.find("stats")->find("peak")->asDouble() > 0.4, "el clip suena en el render");
 
+    // clip.waveform: picos reales por bucket (seno 0.8 -> pico ~0.8 en todos)
+    auto wf = exec(d, "clip.waveform",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + ",\"buckets\":48}");
+    CHECK(wf.ok && wf.result.find("peaks") && wf.result.find("peaks")->asArray().size() == 48,
+          "clip.waveform devuelve 48 buckets");
+    double wfMax = 0.0;
+    if (wf.ok)
+        for (const auto& v : wf.result.find("peaks")->asArray()) wfMax = std::max(wfMax, v.asDouble());
+    CHECK(wfMax > 0.7 && wfMax <= 1.0, "clip.waveform: pico real del seno (0.8)");
+    auto wfBad = exec(d, "clip.waveform",
+                      "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":999999}");
+    CHECK(!wfBad.ok && wfBad.error.code == "NOT_FOUND", "clip.waveform inexistente -> NOT_FOUND");
+
     // Archivo inexistente -> IO_ERROR honesto
     ac = exec(d, "audio.create_clip",
               "{\"trackId\":" + std::to_string(tid) + ",\"sourcePath\":\"" + (g_tmp / "nope.wav").string() + "\"}");

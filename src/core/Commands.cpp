@@ -569,6 +569,8 @@ std::vector<CommandSpec> buildSpecs() {
         S("midi.scale_velocity", "Escala velocidades (%).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"factorPercent", "integer", true, "1..400"}}),
         S("clip.list", "Lista clips (MIDI y audio) de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("clip.waveform", "Picos por bucket de un clip de audio (para previsualizar la forma de onda).", "read", false, false,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"buckets", "integer", false, "8..2048 defecto 160"}}),
         S("clip.move", "Mueve un clip a un nuevo startTick absoluto.", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"},
            P{"newStartTick", "integer", true, ">=0"}}),
@@ -1971,7 +1973,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         return okOut(std::move(j));
     }
     if (name == "clip.list" || name == "clip.move" || name == "clip.duplicate" ||
-        name == "clip.split" || name == "clip.delete") {
+        name == "clip.split" || name == "clip.delete" || name == "clip.waveform") {
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         Track* t = nullptr;
@@ -1997,6 +1999,57 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 arr.push(std::move(j));
             }
             return okOut(arr);
+        }
+        if (name == "clip.waveform") {
+            int64_t cid = 0;
+            if (auto e = reqInt(params, "clipId", cid, *spec)) return errOut(*e);
+            int64_t buckets = 160;
+            if (auto e = optInt(params, "buckets", buckets)) return errOut(*e);
+            if (buckets < 8 || buckets > 2048)
+                return errOut("VALIDATION_OUT_OF_RANGE", "buckets debe estar en 8..2048", "buckets");
+            const AudioClip* found = nullptr;
+            for (const auto& c : t->audioClips)
+                if (c.id == cid) { found = &c; break; }
+            if (!found) {
+                bool isMidi = false;
+                for (const auto& c : t->midiClips)
+                    if (c.id == cid) isMidi = true;
+                if (isMidi) return errOut("CONFLICT", "clip.waveform solo aplica a clips de audio", "clipId");
+                return errOut("NOT_FOUND", "clip de audio no encontrado", "clipId");
+            }
+            fs::path srcPath = found->sourcePath;
+            if (srcPath.is_relative()) srcPath = fs::path(projectDirString()) / srcPath;
+            std::string canon;
+            if (!pathAllowed(srcPath.string(), canon))
+                return errOut("PERMISSION_DENIED", "sourcePath fuera de los directorios permitidos: " + srcPath.string(), "clipId");
+            audio::WavData wav;
+            std::string werr;
+            if (!audio::readWav(canon, wav, werr)) return errOut("IO_ERROR", werr, "clipId");
+            int sr = wav.sampleRate;
+            int64_t f0 = static_cast<int64_t>(p.ticksToSeconds(found->offsetTicks) * sr);
+            int64_t f1 = static_cast<int64_t>(p.ticksToSeconds(found->offsetTicks + found->lengthTicks) * sr);
+            f0 = std::max<int64_t>(0, std::min(f0, wav.frames()));
+            f1 = std::max<int64_t>(f0, std::min(f1, wav.frames()));
+            Value peaks = Value::array();
+            int ch = std::max(1, wav.channels);
+            for (int64_t b = 0; b < buckets; ++b) {
+                int64_t a = f0 + (f1 - f0) * b / buckets;
+                int64_t z = f0 + (f1 - f0) * (b + 1) / buckets;
+                float pk = 0.0f;
+                for (int64_t f = a; f < z; ++f)
+                    for (int c = 0; c < ch; ++c) {
+                        size_t idx = static_cast<size_t>(f * ch + c);
+                        if (idx < wav.samples.size()) pk = std::max(pk, std::fabs(wav.samples[idx]));
+                    }
+                peaks.push(Value::number(static_cast<double>(pk)));
+            }
+            Value j = Value::object();
+            j.set("clipId", Value::integer(found->id));
+            j.set("buckets", Value::integer(buckets));
+            j.set("sampleRate", Value::integer(sr));
+            j.set("frames", Value::integer(wav.frames()));
+            j.set("peaks", std::move(peaks));
+            return okOut(j);
         }
         std::string kindStr;
         if (auto e = reqStr(params, "kind", kindStr)) return errOut(*e);

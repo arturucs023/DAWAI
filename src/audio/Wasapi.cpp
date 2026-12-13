@@ -122,6 +122,19 @@ bool WasapiEngine::capturePluginStateFor(int64_t trackId, int64_t effectId, std:
     return renderer->capturePluginStateFor(trackId, effectId, outBase64, error);
 }
 
+std::vector<float> WasapiEngine::trackPeaksSnapshot() {
+    std::shared_ptr<BlockRenderer> renderer;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        renderer = published_;
+    }
+    std::vector<float> out;
+    if (!renderer) return out;
+    out.resize(renderer->trackPeakCount_);
+    for (size_t i = 0; i < out.size(); ++i) out[i] = renderer->trackPeak(static_cast<int>(i));
+    return out;
+}
+
 bool WasapiEngine::closeEditorFor(int64_t trackId, int64_t effectId) {
     std::shared_ptr<BlockRenderer> renderer;
     {
