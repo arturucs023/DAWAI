@@ -2085,6 +2085,102 @@ static void testPluginStateCommands() {
           "plugin.presets responde (vacia en este fixture, sin inventar)");
 }
 
+static void testLearnTutor() {
+    g_current = "learning/tutor";
+    fs::path prog = g_tmp / "learn-progress.json";
+    _putenv_s("DAWAI_LEARN_PROGRESS", prog.string().c_str());
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+
+    auto lst = exec(d, "learn.list", "{}");
+    CHECK(lst.ok && lst.result.asArray().size() == 3, "learn.list muestra 3 lecciones");
+    auto st0 = exec(d, "learn.state", "{}");
+    CHECK(st0.ok && !st0.result.find("active")->asBool(), "sin leccion activa al principio");
+    auto badStart = exec(d, "learn.start", R"({"lessonId":"no.existe"})");
+    CHECK(!badStart.ok && badStart.error.code == "NOT_FOUND", "leccion desconocida -> NOT_FOUND");
+
+    auto start = exec(d, "learn.start", R"({"lessonId":"first_production"})");
+    CHECK(start.ok && start.result.find("step") && start.result.find("step")->find("id")->asString() == "create_track",
+          "learn.start en el paso create_track");
+    auto chk0 = exec(d, "learn.check", "{}");
+    CHECK(chk0.ok && !chk0.result.find("stepComplete")->asBool(), "check sin pista: paso no completo (no avanza)");
+
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Aprendiz"})");
+    int64_t tid = trackIdOf(tr);
+    auto chk1 = exec(d, "learn.check", "{}");
+    CHECK(chk1.result.find("stepComplete")->asBool() &&
+              chk1.result.find("step")->find("id")->asString() == "create_clip",
+          "paso create_track superado -> create_clip");
+    auto cl = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    int64_t cid = clipIdOf(cl);
+    auto chk2 = exec(d, "learn.check", "{}");
+    CHECK(chk2.result.find("step")->find("id")->asString() == "add_notes", "paso create_clip superado");
+    for (int i = 0; i < 4; ++i)
+        exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                 ",\"pitch\":69,\"startTick\":" + std::to_string(i * 480) + ",\"lengthTicks\":240}");
+    auto chk3 = exec(d, "learn.check", "{}");
+    CHECK(chk3.result.find("step")->find("id")->asString() == "play", "4 notas: paso add_notes superado");
+    exec(d, "transport.play", "{}");
+    auto chk4 = exec(d, "learn.check", "{}");
+    CHECK(chk4.result.find("step")->find("id")->asString() == "save_project", "transport.play registrado: paso play superado");
+    fs::path pf = g_tmp / "learn.daw.json";
+    exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    auto chk5 = exec(d, "learn.check", "{}");
+    CHECK(chk5.result.find("step")->find("id")->asString() == "export_project", "guardado: paso save superado");
+    exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "learn.wav").string() + "\"}");
+    auto chk6 = exec(d, "learn.check", "{}");
+    CHECK(chk6.result.find("lessonComplete")->asBool(), "leccion first_production COMPLETA de principio a fin");
+    CHECK(fs::exists(prog), "el progreso se persistio en disco");
+    auto st1 = exec(d, "learn.state", "{}");
+    bool completedHas = false;
+    for (const auto& v : st1.result.find("completedLessons")->asArray())
+        if (v.asString() == "first_production") completedHas = true;
+    CHECK(completedHas, "learn.state muestra la leccion completada");
+
+    Dispatcher d2;
+    auto listAfter = exec(d2, "learn.list", "{}");
+    bool persisted = false;
+    for (const auto& l : listAfter.result.asArray())
+        if (l.find("id")->asString() == "first_production" && l.find("completed")->asBool()) persisted = true;
+    CHECK(persisted, "una instancia nueva lee el progreso completado");
+
+    exec(d2, "learn.start", R"({"lessonId":"mixer_basics"})");
+    exec(d2, "learn.pause", R"({"paused":true})");
+    auto chkP = exec(d2, "learn.check", "{}");
+    CHECK(chkP.ok && chkP.result.find("paused")->asBool(), "leccion pausada no avanza");
+    exec(d2, "learn.skip", "{}");
+    auto st2 = exec(d2, "learn.state", "{}");
+    bool skippedHas = false;
+    for (const auto& v : st2.result.find("skippedLessons")->asArray())
+        if (v.asString() == "mixer_basics") skippedHas = true;
+    CHECK(skippedHas && !st2.result.find("active")->asBool(), "skip registra y cierra la leccion");
+
+    Dispatcher d3;
+    d3.allowDir(g_tmp.string());
+    auto ask = exec(d3, "tutor.ask", R"({"question":"¿Cómo creo un bajo?"})");
+    CHECK(ask.ok && ask.result.find("answer") && !ask.result.find("answer")->asString().empty(),
+          "tutor.ask responde con contexto");
+    CHECK(ask.ok && ask.result.find("proposals") && !ask.result.find("proposals")->asArray().empty(),
+          "el tutor propone acciones concretas");
+    if (ask.ok && !ask.result.find("proposals")->asArray().empty()) {
+        const auto& prop = ask.result.find("proposals")->asArray()[0];
+        std::string cmd = prop.find("command")->asString();
+        std::string prm = json::stringify(*prop.find("params"));
+        auto applied = exec(d3, "tutor.apply",
+                            "{\"command\":\"" + cmd + "\",\"params\":" + prm + "}");
+        CHECK(applied.ok, "tutor.apply ejecuta la propuesta: " + (applied.ok ? std::string("") : applied.error.message));
+        auto tracks = exec(d3, "track.list", "{}");
+        CHECK(tracks.ok && !tracks.result.asArray().empty(), "la propuesta del tutor creo la pista de bajo");
+    }
+    auto askClip = exec(d3, "tutor.ask", R"({"question":"mi mezcla suena saturada, ¿qué hago?"})");
+    CHECK(askClip.ok && askClip.result.find("mode")->asString() == "recomendar",
+          "pregunta de saturacion -> modo recomendar con contexto");
+    auto badApply = exec(d3, "tutor.apply", R"({"command":"no.existe"})");
+    CHECK(!badApply.ok && badApply.error.code == "VALIDATION_OUT_OF_RANGE", "tutor.apply valida el comando");
+    _putenv_s("DAWAI_LEARN_PROGRESS", "");
+}
+
 // Registro de suites (Fase de optimizacion): niveles smoke < integration < full.
 // Sin argumentos se ejecuta FULL (compatibilidad total con el comportamiento previo).
 struct SuiteCase {
@@ -2123,6 +2219,7 @@ static const SuiteCase kSuites[] = {
     {"extensions", "integration", "extensions,scripting,commands", testExtensionsAndScripting},
     {"mcp-acceptance", "integration", "ai-mcp,commands,render,plugins-vst3", testMcpAcceptance},
     {"plugin-state", "integration", "plugins-vst3,core,commands", testPluginStateCommands},
+    {"learning", "integration", "core,commands,ai-mcp", testLearnTutor},
 };
 
 static int levelRank(const std::string& lvl) {

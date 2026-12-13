@@ -178,6 +178,19 @@ private:
         std::vector<std::string> permissions;
     };
     std::map<std::string, ExtensionInfo> extensions_;
+    // Learning System (Fase 5 G1)
+    struct LearnSession {
+        bool active = false;
+        bool paused = false;
+        std::string lessonId;
+        size_t stepIndex = 0;
+    };
+    LearnSession learnSession_;
+    json::Value learnProgress_ = json::Value::null();
+    bool learnLoaded_ = false;
+    std::string learnProgressPath();
+    void loadLearnProgress();
+    void saveLearnProgress();
     mutable std::mutex logMutex_;
     std::deque<LogEntry> log_;
     int64_t logSeq_ = 0;

@@ -514,6 +514,17 @@ std::vector<CommandSpec> buildSpecs() {
         S("extensions.unload", "Retira una extension del registro.", "edit", false, false, {P{"extensionId", "string", true, ""}}),
         S("extensions.call", "Ejecuta una accion de extension (subproceso Python, permisos minimos).", "edit", false, false,
           {P{"extensionId", "string", true, ""}, P{"action", "string", true, ""}, P{"params", "object", false, ""}}),
+        S("learn.list", "Catalogo de lecciones interactivas del Learning System.", "read", false, false, {}),
+        S("learn.start", "Inicia (o continua) una leccion interactiva.", "read", false, false, {P{"lessonId", "string", true, ""}}),
+        S("learn.state", "Progreso actual: leccion, paso y completadas.", "read", false, false, {}),
+        S("learn.check", "Comprueba la postcondicion del paso actual contra el proyecto real y avanza si se cumple.", "edit", false, false, {}),
+        S("learn.skip", "Abandona la leccion actual (queda registrada como omitida).", "edit", false, false, {}),
+        S("learn.pause", "Pausa o reanuda la leccion activa.", "edit", false, false, {P{"paused", "boolean", true, ""}}),
+        S("learn.reset", "Reinicia una leccion y retira su marca de completada.", "edit", false, false, {P{"lessonId", "string", true, ""}}),
+        S("tutor.ask", "Pregunta al tutor contextual (explicar/recomendar; no modifica nada).", "read", false, false,
+          {P{"question", "string", true, ""}}),
+        S("tutor.apply", "Ejecuta una propuesta del tutor con tus permisos (queda en bitacora como actor tutor).", "edit", false, true,
+          {P{"command", "string", true, ""}, P{"params", "object", false, ""}}),
         S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
           {P{"trackId", "integer", false, ""}}),
         S("automation.create", "Crea una lane (gainDb|pan|fxParam) para una pista.", "edit", false, true,
@@ -712,6 +723,31 @@ const CommandSpec* Dispatcher::findSpec(const std::string& name) const {
     return nullptr;
 }
 
+std::string Dispatcher::learnProgressPath() {
+    if (const char* env = std::getenv("DAWAI_LEARN_PROGRESS")) return env;
+    return (fs::path(currentExeDir()) / "learn-progress.json").string();
+}
+
+void Dispatcher::loadLearnProgress() {
+    if (learnLoaded_) return;
+    learnLoaded_ = true;
+    learnProgress_ = Value::object();
+    learnProgress_.set("completed", Value::array());
+    learnProgress_.set("skipped", Value::array());
+    learnProgress_.set("sessions", Value::object());
+    std::string content, err;
+    if (readTextFile(learnProgressPath(), content, err)) {
+        auto parsed = json::parse(content);
+        if (parsed.value && parsed.value->isObject()) learnProgress_ = *parsed.value;
+    }
+}
+
+void Dispatcher::saveLearnProgress() {
+    if (learnProgress_.isNull()) return;
+    std::string err;
+    writeTextAtomic(learnProgressPath(), json::stringify(learnProgress_, true), err);
+}
+
 json::Value Dispatcher::snapshot() const { return projectToJson(project_); }
 
 bool Dispatcher::restore(const json::Value& snap) {
@@ -877,6 +913,7 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
     auto preAllowed = allowedDirs_;
     auto preSubs = subscriptions_;
     int64_t preNextSub = nextSubscriptionId_;
+    LearnSession preLearn = learnSession_;
     std::string preFilePath = project_.filePath;
 
     Outcome out = handle(command, params, ctx);
@@ -888,6 +925,7 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
         allowedDirs_ = preAllowed;
         subscriptions_ = preSubs;
         nextSubscriptionId_ = preNextSub;
+        learnSession_ = preLearn;
         project_.filePath = preFilePath;
         res.error = out.error;
         return res;
@@ -912,6 +950,7 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
         allowedDirs_ = preAllowed;
         subscriptions_ = preSubs;
         nextSubscriptionId_ = preNextSub;
+        learnSession_ = preLearn;
         project_.filePath = preFilePath;
         if (out.result.isObject()) out.result.set("simulated", Value::boolean(true));
     } else if (spec->mutating) {
@@ -934,6 +973,7 @@ ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const C
     auto preAllowed = allowedDirs_;
     auto preSubs = subscriptions_;
     int64_t preNextSub = nextSubscriptionId_;
+    LearnSession preLearn = learnSession_;
     std::string preFilePath = project_.filePath;
 
     // En simulate, cada subcomando trabaja sobre el estado simulado acumulado
@@ -952,6 +992,7 @@ ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const C
             allowedDirs_ = preAllowed;
             subscriptions_ = preSubs;
             nextSubscriptionId_ = preNextSub;
+            learnSession_ = preLearn;
             project_.filePath = preFilePath;
             res.error = sub.error;
             res.failedIndex = static_cast<int>(i);
@@ -971,6 +1012,7 @@ ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const C
         allowedDirs_ = preAllowed;
         subscriptions_ = preSubs;
         nextSubscriptionId_ = preNextSub;
+        learnSession_ = preLearn;
         project_.filePath = preFilePath;
     } else {
         // Historial del lote = una sola entrada (el estado previo al lote).
@@ -3555,6 +3597,373 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             Value j = Value::object();
             j.set("presets", std::move(arr));
             j.set("note", Value::str("parametros discretos expuestos por el plugin (sin enumeracion de nombres propia)"));
+            return okOut(std::move(j));
+        }
+    }
+    // ---- Fase 5 G1: Learning System + Tutor IA
+    {
+        struct LessonStepDef { const char* id; const char* instruction; const char* hint; };
+        struct LessonDef { const char* id; const char* title; std::vector<LessonStepDef> steps; };
+        static const std::vector<LessonDef> kLessons = {
+            {"first_production", "Tu primera produccion", {
+                {"create_track", "Crea una pista MIDI (boton + Pista MIDI o comando track.create).", "Usa el boton '+ Pista MIDI' de la barra superior."},
+                {"create_clip", "Crea un clip MIDI dentro de la pista (en Arrangement o Piano Roll).", "Selecciona la pista y crea un clip; en el Piano Roll las notas viven dentro de un clip."},
+                {"add_notes", "Anade al menos 4 notas en el clip (clic en el Piano Roll).", "Cada clic en la rejilla del Piano Roll crea una nota."},
+                {"play", "Reproduce tu proyecto (boton Reproducir).", "El boton Reproducir inicia el transporte: debes oir tus notas."},
+                {"save_project", "Guarda el proyecto (Guardar).", "Un .daw.json guarda pistas, notas, efectos y automatizaciones."},
+                {"export_project", "Exporta un WAV (Render WAV).", "El render mezcla tu proyecto a un archivo de audio real."},
+            }},
+            {"mixer_basics", "Mezcla basica: nivel, panorama y un efecto", {
+                {"set_gain", "Ajusta el volumen de una pista en el Mixer (o mixer.set_gain_db).", "Arrastra el fader de un canal en la pestana Mixer."},
+                {"set_pan", "Ajusta el panorama de una pista.", "Arrastra el control de pan del canal a izquierda o derecha."},
+                {"add_effect", "Anade un efecto a una pista (Browser > Insertar efecto, o effects.add).", "EQ y compresor internos ya estan disponibles."},
+                {"render_mix", "Renderiza la mezcla para escucharla fuera.", "Usa Render WAV y escucha el resultado."},
+            }},
+            {"automation_intro", "Automatizacion de volumen", {
+                {"create_lane", "Crea una lane de automatizacion de ganancia (Automation > Nueva lane).", "La pestana Automation crea lanes gainDb/pan/fxParam."},
+                {"add_points", "Anade al menos 2 puntos a la lane (clic en el editor).", "Cada clic crea un punto valor/tiempo."},
+                {"move_point", "Mueve un punto arrastrandolo (o automation.update_point).", "Arrastra un punto del editor."},
+            }},
+        };
+        auto findLesson = [&](const std::string& id) -> const LessonDef* {
+            for (const auto& l : kLessons) if (id == l.id) return &l;
+            return nullptr;
+        };
+        auto progressListHas = [&](const char* key, const std::string& id) {
+            const Value* arr = learnProgress_.find(key);
+            if (!arr || !arr->isArray()) return false;
+            for (const auto& v : arr->asArray()) if (v.isString() && v.asString() == id) return true;
+            return false;
+        };
+        auto progressAddUnique = [&](const char* key, const std::string& id) {
+            if (progressListHas(key, id)) return;
+            Value* arr = learnProgress_.findMut(key);
+            if (!arr) { learnProgress_.set(key, Value::array()); arr = learnProgress_.findMut(key); }
+            arr->push(Value::str(id));
+        };
+        auto progressRemove = [&](const char* key, const std::string& id) {
+            Value* arr = learnProgress_.findMut(key);
+            if (!arr || !arr->isArray()) return;
+            auto& a = arr->asArrayMut();
+            a.erase(std::remove_if(a.begin(), a.end(), [&](const Value& v) { return v.isString() && v.asString() == id; }), a.end());
+        };
+        auto logHas = [&](const std::string& command, bool okOnly) {
+            auto entries = logSince(0, 8192);
+            for (const auto& e : entries)
+                if (e.command == command && (!okOnly || e.ok)) return true;
+            return false;
+        };
+        auto evalStep = [&](const std::string& stepId) -> bool {
+            if (stepId == "create_track") {
+                for (const auto& t : p.tracks) if (t.kind == TrackKind::Midi) return true;
+                return false;
+            }
+            if (stepId == "create_clip") {
+                for (const auto& t : p.tracks) if (!t.midiClips.empty()) return true;
+                return false;
+            }
+            if (stepId == "add_notes") {
+                int64_t n = 0;
+                for (const auto& t : p.tracks) for (const auto& c : t.midiClips) n += static_cast<int64_t>(c.notes.size());
+                return n >= 4;
+            }
+            if (stepId == "play") return logHas("transport.play", false);
+            if (stepId == "save_project") return !p.filePath.empty();
+            if (stepId == "export_project") return hasLastRender_ || logHas("render.offline", true) || logHas("render.mp3", true);
+            if (stepId == "set_gain") return logHas("mixer.set_gain_db", true);
+            if (stepId == "set_pan") return logHas("mixer.set_pan", true);
+            if (stepId == "add_effect") {
+                for (const auto& t : p.tracks) if (!t.effects.empty()) return true;
+                return false;
+            }
+            if (stepId == "render_mix") return hasLastRender_ || logHas("render.offline", true);
+            if (stepId == "create_lane") return !p.automationLanes.empty();
+            if (stepId == "add_points") {
+                int64_t n = 0;
+                for (const auto& l : p.automationLanes) n += static_cast<int64_t>(l.points.size());
+                return n >= 2;
+            }
+            if (stepId == "move_point") return logHas("automation.update_point", true);
+            return false;
+        };
+        auto stepJson = [&](const LessonDef& lesson, size_t idx) {
+            Value j = Value::object();
+            if (idx >= lesson.steps.size()) return j;
+            j.set("id", Value::str(lesson.steps[idx].id));
+            j.set("instruction", Value::str(lesson.steps[idx].instruction));
+            j.set("hint", Value::str(lesson.steps[idx].hint));
+            j.set("index", Value::integer(static_cast<int64_t>(idx)));
+            j.set("totalSteps", Value::integer(static_cast<int64_t>(lesson.steps.size())));
+            return j;
+        };
+        auto learnStateJson = [&]() {
+            loadLearnProgress();
+            Value j = Value::object();
+            j.set("active", Value::boolean(learnSession_.active));
+            j.set("paused", Value::boolean(learnSession_.paused));
+            Value comp = Value::array();
+            if (const Value* a = learnProgress_.find("completed"); a && a->isArray()) comp = *a;
+            j.set("completedLessons", std::move(comp));
+            Value skip = Value::array();
+            if (const Value* a = learnProgress_.find("skipped"); a && a->isArray()) skip = *a;
+            j.set("skippedLessons", std::move(skip));
+            if (learnSession_.active) {
+                const LessonDef* lesson = findLesson(learnSession_.lessonId);
+                if (lesson) {
+                    j.set("lessonId", Value::str(lesson->id));
+                    j.set("title", Value::str(lesson->title));
+                    j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+                }
+            }
+            return j;
+        };
+
+        if (name == "learn.list") {
+            loadLearnProgress();
+            Value arr = Value::array();
+            for (const auto& l : kLessons) {
+                Value j = Value::object();
+                j.set("id", Value::str(l.id));
+                j.set("title", Value::str(l.title));
+                j.set("stepCount", Value::integer(static_cast<int64_t>(l.steps.size())));
+                j.set("completed", Value::boolean(progressListHas("completed", l.id)));
+                j.set("skipped", Value::boolean(progressListHas("skipped", l.id)));
+                Value steps = Value::array();
+                for (const auto& s : l.steps) {
+                    Value sj = Value::object();
+                    sj.set("id", Value::str(s.id));
+                    sj.set("instruction", Value::str(s.instruction));
+                    steps.push(std::move(sj));
+                }
+                j.set("steps", std::move(steps));
+                arr.push(std::move(j));
+            }
+            return okOut(arr);
+        }
+        if (name == "learn.start") {
+            std::string lid;
+            if (auto e = reqStr(params, "lessonId", lid)) return errOut(*e);
+            const LessonDef* lesson = findLesson(lid);
+            if (!lesson) return errOut("NOT_FOUND", "leccion no encontrada", "lessonId");
+            loadLearnProgress();
+            size_t startIdx = 0;
+            if (const Value* sess = learnProgress_.find("sessions")) {
+                if (const Value* sv = sess->find(lid); sv && sv->type() == Value::Type::Int) {
+                    int64_t v = sv->asInt();
+                    if (v >= 0 && static_cast<size_t>(v) < lesson->steps.size()) startIdx = static_cast<size_t>(v);
+                }
+            }
+            learnSession_ = LearnSession{true, false, lid, startIdx};
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.state") {
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.check") {
+            loadLearnProgress();
+            if (!learnSession_.active) return errOut("INVALID_OPERATION", "no hay leccion activa (learn.start primero)");
+            const LessonDef* lesson = findLesson(learnSession_.lessonId);
+            if (!lesson) return errOut("INVALID_OPERATION", "leccion activa desconocida");
+            Value j = Value::object();
+            j.set("paused", Value::boolean(learnSession_.paused));
+            if (learnSession_.paused) {
+                j.set("stepComplete", Value::boolean(false));
+                j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+                return okOut(std::move(j));
+            }
+            bool done = evalStep(lesson->steps[learnSession_.stepIndex].id);
+            j.set("stepComplete", Value::boolean(done));
+            if (!done) {
+                j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+                return okOut(std::move(j));
+            }
+            learnSession_.stepIndex++;
+            if (learnSession_.stepIndex >= lesson->steps.size()) {
+                progressAddUnique("completed", lesson->id);
+                progressRemove("skipped", lesson->id);
+                if (Value* sess = learnProgress_.findMut("sessions")) sess->asObjectMut().erase(
+                    std::remove_if(sess->asObjectMut().begin(), sess->asObjectMut().end(),
+                                   [&](const std::pair<std::string, Value>& kv) { return kv.first == lesson->id; }),
+                    sess->asObjectMut().end());
+                learnSession_.active = false;
+                if (!ctx.simulate) saveLearnProgress();
+                j.set("lessonComplete", Value::boolean(true));
+                j.set("lessonId", Value::str(lesson->id));
+                return okOut(std::move(j));
+            }
+            if (Value* sess = learnProgress_.findMut("sessions"))
+                sess->set(lesson->id, Value::integer(static_cast<int64_t>(learnSession_.stepIndex)));
+            if (!ctx.simulate) saveLearnProgress();
+            j.set("lessonComplete", Value::boolean(false));
+            j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+            return okOut(std::move(j));
+        }
+        if (name == "learn.skip") {
+            loadLearnProgress();
+            if (!learnSession_.active) return errOut("INVALID_OPERATION", "no hay leccion activa");
+            progressAddUnique("skipped", learnSession_.lessonId);
+            learnSession_.active = false;
+            if (!ctx.simulate) saveLearnProgress();
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.pause") {
+            bool paused = false;
+            if (auto e = optBool(params, "paused", paused)) return errOut(*e);
+            if (!params.has("paused")) return errOut("VALIDATION_MISSING_FIELD", "falta paused", "paused");
+            learnSession_.paused = paused;
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.reset") {
+            loadLearnProgress();
+            std::string lid;
+            if (auto e = reqStr(params, "lessonId", lid)) return errOut(*e);
+            if (!findLesson(lid)) return errOut("NOT_FOUND", "leccion no encontrada", "lessonId");
+            progressRemove("completed", lid);
+            progressRemove("skipped", lid);
+            if (Value* sess = learnProgress_.findMut("sessions")) sess->asObjectMut().erase(
+                std::remove_if(sess->asObjectMut().begin(), sess->asObjectMut().end(),
+                               [&](const std::pair<std::string, Value>& kv) { return kv.first == lid; }),
+                sess->asObjectMut().end());
+            if (learnSession_.lessonId == lid) learnSession_ = LearnSession{};
+            if (!ctx.simulate) saveLearnProgress();
+            return okOut(learnStateJson());
+        }
+        if (name == "tutor.ask") {
+            std::string q;
+            if (auto e = reqStr(params, "question", q)) return errOut(*e);
+            std::string lq = q;
+            for (char& c : lq) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            auto contains = [&](const char* needle) { return lq.find(needle) != std::string::npos; };
+            const Track* firstMidi = nullptr;
+            const Track* hottest = nullptr;
+            int64_t noteCount = 0;
+            for (const auto& t : p.tracks) {
+                if (!firstMidi && t.kind == TrackKind::Midi) firstMidi = &t;
+                if (!hottest || t.gainDb > hottest->gainDb) hottest = &t;
+                for (const auto& c : t.midiClips) noteCount += static_cast<int64_t>(c.notes.size());
+            }
+            Value context = Value::object();
+            context.set("trackCount", Value::integer(static_cast<int64_t>(p.tracks.size())));
+            context.set("noteCount", Value::integer(noteCount));
+            context.set("tempoBpm", Value::number(p.tempoBpm));
+            context.set("hasRender", Value::boolean(hasLastRender_));
+            if (hottest) context.set("hottestTrack", Value::str(hottest->name));
+            if (hasLastRender_) {
+                if (const Value* pk = lastRenderStats_.find("peak")) context.set("lastPeak", *pk);
+                if (const Value* tp = lastRenderStats_.find("truePeakDbTp")) context.set("lastTruePeakDbTp", *tp);
+            }
+            Value proposals = Value::array();
+            auto addProposal = [&](const std::string& label, const std::string& command, Value prm) {
+                Value pj = Value::object();
+                pj.set("label", Value::str(label));
+                pj.set("command", Value::str(command));
+                pj.set("params", std::move(prm));
+                proposals.push(std::move(pj));
+            };
+            std::string answer;
+            std::string mode = "explicar";
+            if (contains("saturad") || contains("clipping") || contains("distorsion") || contains("pico")) {
+                mode = "recomendar";
+                double pk = 0;
+                if (const Value* pv = lastRenderStats_.find("peak"); pv && pv->isNumber()) pk = pv->asDouble();
+                answer = "Tu ultimo render tiene un pico de " + std::to_string(pk) +
+                         ". Por encima de ~0 dBFS el audio recorta (clipping). Baja la ganancia del canal mas caliente";
+                if (hottest) {
+                    answer += " (" + hottest->name + ", ahora a " + std::to_string(hottest->gainDb) + " dB)";
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(hottest->id));
+                    prm.set("gainDb", Value::number(hottest->gainDb - 3.0));
+                    addProposal("Bajar " + hottest->name + " 3 dB", "mixer.set_gain_db", std::move(prm));
+                }
+                answer += " y vuelve a renderizar para comprobar el pico. Si hay un compresor, revisa su reduccion de ganancia.";
+            } else if (contains("bajo")) {
+                answer = "Un bajo efectivo suele vivir entre 40 y 100 Hz: crea una pista MIDI, usa el sintetizador interno con preset 'saw' "
+                         "o un instrumento VST3 de graves, y dibuja notas largas en la raiz de cada acorde. Despues aplica un EQ con realce suave en 80 Hz si falta cuerpo.";
+                mode = "recomendar";
+                if (!firstMidi) {
+                    Value prm = Value::object();
+                    prm.set("kind", Value::str("midi"));
+                    prm.set("name", Value::str("Bajo"));
+                    addProposal("Crear pista MIDI para el bajo", "track.create", std::move(prm));
+                } else {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(firstMidi->id));
+                    prm.set("preset", Value::str("saw"));
+                    addProposal("Poner el sintetizador interno en 'saw' en " + firstMidi->name, "instrument.set_synth", std::move(prm));
+                }
+            } else if (contains("melodia") || contains("acorde") || contains("armonia")) {
+                answer = "Empieza con un motivo corto de 3-4 notas dentro de una escala (por ejemplo La menor: La, Do, Mi), repitelo con variacion ritmica y deja espacios: el silencio tambien es melodia.";
+                mode = "recomendar";
+                if (firstMidi && !firstMidi->midiClips.empty()) {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(firstMidi->id));
+                    prm.set("clipId", Value::integer(firstMidi->midiClips[0].id));
+                    prm.set("pitch", Value::integer(69));
+                    prm.set("startTick", Value::integer(0));
+                    prm.set("lengthTicks", Value::integer(480));
+                    prm.set("velocity", Value::integer(100));
+                    addProposal("Anadir una nota guia (La4) al primer clip", "midi.add_note", std::move(prm));
+                }
+            } else if (contains("plugin") || contains("vst") || contains("instrumento")) {
+                answer = "Los plugins se descubren en el Browser (plugin.scan): cada clase muestra latencia, parametros y si tiene editor. "
+                         "Inserta un instrumento con instrument.set_vst3/set_clap o un efecto con effects.add_plugin; sus parametros "
+                         "se fijan con instrument.set_param/effects.update y se automatizan con lanes fxParam. Si un plugin no expone "
+                         "parametros, solo su editor grafico (cuando existe) permite controlarlo.";
+                mode = "recomendar";
+                if (firstMidi) {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(firstMidi->id));
+                    prm.set("preset", Value::str("sine"));
+                    addProposal("Asignar el sintetizador interno a " + firstMidi->name, "instrument.set_synth", std::move(prm));
+                }
+            } else if (contains("transicion") || contains("fade") || contains("automatiz")) {
+                answer = "Una transicion suave se construye con automatizacion: una lane de ganancia que baja el canal saliente y sube el entrante "
+                         "a lo largo de 1-4 compases. Crea la lane con automation.create y anade puntos con automation.add_point; la curva 'smooth' suaviza los cambios.";
+                mode = "recomendar";
+                if (!p.tracks.empty()) {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(p.tracks[0].id));
+                    prm.set("target", Value::str("gainDb"));
+                    addProposal("Crear lane de ganancia en " + p.tracks[0].name, "automation.create", std::move(prm));
+                }
+            } else if (contains("export") || contains("mp3") || contains("render")) {
+                answer = "Exporta con render.offline (WAV 16/24/float), render.mp3 (Media Foundation, 64-320 kbps) o render.stems (un WAV por pista). "
+                         "Los jobs (jobs.start) renderizan en segundo plano con progreso y cancelacion. El analisis posterior (analysis.wav) mide LUFS BS.1770 y true peak reales.";
+                mode = "recomendar";
+                Value prm = Value::object();
+                prm.set("outputPath", Value::str("mezcla.mp3"));
+                prm.set("bitrateKbps", Value::integer(192));
+                addProposal("Exportar mezcla.mp3 a 192 kbps", "render.mp3", std::move(prm));
+            } else if (contains("que hace") || contains("control") || contains("para que sirve")) {
+                answer = "Cada control de la interfaz ejecuta exactamente una operacion del dispatcher (la misma que usan MCP, la API y los scripts): "
+                         "busca su nombre en el registro de herramientas (system.capabilities las enumera todas con esquema y permisos). "
+                         "Si un control no tubiera operacion equivalente seria un fallo de paridad: reportalo.";
+            } else {
+                answer = "Puedo ayudarte con el proyecto actual: " + std::to_string(p.tracks.size()) + " pistas, " +
+                         std::to_string(noteCount) + " notas, tempo " + std::to_string(p.tempoBpm) + " BPM. " +
+                         "Preguntame por como crear un bajo, una melodia, usar un plugin, automatizar una transicion, "
+                         "por que una mezcla satura o como exportar. Si solo quieres explorar, la leccion 'first_production' te guia paso a paso.";
+            }
+            Value j = Value::object();
+            j.set("mode", Value::str(mode));
+            j.set("answer", Value::str(answer));
+            j.set("context", std::move(context));
+            j.set("proposals", std::move(proposals));
+            return okOut(std::move(j));
+        }
+        if (name == "tutor.apply") {
+            std::string command;
+            if (auto e = reqStr(params, "command", command)) return errOut(*e);
+            if (!findSpec(command)) return errOut("VALIDATION_OUT_OF_RANGE", "comando no registrado: " + command, "command");
+            Value prm = Value::object();
+            if (const Value* pv = params.find("params"); pv && pv->isObject()) prm = *pv;
+            CallContext inner = ctx;
+            inner.actor = "tutor";
+            ExecResult r = execute(command, prm, inner);
+            if (!r.ok) return errOut(r.error);
+            Value j = Value::object();
+            j.set("applied", Value::str(command));
+            j.set("result", r.result);
             return okOut(std::move(j));
         }
     }
