@@ -655,6 +655,13 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             }
         }
     }
+
+    // Ganancia master del proyecto (post-suma de pistas y buses).
+    if (project.masterGainDb != 0.0) {
+        float mg = static_cast<float>(dbToGain(project.masterGainDb));
+        int64_t total = static_cast<int64_t>(frames) * channels;
+        for (int64_t i = 0; i < total; ++i) out[static_cast<size_t>(i)] *= mg;
+    }
 }
 
 RenderResult renderProject(const Project& project, const RenderOptions& opt, const std::string& baseDir) {

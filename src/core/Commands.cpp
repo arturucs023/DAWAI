@@ -483,6 +483,8 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"mute", "boolean", true, ""}}),
         S("mixer.set_solo", "Solo de una pista.", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"solo", "boolean", true, ""}}),
+        S("mixer.set_master_gain", "Ganancia master del proyecto en dB (-60..12).", "edit", false, true,
+          {P{"gainDb", "number", true, ""}}),
         S("render.offline", "Renderiza a WAV (offline) y devuelve estadísticas reales.", "export", false, false,
           {P{"outputPath", "string", true, "Ruta WAV destino"}, P{"startTick", "integer", false, "defecto 0"},
            P{"endTick", "integer", false, "defecto fin del proyecto"}, P{"sampleRate", "integer", false, "defecto el del proyecto"},
@@ -568,6 +570,13 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"semitones", "integer", true, "-127..127"}}),
         S("midi.scale_velocity", "Escala velocidades (%).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"factorPercent", "integer", true, "1..400"}}),
+        S("midi.duplicate_notes", "Duplica notas (ids dados o todas) desplazadas en ticks y semitonos.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"noteIds", "array", false, "defecto: todas"}, P{"deltaTicks", "integer", false, "defecto 0"},
+           P{"deltaPitch", "integer", false, "defecto 0"}}),
+        S("midi.swing_notes", "Aplica swing: retrasa las notas en pasos impares de la rejilla.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"gridTicks", "integer", true, ">0"}, P{"swingPercent", "integer", true, "0..75"}}),
         S("clip.list", "Lista clips (MIDI y audio) de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
         S("clip.resize", "Cambia la longitud de un clip (recorte no destructivo).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"},
@@ -1413,6 +1422,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("timeSignatureNumerator", Value::integer(p.timeSigNumerator));
         j.set("timeSignatureDenominator", Value::integer(p.timeSigDenominator));
         j.set("loopEndTick", Value::integer(p.loopEndTick));
+        j.set("masterGainDb", Value::number(p.masterGainDb));
         j.set("projectEndTick", Value::integer(p.projectEndTick()));
         j.set("sampleRate", Value::integer(transport.sampleRate ? transport.sampleRate() : p.sampleRate));
         return okOut(std::move(j));
@@ -1465,6 +1475,15 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("pan", Value::number(t->pan));
         j.set("mute", Value::boolean(t->mute));
         j.set("solo", Value::boolean(t->solo));
+        return okOut(std::move(j));
+    }
+    if (name == "mixer.set_master_gain") {
+        const Value* v = params.find("gainDb");
+        if (!v || !v->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "gainDb numérico requerido", "gainDb");
+        if (!rangeCheckNum(v->asDouble(), -60, 12, "gainDb", err)) return errOut(err);
+        p.masterGainDb = v->asDouble();
+        Value j = Value::object();
+        j.set("masterGainDb", Value::number(p.masterGainDb));
         return okOut(std::move(j));
     }
     if (name == "mixer.set_gain_db" || name == "mixer.set_pan" || name == "mixer.set_mute" || name == "mixer.set_solo") {
@@ -1935,7 +1954,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("deletedGroupId", Value::integer(gid));
         return okOut(std::move(j));
     }
-    if (name == "midi.quantize" || name == "midi.transpose" || name == "midi.scale_velocity") {
+    if (name == "midi.quantize" || name == "midi.transpose" || name == "midi.scale_velocity" ||
+        name == "midi.duplicate_notes" || name == "midi.swing_notes") {
         int64_t tid = 0, cid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         if (auto e = reqInt(params, "clipId", cid, *spec)) return errOut(*e);
@@ -1954,6 +1974,61 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 double target = std::round(st / static_cast<double>(grid)) * static_cast<double>(grid);
                 n.startTick = static_cast<int64_t>(std::llround(st + (target - st) * strength / 100.0));
             }
+        } else if (name == "midi.duplicate_notes") {
+            int64_t dTicks = 0, dPitch = 0;
+            if (auto e = optInt(params, "deltaTicks", dTicks)) return errOut(*e);
+            if (auto e = optInt(params, "deltaPitch", dPitch)) return errOut(*e);
+            std::vector<int64_t> ids;
+            bool filter = false;
+            if (const Value* arr = params.find("noteIds")) {
+                if (!arr->isArray()) return errOut("VALIDATION_INVALID_TYPE", "noteIds debe ser array", "noteIds");
+                filter = true;
+                for (const auto& v : arr->asArray()) ids.push_back(v.asInt());
+            }
+            std::vector<MidiNote> copies;
+            for (const auto& n : c->notes) {
+                if (filter && std::find(ids.begin(), ids.end(), n.id) == ids.end()) continue;
+                MidiNote cp = n;
+                cp.id = p.allocId();
+                cp.startTick += dTicks;
+                cp.pitch += static_cast<int>(dPitch);
+                copies.push_back(cp);
+            }
+            if (copies.empty()) return errOut("NOT_FOUND", "ninguna nota coincide", "noteIds");
+            for (const auto& cp : copies)
+                if (auto v = validate(cp, c->lengthTicks)) return errOut(*v);
+            Value newIds = Value::array();
+            for (const auto& cp : copies) {
+                newIds.push(Value::integer(cp.id));
+                c->notes.push_back(cp);
+            }
+            Value j = Value::object();
+            j.set("id", Value::integer(c->id));
+            j.set("newIds", std::move(newIds));
+            j.set("noteCount", Value::integer(static_cast<int64_t>(c->notes.size())));
+            return okOut(std::move(j));
+        } else if (name == "midi.swing_notes") {
+            int64_t grid = 0, pct = 0;
+            if (auto e = reqInt(params, "gridTicks", grid, *spec)) return errOut(*e);
+            if (auto e = reqInt(params, "swingPercent", pct, *spec)) return errOut(*e);
+            if (grid <= 0) return errOut("VALIDATION_OUT_OF_RANGE", "gridTicks debe ser >0", "gridTicks");
+            if (!rangeCheckInt(pct, 0, 75, "swingPercent", err)) return errOut(err);
+            int64_t off = (grid * pct + 50) / 100;
+            int swung = 0;
+            for (auto& n : c->notes) {
+                int64_t rem = ((n.startTick % grid) + grid) % grid;
+                if (off != 0 && rem == off) continue; // ya balanceada con este %
+                if (rem != 0) continue;               // fuera de rejilla: no tocar
+                int64_t idx = n.startTick / grid;
+                if (idx % 2 != 0) { n.startTick += off; ++swung; }
+            }
+            for (const auto& n : c->notes)
+                if (auto v = validate(n, c->lengthTicks)) return errOut(*v);
+            Value j = Value::object();
+            j.set("id", Value::integer(c->id));
+            j.set("swungCount", Value::integer(swung));
+            j.set("noteCount", Value::integer(static_cast<int64_t>(c->notes.size())));
+            return okOut(std::move(j));
         } else if (name == "midi.transpose") {
             int64_t semi = 0;
             if (auto e = reqInt(params, "semitones", semi, *spec)) return errOut(*e);

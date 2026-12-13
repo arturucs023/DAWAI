@@ -310,6 +310,16 @@ static void testRenderAndWav() {
     for (float s : w.samples) peak2 = std::max(peak2, static_cast<double>(std::fabs(s)));
     CHECK(peak2 > 0.05 && std::fabs(peak2 - peak) < 0.02, "peak del WAV coincide con el reportado");
 
+    // Ganancia master real: -20 dB multiplica el pico por ~0.1 y se expone en transport.get
+    auto mg = exec(d, "mixer.set_master_gain", R"({"gainDb":-20})");
+    CHECK(mg.ok && mg.result.find("masterGainDb")->asDouble() == -20.0, "mixer.set_master_gain ok");
+    rr = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "master.wav").string() + "\"}");
+    double peakM = rr.result.find("stats")->find("peak")->asDouble();
+    CHECK(rr.ok && peakM > peak * 0.05 && peakM < peak * 0.2, "master -20dB reduce el pico real (~x0.1)");
+    auto tg0 = exec(d, "transport.get", "{}");
+    CHECK(tg0.ok && tg0.result.find("masterGainDb")->asDouble() == -20.0, "transport.get expone masterGainDb");
+    exec(d, "mixer.set_master_gain", R"({"gainDb":0})");
+
     // Normalización
     rr = exec(d, "render.offline",
               "{\"outputPath\":\"" + (g_tmp / "norm.wav").string() + "\",\"normalize\":true}");
@@ -619,6 +629,37 @@ static void testMidiProcessingAndClips() {
     gc = exec(d, "midi.get_clip",
               "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
     CHECK(gc.result.find("notes")->asArray()[0].find("pitch")->asInt() == 72, "60->72");
+
+    // duplicate_notes: copia las notas desplazadas (ids nuevos)
+    auto dn = exec(d, "midi.duplicate_notes",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                       ",\"deltaTicks\":960,\"deltaPitch\":-12}");
+    CHECK(dn.ok && dn.result.find("newIds") && dn.result.find("newIds")->asArray().size() == 2,
+          "midi.duplicate_notes crea 2 notas");
+    gc = exec(d, "midi.get_clip",
+              "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    CHECK(gc.result.find("notes")->asArray().size() == 4, "4 notas tras duplicar");
+    CHECK(gc.result.find("notes")->asArray()[2].find("pitch")->asInt() == 60 &&
+              gc.result.find("notes")->asArray()[2].find("startTick")->asInt() == 960,
+          "copia desplazada correctamente (60@960)");
+
+    // swing 50% sobre rejilla 480: los pasos impares (480,1440) se retrasan +240
+    auto sw = exec(d, "midi.swing_notes",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                       ",\"gridTicks\":480,\"swingPercent\":50}");
+    CHECK(sw.ok && sw.result.find("swungCount")->asInt() == 2, "swing balancea 2 notas");
+    gc = exec(d, "midi.get_clip",
+              "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    {
+        const auto& ns = gc.result.find("notes")->asArray();
+        auto startOf = [&](int pitch) {
+            for (const auto& n : ns)
+                if (n.find("pitch")->asInt() == pitch) return n.find("startTick")->asInt();
+            return int64_t(-1);
+        };
+        CHECK(startOf(72) == 0 && startOf(76) == 720 && startOf(60) == 960 && startOf(64) == 1680,
+              "swing: pares en rejilla, impares +240");
+    }
     auto tp2 = exec(d, "midi.transpose",
                     "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
                         ",\"semitones\":60}");
@@ -705,8 +746,8 @@ static void testStemsAndAnalysis() {
     CHECK(sv.ok, "guardado tras migración ok");
     std::ifstream in(v2);
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(content.find("\"formatVersion\": 5") != std::string::npos || content.find("\"formatVersion\":5") != std::string::npos,
-          "el archivo guardado es formatVersion 5 (migra v1..v4)");
+    CHECK(content.find("\"formatVersion\": 6") != std::string::npos || content.find("\"formatVersion\":6") != std::string::npos,
+          "el archivo guardado es formatVersion 6 (migra v1..v5)");
     CHECK(content.find("automationLanes") != std::string::npos, "el v2 incluye automationLanes");
 }
 

@@ -157,6 +157,8 @@ std::optional<Error> validate(const MidiNote& n, int64_t clipLengthTicks) {
 std::optional<Error> validate(const Project& p) {
     if (!(p.tempoBpm >= 20.0 && p.tempoBpm <= 300.0))
         return validationError("VALIDATION_OUT_OF_RANGE", "tempoBpm fuera de 20..300", "tempoBpm");
+    if (!(p.masterGainDb >= -60.0 && p.masterGainDb <= 12.0))
+        return validationError("VALIDATION_OUT_OF_RANGE", "masterGainDb fuera de -60..12", "masterGainDb");
     if (p.timeSigNumerator < 1 || p.timeSigNumerator > 32 || p.timeSigDenominator < 1 || p.timeSigDenominator > 32)
         return validationError("VALIDATION_OUT_OF_RANGE", "signatura fuera de rango", "timeSignature");
     if (p.sampleRate < 8000 || p.sampleRate > 384000)
@@ -530,6 +532,7 @@ json::Value projectToJson(const Project& p) {
     j.set("ppq", Value::integer(kPpq));
     j.set("loopEndTick", Value::integer(p.loopEndTick));
     j.set("pdcEnabled", Value::boolean(p.pdcEnabled));
+    j.set("masterGainDb", Value::number(p.masterGainDb));
     Value tracks = Value::array();
     for (const auto& t : p.tracks) tracks.push(trackToJson(t));
     j.set("tracks", std::move(tracks));
@@ -606,7 +609,7 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
         return validationError("UNSUPPORTED", "formatVersion no soportada: " + std::to_string(ver->asInt()), "formatVersion");
     const Value* pj = doc.find("project");
     if (!pj || !pj->isObject()) return validationError("PARSE_ERROR", "falta project", "project");
-    if (!checkKeys(*pj, {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","pdcEnabled","tracks","markers","automationLanes","regions","groups"}, err, "project")) return err;
+    if (!checkKeys(*pj, {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","pdcEnabled","masterGainDb","tracks","markers","automationLanes","regions","groups"}, err, "project")) return err;
 
     Project tmp;
     int64_t id = 0, nextId = 0, sr = 0, ppq = 0, loop = 0;
@@ -619,6 +622,7 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     if (!optInt(*pj, "loopEndTick", loop, err)) return err;
     tmp.loopEndTick = loop;
     if (!optBool(*pj, "pdcEnabled", tmp.pdcEnabled, err)) return err;
+    if (!optNum(*pj, "masterGainDb", tmp.masterGainDb, err)) return err;
     const Value* ts = pj->find("timeSignature");
     if (!ts || !ts->isObject()) return validationError("VALIDATION_MISSING_FIELD", "falta timeSignature", "timeSignature");
     int64_t num = 4, den = 4;

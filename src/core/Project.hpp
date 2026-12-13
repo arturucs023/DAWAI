@@ -12,7 +12,7 @@ namespace daw::core {
 using Id = int64_t;
 inline constexpr Id kInvalidId = 0;
 inline constexpr int64_t kPpq = 960;
-inline constexpr int kFormatVersion = 5; // v1..v4 se migran al cargar (ver VALIDATION)
+inline constexpr int kFormatVersion = 6; // v1..v5 se migran al cargar (masterGainDb ausente = 0)
 
 struct Error {
     std::string code;
@@ -164,6 +164,7 @@ struct Project {
     int sampleRate = 48000;                     // 8000..384000
     int64_t loopEndTick = 0;                    // 0 = auto (fin del último clip)
     bool pdcEnabled = true;                     // compensación de latencia (Fase 2)
+    double masterGainDb = 0.0;                  // ganancia master -60..+12 (v6, ausente = 0)
     std::vector<Track> tracks;
     std::vector<Marker> markers;
     std::vector<AutomationLane> automationLanes;
