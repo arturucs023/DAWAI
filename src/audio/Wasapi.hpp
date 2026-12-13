@@ -39,6 +39,7 @@ public:
     bool publish(const daw::core::Project& project, const std::string& baseDir, std::string& error);
     void setMonitorRing(std::shared_ptr<daw::audio::SampleRing> ring);
     bool openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error);
+    bool capturePluginStateFor(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error);
     bool closeEditorFor(int64_t trackId, int64_t effectId);
     bool ready() const { return ready_.load(std::memory_order_acquire); }
     std::string deviceName() const { std::lock_guard<std::mutex> lk(mutex_); return deviceName_; }

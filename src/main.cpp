@@ -5,6 +5,9 @@
 // GUI y scripting comparten el mismo Dispatcher (paridad interfaz/API).
 #include "ai/McpServer.hpp"
 #include "audio/Wasapi.hpp"
+#include "plugins/ClapHost.hpp"
+#include "plugins/Vst3Host.hpp"
+#include "plugins/WorkerProcess.hpp"
 #include "core/Commands.hpp"
 #include "json/Json.hpp"
 #include <filesystem>
@@ -117,6 +120,9 @@ std::unique_ptr<daw::audio::WasapiEngine> attachAudio(Dispatcher& d, bool enable
         return std::nullopt;
     };
     d.transport.closeEditor = [eng](int64_t trackId, int64_t effectId) { return eng->closeEditorFor(trackId, effectId); };
+    d.transport.capturePluginState = [eng](int64_t trackId, int64_t effectId, std::string& out, std::string& e) {
+        return eng->capturePluginStateFor(trackId, effectId, out, e);
+    };
     std::string err;
     if (!eng->start(-1, err)) {
         std::cerr << "[daw] WASAPI no disponible: " << err << " (se continúa sin reproducción en vivo)\n";
@@ -233,6 +239,33 @@ int main(int argc, char** argv) {
     std::string mode = args[1];
     Args parsed = parseArgs(args, 2);
     if (!parsed.ok) return 2;
+
+    if (mode == "plugin-scan-worker" || mode == "plugin-scan-worker-clap") {
+        if (args.size() < 3) {
+            std::cout << "{\"error\":\"uso: plugin-scan-worker <ruta>\"}\n";
+            return 2;
+        }
+        std::string path = args[2];
+        std::string serr;
+        if (mode == "plugin-scan-worker-clap") {
+            daw::plugins::PluginInfo info;
+            if (!daw::plugins::scanClapPluginInProcess(path, info, serr)) {
+                std::cout << "{\"error\":" << json::escapeString(serr) << "}\n";
+                return 1;
+            }
+            std::cout << json::stringify(daw::plugins::worker::pluginInfoToJson(info)) << "\n";
+            return 0;
+        }
+        auto classes = daw::plugins::scanVst3ClassesInProcess(path, serr);
+        if (classes.empty() && !serr.empty()) {
+            std::cout << "{\"error\":" << json::escapeString(serr) << "}\n";
+            return 1;
+        }
+        json::Value arr = json::Value::array();
+        for (const auto& ci : classes) arr.push(daw::plugins::worker::pluginInfoToJson(ci));
+        std::cout << json::stringify(arr) << "\n";
+        return 0;
+    }
 
     if (mode == "info") {
         Dispatcher d;

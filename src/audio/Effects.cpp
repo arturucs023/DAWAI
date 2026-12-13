@@ -212,7 +212,7 @@ class Vst3EffectWrapper final : public IEffect {
 public:
     bool load(const daw::core::EffectDef& def, int sampleRate, int maxFrames, std::string& error) {
         daw::plugins::PluginInfo info;
-        if (!inst_.load(def.pluginPath, def.pluginClassId, sampleRate, maxFrames, def.pluginParams, "", info, error))
+        if (!inst_.load(def.pluginPath, def.pluginClassId, sampleRate, maxFrames, def.pluginParams, def.pluginStateBase64, info, error))
             return false;
         maxFrames_ = maxFrames;
         return true;
@@ -234,6 +234,7 @@ public:
     bool openEditor(void* parent, std::string& e) override { return inst_.openEditor(parent, e); }
     void closeEditor() override { inst_.closeEditor(); }
     bool editorOpen() const override { return inst_.editorOpen(); }
+    bool captureState(std::string& out, std::string& e) override { return inst_.getStateBase64(out, e); }
     std::string lastError_;
 private:
     daw::plugins::Vst3PluginInstance inst_;

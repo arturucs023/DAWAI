@@ -274,6 +274,7 @@ Value trackToJson(const Track& t) {
             ej.set("kind", Value::str(e.kind));
             ej.set("enabled", Value::boolean(e.enabled));
             if (!e.pluginPath.empty()) ej.set("pluginPath", Value::str(e.pluginPath));
+            if (!e.pluginStateBase64.empty()) ej.set("pluginStateBase64", Value::str(e.pluginStateBase64));
             if (!e.pluginClassId.empty()) ej.set("pluginClassId", Value::str(e.pluginClassId));
             if (!e.pluginParams.empty()) {
                 Value pps = Value::array();
@@ -436,12 +437,13 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
         if (const Value* effs = tj.find("effects")) {
             if (!effs->isArray()) { err = validationError("PARSE_ERROR", "effects no es array", "effects"); return false; }
             for (const auto& ej : effs->asArray()) {
-                if (!checkKeys(ej, {"id","kind","enabled","pluginPath","pluginClassId","pluginParams","params"}, err, "effect")) return false;
+                if (!checkKeys(ej, {"id","kind","enabled","pluginPath","pluginClassId","pluginStateBase64","pluginParams","params"}, err, "effect")) return false;
                 EffectDef e; int64_t eid = 0;
                 if (!reqInt(ej, "id", eid, err) || !reqStr(ej, "kind", e.kind, err)) return false;
                 e.id = eid;
                 if (!optBool(ej, "enabled", e.enabled, err)) return false;
-                if (!optStr(ej, "pluginPath", e.pluginPath, err) || !optStr(ej, "pluginClassId", e.pluginClassId, err)) return false;
+                if (!optStr(ej, "pluginPath", e.pluginPath, err) || !optStr(ej, "pluginClassId", e.pluginClassId, err) ||
+                    !optStr(ej, "pluginStateBase64", e.pluginStateBase64, err)) return false;
                 if (const Value* pps = ej.find("pluginParams")) {
                     if (!pps->isArray()) { err = validationError("PARSE_ERROR", "pluginParams no es array", "pluginParams"); return false; }
                     for (const auto& pj3 : pps->asArray()) {

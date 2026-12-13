@@ -112,6 +112,16 @@ bool WasapiEngine::openEditorFor(int64_t trackId, int64_t effectId, void* parent
     return renderer->openEditorFor(trackId, effectId, parentHwnd, error);
 }
 
+bool WasapiEngine::capturePluginStateFor(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error) {
+    std::shared_ptr<BlockRenderer> renderer;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        renderer = published_;
+    }
+    if (!renderer) { error = "sin renderer en vivo (motor no arrancado)"; return false; }
+    return renderer->capturePluginStateFor(trackId, effectId, outBase64, error);
+}
+
 bool WasapiEngine::closeEditorFor(int64_t trackId, int64_t effectId) {
     std::shared_ptr<BlockRenderer> renderer;
     {

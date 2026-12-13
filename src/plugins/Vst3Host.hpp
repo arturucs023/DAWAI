@@ -77,6 +77,7 @@ private:
 // Escanea un módulo .vst3: una entrada por clase Audio Module (instanciando
 // cada una para verificar carga, latencia, buses y parámetros).
 std::vector<PluginInfo> scanVst3Classes(const std::string& path, std::string& error);
+std::vector<PluginInfo> scanVst3ClassesInProcess(const std::string& path, std::string& error);
 bool scanVst3Plugin(const std::string& path, const std::string& classIdHex,
                     PluginInfo& infoOut, std::string& error);
 

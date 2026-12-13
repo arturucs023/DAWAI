@@ -72,6 +72,7 @@ struct TransportHooks {
     std::function<void(std::shared_ptr<daw::audio::SampleRing>)> setMonitorRing;
     std::function<std::optional<std::string>(int64_t trackId, int64_t effectId, uint64_t parentHwnd)> openEditor;
     std::function<bool(int64_t trackId, int64_t effectId)> closeEditor;
+    std::function<bool(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error)> capturePluginState;
 };
 
 struct CommandOutcome {

@@ -50,6 +50,10 @@ public:
     // Contexto de transporte para wrappers de plugin (ppq en negras).
     virtual void setContext(double /*ppqQuarters*/, double /*tempoBpm*/, int /*num*/, int /*den*/) {}
     // Editor nativo (solo wrappers de plugin).
+    virtual bool captureState(std::string& /*outBase64*/, std::string& error) {
+        error = "este procesador no captura estado";
+        return false;
+    }
     virtual bool openEditor(void* /*parentHwnd*/, std::string& error) {
         error = "este procesador no tiene editor";
         return false;

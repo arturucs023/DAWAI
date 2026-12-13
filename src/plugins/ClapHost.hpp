@@ -24,6 +24,7 @@ struct PluginParamInfo {
     double defaultValue = 0.0;
     double currentValue = 0.0;
     bool automatable = false;
+    int32_t stepCount = 0; // VST3: pasos discretos (0 = continuo)
 };
 
 struct PluginInfo {
@@ -101,5 +102,6 @@ private:
 
 // Solo lectura de metadatos (crea e inicializa una instancia efímera sin activar).
 bool scanClapPlugin(const std::string& path, PluginInfo& infoOut, std::string& error);
+bool scanClapPluginInProcess(const std::string& path, PluginInfo& infoOut, std::string& error);
 
 } // namespace daw::plugins

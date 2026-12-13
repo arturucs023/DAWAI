@@ -1,4 +1,5 @@
 #include "plugins/Vst3Host.hpp"
+#include "plugins/WorkerProcess.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -533,6 +534,7 @@ bool Vst3PluginInstance::load(const std::string& path, const std::string& classI
             pp.defaultValue = pi.defaultNormalizedValue;
             pp.currentValue = im->controller->getParamNormalized(pi.id);
             pp.automatable = (pi.flags & ParameterInfo::kCanAutomate) != 0;
+            pp.stepCount = pi.stepCount;
             info_.params.push_back(pp);
         }
     }
@@ -833,7 +835,7 @@ void Vst3PluginInstance::closeEditor() {
     }
 }
 
-std::vector<PluginInfo> scanVst3Classes(const std::string& path, std::string& error) {
+std::vector<PluginInfo> scanVst3ClassesInProcess(const std::string& path, std::string& error) {
     std::vector<PluginInfo> out;
     HMODULE mod = LoadLibraryW(widen(path).c_str());
     if (!mod) { error = "LoadLibrary falló (" + std::to_string(GetLastError()) + ")"; return out; }
@@ -886,6 +888,49 @@ std::vector<PluginInfo> scanVst3Classes(const std::string& path, std::string& er
 bool scanVst3Plugin(const std::string& path, const std::string& classIdHex, PluginInfo& infoOut, std::string& error) {
     Vst3PluginInstance inst;
     return inst.load(path, classIdHex, 48000, 512, {}, "", infoOut, error);
+}
+
+std::vector<PluginInfo> scanVst3Classes(const std::string& path, std::string& error) {
+    // Aislamiento (Fase 4): el descubrimiento instancia código de terceros
+    // en un proceso daw.exe hijo; un crash allí no tumba al anfitrión.
+    std::string dawExe = worker::siblingDawExe();
+    if (dawExe.empty()) return scanVst3ClassesInProcess(path, error);
+    auto rr = worker::runCapture({dawExe, "plugin-scan-worker", path}, 20000);
+    std::vector<PluginInfo> out;
+    if (!rr.spawned) {
+        error = "no se pudo lanzar el worker de escaneo";
+        return out;
+    }
+    if (rr.timedOut) {
+        error = "scan worker timeout (20 s)";
+        return out;
+    }
+    size_t brace = rr.output.find_first_of("[{");
+    if (brace == std::string::npos) {
+        error = "scan worker sin salida (exit=" + std::to_string(rr.exitCode) + ")";
+        return out;
+    }
+    auto parsed = json::parse(rr.output.substr(brace));
+    if (!parsed.value) {
+        error = "scan worker: JSON ilegible";
+        return out;
+    }
+    if (parsed.value->isObject()) {
+        if (const json::Value* ev = parsed.value->find("error"))
+            error = ev->isString() ? ev->asString() : "scan worker error";
+        return out;
+    }
+    if (!parsed.value->isArray()) {
+        error = "scan worker: JSON inesperado";
+        return out;
+    }
+    for (const auto& item : parsed.value->asArray()) {
+        PluginInfo info;
+        if (worker::pluginInfoFromJson(item, info)) out.push_back(std::move(info));
+    }
+    if (out.empty() && rr.exitCode != 0)
+        error = "scan worker termino con codigo " + std::to_string(rr.exitCode);
+    return out;
 }
 
 std::string base64Encode(const std::vector<unsigned char>& data) {

@@ -160,6 +160,7 @@ struct BlockRenderer {
               int64_t onlyTrackId = -1);
     // Editores nativos de plugin (Fase 3). effectId=0 -> instrumento de la pista.
     bool openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error);
+    bool capturePluginStateFor(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error);
     bool closeEditorFor(int64_t trackId, int64_t effectId);
     void closeAllEditors();
     void seekSample(int64_t sampleAbs);

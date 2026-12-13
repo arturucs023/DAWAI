@@ -680,8 +680,8 @@ static void testStemsAndAnalysis() {
     CHECK(sv.ok, "guardado tras migración ok");
     std::ifstream in(v2);
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(content.find("\"formatVersion\": 4") != std::string::npos || content.find("\"formatVersion\":4") != std::string::npos,
-          "el archivo guardado es formatVersion 4 (migra v1/v2/v3)");
+    CHECK(content.find("\"formatVersion\": 5") != std::string::npos || content.find("\"formatVersion\":5") != std::string::npos,
+          "el archivo guardado es formatVersion 5 (migra v1..v4)");
     CHECK(content.find("automationLanes") != std::string::npos, "el v2 incluye automationLanes");
 }
 
@@ -1933,6 +1933,158 @@ static void testExtensionsAndScripting() {
     }
 }
 
+static void testMcpAcceptance() {
+    // Aceptacion Fase 4: agente externo NO privilegiado (sin delete) produce
+    // una cancion completa exclusivamente por MCP.
+    g_current = "aceptacion-mcp";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    daw::ai::McpServer server(d, {"read", "edit", "export", "file"});
+    auto rpc = [&](int id, const std::string& method, const std::string& paramsJsonIn) {
+        std::string paramsJson = paramsJsonIn;
+        for (char& c : paramsJson) if (c == '\\') c = '/';
+        auto parsed = json::parse("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+                                  ",\"method\":\"" + method + "\",\"params\":" + paramsJson + "}");
+        if (!parsed.value) return json::Value::null();
+        auto resp = server.handleMessage(*parsed.value);
+        return resp ? *resp : json::Value::null();
+    };
+    auto tool = [&](int id, const std::string& name, const std::string& argsJson) {
+        return rpc(id, "tools/call",
+                   "{\"name\":\"" + name + "\",\"arguments\":" + argsJson + ",\"_actor\":\"mcp-aceptacion\"}");
+    };
+    auto toolResult = [&](const json::Value& r) -> const json::Value* {
+        if (!r.isObject() || !r.has("result")) return nullptr;
+        const json::Value* res = r.find("result");
+        if (res->find("isError") && res->find("isError")->asBool()) return nullptr;
+        return res->find("structuredContent");
+    };
+
+    auto init = rpc(1, "initialize", R"({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"aceptacion","version":"1"}})");
+    CHECK(init.find("result") != nullptr, "MCP initialize ok");
+    rpc(2, "notifications/initialized", "{}");
+
+    auto tr = tool(3, "track.create", R"({"kind":"midi","name":"TemaMCP"})");
+    const json::Value* trRes = toolResult(tr);
+    CHECK(trRes != nullptr, "MCP track.create ok (sin permiso delete)");
+    int64_t tid = trRes ? trRes->find("id")->asInt() : 0;
+    auto cl = tool(4, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    const json::Value* clRes = toolResult(cl);
+    int64_t cid = clRes ? clRes->find("id")->asInt() : 0;
+    CHECK(cid > 0, "MCP clip creado");
+    for (int i = 0; i < 3; ++i) {
+        auto n = tool(10 + i, "midi.add_note",
+                      "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                          ",\"pitch\":69,\"startTick\":" + std::to_string(i * 480) +
+                          ",\"lengthTicks\":240,\"velocity\":120}");
+        CHECK(toolResult(n) != nullptr, "MCP add_note ok");
+    }
+    auto synth = tool(20, "instrument.set_synth",
+                      "{\"trackId\":" + std::to_string(tid) + ",\"preset\":\"saw\"}");
+    CHECK(toolResult(synth) != nullptr, "MCP set_synth ok");
+    auto eq = tool(21, "effects.add", "{\"trackId\":" + std::to_string(tid) + ",\"kind\":\"eq\"}");
+    const json::Value* eqRes = toolResult(eq);
+    CHECK(eqRes != nullptr, "MCP effects.add eq ok");
+    if (eqRes) {
+        auto up = tool(22, "effects.update",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" +
+                           std::to_string(eqRes->find("id")->asInt()) + ",\"params\":{\"g1\":4}}");
+        CHECK(toolResult(up) != nullptr, "MCP effects.update ok");
+    }
+    auto lane = tool(23, "automation.create",
+                     "{\"trackId\":" + std::to_string(tid) + ",\"target\":\"gainDb\"}");
+    const json::Value* laneRes = toolResult(lane);
+    CHECK(laneRes != nullptr, "MCP automation.create ok");
+    if (laneRes) {
+        tool(24, "automation.add_point",
+             "{\"laneId\":" + std::to_string(laneRes->find("id")->asInt()) + ",\"tick\":0,\"value\":-6}");
+        tool(25, "automation.add_point",
+             "{\"laneId\":" + std::to_string(laneRes->find("id")->asInt()) + ",\"tick\":1920,\"value\":0}");
+    }
+    auto mix = tool(26, "mixer.set_gain_db",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"gainDb\":-3}");
+    CHECK(toolResult(mix) != nullptr, "MCP mixer ok");
+    fs::path wavPath = g_tmp / "mcp-aceptacion.wav";
+    auto rend = tool(27, "render.offline", "{\"outputPath\":\"" + wavPath.string() + "\"}");
+    const json::Value* rendRes = toolResult(rend);
+    CHECK(rendRes != nullptr && rendRes->find("stats")->find("peak")->asDouble() > 0.05,
+          "MCP render.offline produce señal real");
+    CHECK(fs::exists(wavPath), "el WAV del agente MCP existe");
+    auto sum = tool(28, "analysis.project_summary", "{}");
+    const json::Value* sumRes = toolResult(sum);
+    CHECK(sumRes && sumRes->find("noteCount")->asInt() == 3, "resumen final: 3 notas");
+    // Sin permiso delete: track.delete debe fallar como error de herramienta.
+    auto del = tool(29, "track.delete", "{\"trackId\":" + std::to_string(tid) + "}");
+    const json::Value* delRes = del.find("result");
+    CHECK(delRes && delRes->find("isError") && delRes->find("isError")->asBool(),
+          "agente sin delete: track.delete denegado via MCP");
+    // Bitacora con actor del agente.
+    auto act = exec(d, "activity.list", R"({"actor":"mcp-aceptacion","limit":1000})");
+    CHECK(act.ok && act.result.find("entries")->asArray().size() >= 8,
+          "bitacora registra la actividad del agente MCP");
+}
+
+static void testPluginStateCommands() {
+    g_current = "plugin-estado";
+    fs::path plug = exeDirPath() / "daw-test-vst.vst3";
+    if (!fs::exists(plug)) {
+        std::cerr << "SKIP [plugin-estado] fixture no encontrado\n";
+        return;
+    }
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    d.allowDir(exeDirPath().string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Estado"})");
+    int64_t tid = trackIdOf(tr);
+    auto set = exec(d, "instrument.set_vst3",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"path\":\"" + plug.string() + "\"}");
+    CHECK(set.ok, "set_vst3 para estado ok");
+    auto gs0 = exec(d, "plugin.get_state", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(gs0.ok && gs0.result.find("hasState") && !gs0.result.find("hasState")->asBool(),
+          "sin estado guardado inicialmente");
+
+    // Generar un estado real con una instancia directa (gain 0.3 aplicado).
+    std::string stateB64;
+    {
+        daw::plugins::Vst3PluginInstance inst;
+        daw::plugins::PluginInfo info;
+        std::string err;
+        bool ok = inst.load(plug.string(), "", 48000, 512, {{0, 0.3}}, "", info, err);
+        CHECK(ok, "instancia directa para generar estado");
+        std::vector<float> tmp(256 * 2, 0.0f);
+        inst.processStereo(tmp.data(), 256, {}, {}, 0.0, err);
+        CHECK(inst.getStateBase64(stateB64, err) && !stateB64.empty(), "getStateBase64 directo ok");
+    }
+    auto ls = exec(d, "plugin.load_state",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"stateBase64\":\"" + stateB64 + "\"}");
+    CHECK(ls.ok, "plugin.load_state ok");
+    auto gs1 = exec(d, "plugin.get_state", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(gs1.ok && gs1.result.find("stateBase64")->asString() == stateB64,
+          "plugin.get_state devuelve el estado cargado");
+
+    // Persistencia del estado en el proyecto.
+    fs::path pf = g_tmp / "estado.daw.json";
+    auto sv = exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(sv.ok, "guardar con estado de plugin");
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    d2.allowDir(exeDirPath().string());
+    auto ld = exec(d2, "project.load", "{\"path\":\"" + pf.string() + "\"}");
+    CHECK(ld.ok, "recargar con estado");
+    auto gs2 = exec(d2, "plugin.get_state", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(gs2.ok && gs2.result.find("stateBase64")->asString() == stateB64,
+          "el estado sobrevive al guardado/recarga");
+
+    // save_state sin motor vivo: error honesto.
+    auto ss = exec(d, "plugin.save_state", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(!ss.ok && ss.error.code == "TRANSPORT_ERROR", "save_state sin motor vivo -> TRANSPORT_ERROR");
+
+    // Presets: el fixture no expone parametros discretos -> lista vacia valida.
+    auto pr = exec(d, "plugin.presets", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(pr.ok && pr.result.find("presets") && pr.result.find("presets")->asArray().empty(),
+          "plugin.presets responde (vacia en este fixture, sin inventar)");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1971,6 +2123,8 @@ int main() {
     testActivityEvents();
     testJobs();
     testExtensionsAndScripting();
+    testMcpAcceptance();
+    testPluginStateCommands();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

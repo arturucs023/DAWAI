@@ -598,6 +598,14 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}, P{"parentHwnd", "integer", false, "defecto 0 = ventana propia"}}),
         S("plugin.close_editor", "Cierra el editor abierto de un plugin.", "edit", false, false,
           {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}}),
+        S("plugin.get_state", "Estado guardado en el modelo (base64) de un plugin.", "read", false, false,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}}),
+        S("plugin.save_state", "Captura el estado vivo del plugin y lo guarda en el proyecto.", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}}),
+        S("plugin.load_state", "Fija el estado (base64) de un plugin en el modelo (aplica al republicar).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, ""}, P{"stateBase64", "string", true, ""}}),
+        S("plugin.presets", "Parametros discretos tipo programa del plugin (si los expone).", "read", false, false,
+          {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}}),
         S("library.index", "Indexa WAVs de directorios (metadatos; no modifica originales).", "file", false, false,
           {P{"directories", "array", true, "Array de rutas permitidas"}}),
         S("library.search", "Busca en el último índice por texto en el nombre.", "read", false, false,
@@ -3449,6 +3457,106 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         }
         if (const Value* rv = parsed.value->find("result")) return okOut(*rv);
         return okOut(Value::object());
+    }
+    // ---- Fase 4 B5: estado y presets de plugins via IA
+    if (name == "plugin.get_state" || name == "plugin.save_state" ||
+        name == "plugin.load_state" || name == "plugin.presets") {
+        int64_t tid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        int64_t effId = 0;
+        if (auto e = optInt(params, "effectId", effId)) return errOut(*e);
+        EffectDef* eff = nullptr;
+        if (effId != 0) {
+            for (auto& ef : t->effects) if (ef.id == effId) eff = &ef;
+            if (!eff) return errOut("NOT_FOUND", "efecto no encontrado en la pista", "effectId");
+            if (eff->kind != "vst3" && eff->kind != "clap")
+                return errOut("INVALID_OPERATION", "el efecto no es un plugin");
+        }
+        auto storedState = [&]() -> std::string {
+            if (eff) return eff->pluginStateBase64;
+            return t->instrument ? t->instrument->pluginStateBase64 : std::string();
+        };
+        auto targetFormat = [&]() -> std::string {
+            if (eff) return eff->kind;
+            if (t->instrument && t->instrument->kind.rfind("vst3:", 0) == 0) return "vst3";
+            if (t->instrument && t->instrument->kind.rfind("clap:", 0) == 0) return "clap";
+            return "";
+        };
+        auto targetPath = [&]() -> std::string {
+            if (eff) return eff->pluginPath;
+            std::string k = targetFormat();
+            if (k.empty() || !t->instrument) return "";
+            return t->instrument->kind.substr(k.size() + 1);
+        };
+        if (name == "plugin.get_state") {
+            if (targetFormat().empty())
+                return errOut("INVALID_OPERATION", "la pista no tiene instrumento/efecto plugin en el objetivo");
+            Value j = Value::object();
+            j.set("trackId", Value::integer(tid));
+            j.set("effectId", Value::integer(effId));
+            j.set("format", Value::str(targetFormat()));
+            std::string st = storedState();
+            j.set("hasState", Value::boolean(!st.empty()));
+            j.set("stateBase64", Value::str(st));
+            return okOut(std::move(j));
+        }
+        if (name == "plugin.load_state") {
+            if (targetFormat().empty())
+                return errOut("INVALID_OPERATION", "objetivo sin plugin");
+            std::string b64;
+            if (auto e = reqStr(params, "stateBase64", b64)) return errOut(*e);
+            std::vector<unsigned char> raw;
+            if (b64.empty() || !daw::plugins::base64Decode(b64, raw) || raw.empty())
+                return errOut("VALIDATION_INVALID_TYPE", "stateBase64 ilegible", "stateBase64");
+            if (eff) eff->pluginStateBase64 = b64;
+            else t->instrument->pluginStateBase64 = b64;
+            Value j = Value::object();
+            j.set("loaded", Value::boolean(true));
+            j.set("bytes", Value::integer(static_cast<int64_t>(raw.size())));
+            return okOut(std::move(j));
+        }
+        if (name == "plugin.save_state") {
+            if (targetFormat().empty())
+                return errOut("INVALID_OPERATION", "objetivo sin plugin");
+            if (!transport.capturePluginState)
+                return errOut("TRANSPORT_ERROR", "sin motor en vivo adjunto: no hay instancia viva de la que capturar");
+            std::string outB64, cerr2;
+            if (!transport.capturePluginState(tid, effId, outB64, cerr2))
+                return errOut("TRANSPORT_ERROR", cerr2);
+            if (eff) eff->pluginStateBase64 = outB64;
+            else t->instrument->pluginStateBase64 = outB64;
+            Value j = Value::object();
+            j.set("saved", Value::boolean(true));
+            j.set("stateBase64", Value::str(outB64));
+            return okOut(std::move(j));
+        }
+        // plugin.presets
+        {
+            std::string fmt = targetFormat();
+            if (fmt.empty()) return errOut("INVALID_OPERATION", "objetivo sin plugin");
+            daw::plugins::PluginInfo info;
+            std::string serr;
+            bool ok = (fmt == "vst3")
+                          ? daw::plugins::scanVst3Plugin(targetPath(), eff ? eff->pluginClassId : t->instrument->pluginClassId, info, serr)
+                          : daw::plugins::scanClapPlugin(targetPath(), info, serr);
+            if (!ok) return errOut("IO_ERROR", "no se pudo leer el plugin: " + serr);
+            Value arr = Value::array();
+            for (const auto& pp : info.params) {
+                if (pp.stepCount <= 0) continue;
+                Value pj3 = Value::object();
+                pj3.set("id", Value::integer(pp.id));
+                pj3.set("name", Value::str(pp.name));
+                pj3.set("stepCount", Value::integer(pp.stepCount));
+                pj3.set("currentValue", Value::number(pp.currentValue));
+                arr.push(std::move(pj3));
+            }
+            Value j = Value::object();
+            j.set("presets", std::move(arr));
+            j.set("note", Value::str("parametros discretos expuestos por el plugin (sin enumeracion de nombres propia)"));
+            return okOut(std::move(j));
+        }
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
 }

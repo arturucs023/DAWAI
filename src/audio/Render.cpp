@@ -40,6 +40,30 @@ bool BlockRenderer::openEditorFor(int64_t trackId, int64_t effectId, void* paren
     return false;
 }
 
+bool BlockRenderer::capturePluginStateFor(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error) {
+    int tidx = -1;
+    for (size_t i = 0; i < project.tracks.size(); ++i)
+        if (project.tracks[i].id == trackId) tidx = static_cast<int>(i);
+    if (tidx < 0) { error = "pista no encontrada"; return false; }
+    if (effectId == 0) {
+        for (auto& ps : pluginTracks) {
+            if (ps.trackIdx != tidx) continue;
+            if (ps.vst3) return ps.vst3->getStateBase64(outBase64, error);
+            error = "CLAP: captura de estado opaco no implementada (usa parametros)";
+            return false;
+        }
+        error = "la pista no tiene instrumento de plugin";
+        return false;
+    }
+    if (static_cast<size_t>(tidx) < trackChains.size()) {
+        for (const auto& entry : trackChains[static_cast<size_t>(tidx)].entries()) {
+            if (entry.id == effectId && entry.proc) return entry.proc->captureState(outBase64, error);
+        }
+    }
+    error = "efecto no encontrado en la pista";
+    return false;
+}
+
 bool BlockRenderer::closeEditorFor(int64_t trackId, int64_t effectId) {
     int tidx = -1;
     for (size_t i = 0; i < project.tracks.size(); ++i)

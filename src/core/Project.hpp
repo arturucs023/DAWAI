@@ -12,7 +12,7 @@ namespace daw::core {
 using Id = int64_t;
 inline constexpr Id kInvalidId = 0;
 inline constexpr int64_t kPpq = 960;
-inline constexpr int kFormatVersion = 4; // v1/v2/v3 se migran al cargar (ver VALIDATION)
+inline constexpr int kFormatVersion = 5; // v1..v4 se migran al cargar (ver VALIDATION)
 
 struct Error {
     std::string code;
@@ -117,6 +117,7 @@ struct EffectDef {
     // Plugin externo (kind vst3/clap): ruta, clase y parámetros normalizados.
     std::string pluginPath;
     std::string pluginClassId;
+    std::string pluginStateBase64; // estado VST3 completo (Fase 4 B5)
     std::vector<std::pair<uint32_t, double>> pluginParams; // (paramId, valor normalizado 0..1)
     std::vector<std::pair<std::string, double>> params;
     const double* param(const std::string& name) const {

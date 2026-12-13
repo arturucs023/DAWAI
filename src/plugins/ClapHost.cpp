@@ -1,4 +1,5 @@
 #include "plugins/ClapHost.hpp"
+#include "plugins/WorkerProcess.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -362,12 +363,34 @@ void ClapPluginInstance::allNotesOff() {
     processStereo(tmp.data(), 64, offs, err);
 }
 
-bool scanClapPlugin(const std::string& path, PluginInfo& infoOut, std::string& error) {
+bool scanClapPluginInProcess(const std::string& path, PluginInfo& infoOut, std::string& error) {
     ClapPluginInstance inst;
     // Sin parámetros: load completo (activar es seguro) y destruir. Para un
     // escaneo masivo esto es más lento que solo descriptor, pero verifica que
     // el plugin realmente instancia — nada de resultados fingidos.
     return inst.load(path, 48000, 512, {}, infoOut, error);
+}
+
+bool scanClapPlugin(const std::string& path, PluginInfo& infoOut, std::string& error) {
+    // Aislamiento (Fase 4): el escaneo corre en un proceso daw.exe hijo;
+    // si no hay ejecutable hermano se recurre al escaneo en proceso.
+    std::string dawExe = worker::siblingDawExe();
+    if (dawExe.empty()) return scanClapPluginInProcess(path, infoOut, error);
+    auto rr = worker::runCapture({dawExe, "plugin-scan-worker-clap", path}, 20000);
+    if (!rr.spawned) { error = "no se pudo lanzar el worker de escaneo"; return false; }
+    if (rr.timedOut) { error = "scan worker timeout (20 s)"; return false; }
+    size_t brace = rr.output.find('{');
+    if (brace == std::string::npos) {
+        error = "scan worker sin salida (exit=" + std::to_string(rr.exitCode) + ")";
+        return false;
+    }
+    auto parsed = json::parse(rr.output.substr(brace));
+    if (!parsed.value || !parsed.value->isObject()) { error = "scan worker: JSON ilegible"; return false; }
+    if (const json::Value* ev = parsed.value->find("error")) {
+        error = ev->isString() ? ev->asString() : "scan worker error";
+        return false;
+    }
+    return worker::pluginInfoFromJson(*parsed.value, infoOut);
 }
 
 } // namespace daw::plugins

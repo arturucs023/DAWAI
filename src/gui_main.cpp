@@ -495,6 +495,9 @@ static void attachAudioHooks() {
         return std::nullopt;
     };
     g_d.transport.closeEditor = [eng](int64_t trackId, int64_t effectId) { return eng->closeEditorFor(trackId, effectId); };
+    g_d.transport.capturePluginState = [eng](int64_t trackId, int64_t effectId, std::string& out, std::string& e) {
+        return eng->capturePluginStateFor(trackId, effectId, out, e);
+    };
     g_d.transport.deviceName = [eng]() { return eng->deviceName(); };
     g_d.transport.sampleRate = [eng]() { return eng->sampleRate(); };
     std::string err;
