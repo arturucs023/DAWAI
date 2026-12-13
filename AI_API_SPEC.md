@@ -88,4 +88,56 @@ Verificadas por GUI+API+MCP (`docs/redesign3/validate_remaining.py`, informe
   calientes/mutes); `tutor.apply` ejecuta propuestas con los permisos
   del llamante y actor `tutor` en bitácora.
 
-Total de tools MCP expuestas: 130 en la build validada.
+## Fase 6 (instrumentos/efectos nativos, composici��n, audio avanzado, bibliotecas)
+
+- **Instrumentos nativos**: `instruments.list` (cat��logo con params y
+  presets: poly/mono/bass/sub synths, drum-machine, sampler, piano y
+  `builtin.synth` cl��sico), `instrument.set_native {trackId, instrumentId,
+  preset?, sourcePath?}` (sampler: `sourcePath` WAV permitido),
+  `instrument.set_params {trackId, params{nombre: valor}}`,
+  `instrument.get_params` extendido. IDs de par��metro num��ricos estables.
+- **Efectos nativos** (v�� `effects.add`/`effects.list`/`effects.set_param`
+  con `paramId` = ��ndice 1-based del spec): limiter, gate, chorus,
+  flanger, phaser, reverb (Freeverb), saturation, distortion, clipper,
+  stereo-imager, transient-shaper, multiband-compressor, dynamic-eq,
+  de-esser, tape. El compresor admite `sidechainTrackId` (��ltimo
+  par��metro del spec; el renderer usa el buffer del bloque anterior).
+- **Composici��n**: `midi.generate_chords {progression[], ticksPerChord,
+  rootPitch}`, `midi.generate_melody {key, scale, seed, bars}`,
+  `midi.generate_bass {rootPitch, pattern}`, `midi.generate_drums
+  {pattern}`, `midi.arpeggiate`, `midi.humanize`, `midi.detect_key`,
+  `midi.detect_chords`. Todo escribe notas reales validadas; la
+  probabilidad es determinista por id de nota (offline = live).
+- **Audio avanzado**: `audio.process_stretch {sourcePath, outputPath,
+  tempoFactor 0.1..8, pitchSemitones -24..24}` (phase vocoder temporal,
+  shift por resampleo), `analysis.transients {path}`,
+  `analysis.stereo {path}` (correlaci��n, mid/side),
+  `render.master {outputPath, targetLufs=-14, ceilingDbTp=-1}` =
+  render + ganancia hacia LUFS objetivo (tope ��24 dB) + limiter de
+  techo + dither TPDF en PCM16/24.
+- **Bibliotecas de sonidos** (persistentes en `library-db.json` junto al
+  exe o `DAWAI_LIBRARY_DB`; nunca copian ni modifican los originales):
+  `library.list`, `library.add {path, name?}` (registra + escanea),
+  `library.remove {libraryId}` (no borra archivos),
+  `library.scan {libraryId?}` incremental (added/updated/removed/unchanged
+  + duplicateGroups por hash+tam��o; rutas no disponibles marcadas
+  `available=false`), `library.search {query, libraryId, tag,
+  collectionId, favorite, format, min/maxDurationSeconds, sortBy,
+  limit}` (sin filtros devuelve la biblioteca; sin biblioteca registrada
+  usa el ��ndice de sesi��n de `library.index`), `library.get_metadata
+  {path}` (con picos de forma de onda), `library.set_tags`,
+  `library.set_favorite`, `library.set_metadata {bpm?, key?}`
+  (correcci��n manual: las estimaciones dejan de marcarse estimadas y el
+  escaneo las conserva), `library.preview`/`library.stop_preview`
+  (delegan en `audio.preview`, motor separado),
+  `library.get_collections`, `library.create_collection`,
+  `library.add_to_collection`, `library.remove_from_collection`,
+  `library.load_sample {path, trackId?, target=playlist|sampler,
+  startTick?}` (sampler = `dawai.sampler:<ruta>` en pista MIDI; playlist
+  crea pista de audio si falta). Formatos: WAV y AIFF decodificables;
+  FLAC/MP3/OGG con metadatos de cabecera y `readable=false` honesto.
+  BPM (autocorrelaci��n, 60..180) y tonalidad (croma Krumhansl-Schmuckler)
+  son **estimaciones** marcadas como tales. Arquitectura preparada para
+  embeddings sem��nticos futuros sin requerirlos.
+
+Total de tools MCP expuestas: 161 en la build validada.

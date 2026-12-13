@@ -118,3 +118,27 @@ Componentes nuevos, misma paleta/reglas (sin parpadeo, sin decorativos):
   línea «Progreso: X de N lecciones completadas»; tutor con campo
   `module` (el módulo activo se adjunta al preguntar) y sección de
   problemas detectados; bienvenida con línea de dispositivo de audio.
+
+
+## Fase 6 (GUI)
+
+- **Browser > Plugins**: además de plugins VST3/CLAP escaneados, el
+  catálogo de instrumentos nativos DAWAI (`instruments.list`) aparece
+  mezclado con etiqueta `[native]` y su categoría en el panel de info.
+  Insertar un nativo usa `instrument.set_native` sobre la pista
+  seleccionada; Insertar efecto sobre un nativo explica que no aplica.
+  El sampler nativo no se lista (se carga con un sample, ver abajo).
+- **Browser > Samples**: al pulsar Indexar se fusionan el índice ad-hoc
+  (`library.index` del exeDir) y las bibliotecas registradas
+  (`library.search`, deduplicado por ruta). El panel de info muestra
+  formato, BPM/tonalidad **estimados** (etiquetados), etiquetas y aviso
+  si el formato es solo-metadatos. Insertar/arrastrar un sample de
+  biblioteca usa `library.load_sample` (target playlist); los ad-hoc
+  usan `audio.create_clip`. Favorito sincroniza con
+  `library.set_favorite` cuando el sample está registrado.
+- **Mixer > ranura de instrumento**: en instrumentos nativos DAWAI el
+  clic cicla al siguiente preset (`instrument.set_native`, conservando
+  el `sourcePath` del sampler); `builtin.synth` sigue ciclando
+  sine/saw/square y los plugins abren su editor.
+- Capturas de validación: `docs/phase6/` (Playlist+Browser nativos,
+  Browser samples, Mixer 1920 con presets/efectos nativos).
