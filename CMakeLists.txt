@@ -39,7 +39,7 @@ target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid ws2_32)
 add_executable(daw src/main.cpp)
 target_link_libraries(daw PRIVATE dawlib)
 
-add_executable(daw-gui WIN32 src/gui_main.cpp)
+add_executable(daw-gui WIN32 src/gui_studio_main.cpp)
 target_link_libraries(daw-gui PRIVATE dawlib comdlg32)
 
 set(VST3_SDK_SOURCES

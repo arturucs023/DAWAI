@@ -3303,6 +3303,35 @@ static void testSoundIntel() {
     }
 }
 
+static void testProjectPublish() {
+    g_current = "project-publish";
+    Dispatcher gen;
+    gen.allowDir(g_tmp.string());
+    exec(gen, "track.create", R"({"kind":"midi","name":"Publicar"})");
+    auto tr = exec(gen, "track.create", R"({"kind":"midi","name":"Publicar"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(gen, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    int64_t cid = clipIdOf(cl);
+    exec(gen, "midi.add_note", "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                               ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":900,\"velocity\":100}");
+    auto sp = exec(gen, "project.save", "{\"path\":\"" + (g_tmp / "publicar.daw.json").string() + "\"}");
+    CHECK(sp.ok, "proyecto guardado para test de publicacion");
+
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    int publishCalls = 0;
+    std::string publishedName;
+    d.transport.publish = [&](const Project& proj) -> std::optional<std::string> {
+        ++publishCalls;
+        if (!proj.tracks.empty()) publishedName = proj.tracks[0].name;
+        return std::nullopt;
+    };
+    auto load = exec(d, "project.load", "{\"path\":\"" + (g_tmp / "publicar.daw.json").string() + "\"}", true);
+    CHECK(load.ok, "project.load ok");
+    CHECK(publishCalls == 1 && publishedName == "Publicar",
+          "project.load publica el proyecto al motor de audio (fix silencio en vivo)");
+}
+
 // Registro de suites (Fase de optimizacion): niveles smoke < integration < full.
 // Sin argumentos se ejecuta FULL (compatibilidad total con el comportamiento previo).
 struct SuiteCase {
@@ -3348,6 +3377,7 @@ static const SuiteCase kSuites[] = {
     {"advanced-audio", "integration", "audio,analysis,render,commands", testAdvancedAudio},
     {"music-eval", "integration", "core,commands", testMusicEval},
     {"sound-intel", "integration", "audio,commands", testSoundIntel},
+    {"project-publish", "integration", "core,commands", testProjectPublish},
 };
 
 static int levelRank(const std::string& lvl) {

@@ -41,6 +41,9 @@ public:
     bool openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error);
     bool capturePluginStateFor(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error);
     std::vector<float> trackPeaksSnapshot();
+    // Pico REAL del stream entregado a WASAPI en el ultimo bloque (para el
+    // medidor de salida de la GUI: no se calcula del snapshot del proyecto).
+    float outputPeak() const { return outputPeak_.load(std::memory_order_relaxed); }
     bool closeEditorFor(int64_t trackId, int64_t effectId);
     bool ready() const { return ready_.load(std::memory_order_acquire); }
     std::string deviceName() const { std::lock_guard<std::mutex> lk(mutex_); return deviceName_; }
@@ -72,6 +75,7 @@ private:
     std::atomic<int64_t> seekRequest_{-1};
     std::atomic<int> sampleRate_{0};
     std::atomic<int> channels_{0};
+    std::atomic<float> outputPeak_{0.0f};
     std::atomic<bool> stopRequested_{false};
 };
 

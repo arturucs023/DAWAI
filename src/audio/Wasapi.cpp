@@ -448,6 +448,13 @@ void WasapiEngine::threadMain(int deviceIndex) {
         } else {
             std::memset(buffer, 0, static_cast<size_t>(avail) * static_cast<size_t>(ch) * static_cast<size_t>(bits / 8));
         }
+        // Pico real entregado al dispositivo (alimenta el medidor de salida GUI).
+        {
+            float pk = 0.0f;
+            for (UINT32 i = 0; i < avail * static_cast<UINT32>(std::max(1, ch)); ++i)
+                pk = std::max(pk, std::fabs(scratch[i]));
+            outputPeak_.store(pk, std::memory_order_relaxed);
+        }
         renderClient->ReleaseBuffer(avail, 0);
     }
 

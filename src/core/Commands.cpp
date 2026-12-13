@@ -1285,6 +1285,9 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             undoStack_.clear(); redoStack_.clear();
             logicalPositionTick_ = 0;
             allowDir(fs::path(canon).parent_path().string());
+            // La publicacion al motor la hace Dispatcher::execute via afterMutation().
+            // (Antes project.load no era mutating-effectivo y el hilo WASAPI se
+            //  quedaba con el renderer vacio del arranque: transporte en silencio.)
         }
         return okOut(projectToJson(p));
     }

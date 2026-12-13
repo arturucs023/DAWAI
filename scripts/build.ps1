@@ -63,7 +63,7 @@ $libSources = @(
     'third_party\vst3sdk\public.sdk\source\vst\vstinitiids.cpp',
     'third_party\vst3sdk\public.sdk\source\common\commoniids.cpp'
 )
-$mainSources = @('src\main.cpp', 'src\gui_main.cpp', 'tests\tests.cpp')
+$mainSources = @('src\main.cpp', 'src\gui_studio_main.cpp', 'tests\tests.cpp')
 $allLibCpp = @($libSources) + @($mainSources)
 
 $sdkFiles = @(
@@ -154,7 +154,7 @@ if ($staleSdk.Count -gt 0) {
 function ObjList($rels, $dir) { ($rels | ForEach-Object { '"' + (Get-ObjPath $_ $dir) + '"' }) -join ' ' }
 $libObjs = ObjList $libSources $objDir
 $mainObj = Get-ObjPath 'src\main.cpp' $objDir
-$guiObj = Get-ObjPath 'src\gui_main.cpp' $objDir
+$guiObj = Get-ObjPath 'src\gui_studio_main.cpp' $objDir
 $testsObj = Get-ObjPath 'tests\tests.cpp' $objDir
 $clapFixtureObj = Get-ObjPath 'tests\clap_test_plugin.cpp' $objSdkDir
 $vst3FixtureObjs = ObjList (@('tests\vst3_test_plugin.cpp') + $sdkFiles) $objSdkDir
