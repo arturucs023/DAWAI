@@ -10,7 +10,9 @@
 #include "plugins/Vst3Host.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,6 +27,8 @@ struct RenderOptions {
     bool normalize = false;
     BitDepth bitDepth = BitDepth::Pcm16;
     int64_t onlyTrackId = -1; // >=0: solo esa pista (stems)
+    std::function<void(double)> progress; // 0..1 por chunk (jobs)
+    const std::atomic<bool>* cancelRequested = nullptr;
 };
 
 struct RenderStats {
@@ -39,6 +43,7 @@ struct RenderStats {
 
 struct RenderResult {
     bool ok = false;
+    bool cancelled = false;
     std::string error;
     std::vector<float> samples; // interleaved
     RenderStats stats;

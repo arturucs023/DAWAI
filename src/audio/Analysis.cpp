@@ -35,7 +35,7 @@ void fft(std::vector<std::complex<double>>& a) {
 
 } // namespace
 
-WavAnalysis analyzeWav(const std::string& path) {
+WavAnalysis analyzeWav(const std::string& path, const std::atomic<bool>* cancelRequested, bool* cancelledOut) {
     WavAnalysis r;
     WavData w;
     std::string err;
@@ -73,7 +73,9 @@ WavAnalysis analyzeWav(const std::string& path) {
     r.rmsDbfs = r.rms > 0 ? 20.0 * std::log10(r.rms) : -120.0;
     // Loudness BS.1770 real (ponderación K + gating) y true peak 4x.
     {
-        LoudnessResult lr = measureLoudness(w.samples.data(), r.frames, w.channels, w.sampleRate);
+        LoudnessResult lr = measureLoudness(w.samples.data(), r.frames, w.channels, w.sampleRate, cancelRequested);
+        if (cancelledOut) *cancelledOut = lr.cancelled;
+        if (lr.cancelled) { r.error = "cancelled"; r.ok = false; return r; }
         r.loudnessIntegratedLufs = lr.integratedLufs;
         r.loudnessEstimateLufs = lr.integratedLufs; // compatibilidad de campo
         r.loudnessMomentaryMaxLufs = lr.momentaryMaxLufs;

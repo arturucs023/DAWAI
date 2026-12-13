@@ -112,7 +112,8 @@ double sinc(double x) {
 
 } // namespace
 
-LoudnessResult measureLoudness(const float* samples, int64_t frames, int channels, int sampleRate) {
+LoudnessResult measureLoudness(const float* samples, int64_t frames, int channels, int sampleRate,
+                               const std::atomic<bool>* cancelRequested) {
     LoudnessResult r;
     if (frames <= 0 || channels <= 0 || sampleRate <= 0 || samples == nullptr) return r;
 
@@ -122,6 +123,10 @@ LoudnessResult measureLoudness(const float* samples, int64_t frames, int channel
     std::vector<double> power(static_cast<size_t>(frames) + 1, 0.0); // prefijo
     double samplePeak = 0;
     for (int64_t f = 0; f < frames; ++f) {
+        if (cancelRequested && (f % 48000 == 0) && cancelRequested->load(std::memory_order_relaxed)) {
+            r.cancelled = true;
+            return r;
+        }
         double acc = 0;
         for (int c = 0; c < channels; ++c) {
             double x = samples[static_cast<size_t>(f) * static_cast<size_t>(channels) + static_cast<size_t>(c)];
@@ -166,11 +171,19 @@ LoudnessResult measureLoudness(const float* samples, int64_t frames, int channel
     double tp = samplePeak;
     const int halfTaps = 16;
     for (int c = 0; c < channels; ++c) {
+        if (cancelRequested && cancelRequested->load(std::memory_order_relaxed)) {
+            r.cancelled = true;
+            return r;
+        }
         auto sampleAt = [&](int64_t i) -> double {
             if (i < 0 || i >= frames) return 0.0;
             return samples[static_cast<size_t>(i) * static_cast<size_t>(channels) + static_cast<size_t>(c)];
         };
         for (int64_t f = 0; f < frames; ++f) {
+            if (cancelRequested && (f % 48000 == 0) && cancelRequested->load(std::memory_order_relaxed)) {
+                r.cancelled = true;
+                return r;
+            }
             for (int ph = 1; ph <= 3; ++ph) {
                 double t = static_cast<double>(f) + ph * 0.25;
                 double acc = 0;

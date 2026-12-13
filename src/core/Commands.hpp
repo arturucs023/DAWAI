@@ -6,9 +6,11 @@
 #include "core/Project.hpp"
 #include "json/Json.hpp"
 #include <cstdint>
+#include <atomic>
 #include <deque>
 #include <map>
 #include <mutex>
+#include <thread>
 #include <functional>
 #include <optional>
 #include <string>
@@ -95,6 +97,7 @@ struct LogEntry {
 class Dispatcher {
 public:
     Dispatcher();
+    ~Dispatcher();
 
     ExecResult execute(const std::string& command, const json::Value& params, const CallContext& ctx);
     ExecResult executeBatch(const std::vector<BatchItem>& items, const CallContext& ctx);
@@ -149,6 +152,20 @@ private:
     json::Value lastPluginScan_ = json::Value::null();
     bool hasLibrary_ = false;
     json::Value lastLibrary_ = json::Value::null();
+    // Jobs de larga duración (Fase 4 B2)
+    struct Job {
+        int64_t id = 0;
+        std::string kind;
+        std::atomic<double> progress{0.0};
+        std::string state = "running"; // running|done|failed|cancelled
+        Error error;
+        json::Value result = json::Value::null();
+        std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+        std::thread th;
+    };
+    std::mutex jobsMutex_;
+    std::map<int64_t, std::shared_ptr<Job>> jobs_;
+    int64_t nextJobId_ = 1;
     mutable std::mutex logMutex_;
     std::deque<LogEntry> log_;
     int64_t logSeq_ = 0;

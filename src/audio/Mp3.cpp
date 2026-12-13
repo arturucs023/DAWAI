@@ -62,7 +62,9 @@ bool writeAllAtomic(const std::string& path, const std::vector<unsigned char>& d
 } // namespace
 
 bool encodeMp3File(const float* samples, int64_t frames, int channels, int sampleRate,
-                   int bitrateKbps, const std::string& path, std::string& error) {
+                   int bitrateKbps, const std::string& path, std::string& error,
+                   const std::function<void(double)>* progress,
+                   const std::atomic<bool>* cancelRequested) {
     if (channels != 1 && channels != 2) { error = "MP3: canales deben ser 1 o 2"; return false; }
     if (sampleRate < 16000 || sampleRate > 48000) { error = "MP3: sampleRate fuera de 16k..48k"; return false; }
     if (frames < 0) { error = "MP3: frames negativos"; return false; }
@@ -207,6 +209,11 @@ bool encodeMp3File(const float* samples, int64_t frames, int channels, int sampl
 
     int64_t done = 0;
     while (done < frames) {
+        if (cancelRequested && cancelRequested->load(std::memory_order_relaxed)) {
+            error = "cancelled";
+            safeRelease(transform);
+            return false;
+        }
         int n = static_cast<int>(std::min<int64_t>(inChunkFrames, frames - done));
         const size_t byteCount = static_cast<size_t>(n) * static_cast<size_t>(channels) * 2;
         IMFMediaBuffer* buffer = nullptr;
@@ -236,6 +243,7 @@ bool encodeMp3File(const float* samples, int64_t frames, int channels, int sampl
         if (FAILED(hr)) return fail("ProcessInput: " + hrText(hr));
         if (!drainOutput(false)) return fail(error);
         done += n;
+        if (progress) (*progress)(frames > 0 ? static_cast<double>(done) / static_cast<double>(frames) : 1.0);
     }
     // Drenaje final.
     transform->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);

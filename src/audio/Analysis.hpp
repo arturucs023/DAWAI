@@ -1,6 +1,7 @@
 #pragma once
 // Análisis objetivo de un WAV (Fase 7 base). Sin dependencias.
 #include "audio/Wav.hpp"
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -28,6 +29,6 @@ struct WavAnalysis {
     int64_t clippedSamples = 0;        // |x| >= 0.999
 };
 
-WavAnalysis analyzeWav(const std::string& path);
+WavAnalysis analyzeWav(const std::string& path, const std::atomic<bool>* cancelRequested = nullptr, bool* cancelledOut = nullptr);
 
 } // namespace daw::audio

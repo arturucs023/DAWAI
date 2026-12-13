@@ -250,6 +250,11 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"subscriptionId", "integer", true, ""}, P{"limit", "integer", false, "defecto 100"}}),
         S("events.unsubscribe", "Cancela una suscripcion.", "read", false, false,
           {P{"subscriptionId", "integer", true, ""}}),
+        S("jobs.start", "Inicia una tarea larga (render.wav|render.mp3|analysis.wav) con progreso y cancelacion.", "read", false, false,
+          {P{"kind", "string", true, ""}, P{"params", "object", false, "mismos params que el comando sincrono equivalente"}}),
+        S("jobs.status", "Estado/progreso/resultado de una tarea.", "read", false, false, {P{"jobId", "integer", true, ""}}),
+        S("jobs.cancel", "Solicita cancelar una tarea en curso.", "edit", false, false, {P{"jobId", "integer", true, ""}}),
+        S("jobs.list", "Lista las tareas de la sesion.", "read", false, false, {}),
         S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
           {P{"trackId", "integer", false, ""}}),
         S("automation.create", "Crea una lane (gainDb|pan|fxParam) para una pista.", "edit", false, true,
@@ -368,6 +373,18 @@ std::vector<CommandSpec> buildSpecs() {
 
 Dispatcher::Dispatcher() : specs_(buildSpecs()) {
     allowDir(".");
+}
+
+Dispatcher::~Dispatcher() {
+    std::vector<std::shared_ptr<Job>> jobs;
+    {
+        std::lock_guard<std::mutex> lk(jobsMutex_);
+        for (auto& kv : jobs_) jobs.push_back(kv.second);
+    }
+    for (auto& j : jobs) {
+        j->cancel->store(true);
+        if (j->th.joinable()) j->th.join();
+    }
 }
 
 json::Value specToInputSchema(const CommandSpec& spec) {
@@ -2806,6 +2823,220 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         subscriptions_.erase(it);
         Value j = Value::object();
         j.set("closed", Value::boolean(true));
+        return okOut(std::move(j));
+    }
+    // ---- Fase 4 B2: operaciones largas (jobs)
+    if (name == "jobs.list") {
+        Value arr = Value::array();
+        std::lock_guard<std::mutex> lk(jobsMutex_);
+        for (const auto& kv : jobs_) {
+            Value j = Value::object();
+            j.set("jobId", Value::integer(kv.first));
+            j.set("kind", Value::str(kv.second->kind));
+            j.set("state", Value::str(kv.second->state));
+            j.set("progress", Value::number(kv.second->progress.load()));
+            arr.push(std::move(j));
+        }
+        return okOut(arr);
+    }
+    if (name == "jobs.status") {
+        int64_t jobId = 0;
+        if (auto e = reqInt(params, "jobId", jobId, *spec)) return errOut(*e);
+        std::shared_ptr<Job> job;
+        {
+            std::lock_guard<std::mutex> lk(jobsMutex_);
+            auto it = jobs_.find(jobId);
+            if (it == jobs_.end()) return errOut("NOT_FOUND", "job no encontrado", "jobId");
+            job = it->second;
+        }
+        Value j = Value::object();
+        j.set("jobId", Value::integer(job->id));
+        j.set("kind", Value::str(job->kind));
+        j.set("state", Value::str(job->state));
+        j.set("progress", Value::number(job->progress.load()));
+        if (job->state == "done") j.set("result", job->result);
+        if (job->state == "failed") {
+            Value ev = Value::object();
+            ev.set("code", Value::str(job->error.code));
+            ev.set("message", Value::str(job->error.message));
+            j.set("error", std::move(ev));
+        }
+        return okOut(std::move(j));
+    }
+    if (name == "jobs.cancel") {
+        int64_t jobId = 0;
+        if (auto e = reqInt(params, "jobId", jobId, *spec)) return errOut(*e);
+        std::shared_ptr<Job> job;
+        {
+            std::lock_guard<std::mutex> lk(jobsMutex_);
+            auto it = jobs_.find(jobId);
+            if (it == jobs_.end()) return errOut("NOT_FOUND", "job no encontrado", "jobId");
+            job = it->second;
+        }
+        bool terminal = job->state == "done" || job->state == "failed" || job->state == "cancelled";
+        if (!terminal) job->cancel->store(true);
+        Value j = Value::object();
+        j.set("jobId", Value::integer(jobId));
+        j.set("state", Value::str(job->state));
+        j.set("cancelling", Value::boolean(!terminal));
+        return okOut(std::move(j));
+    }
+    if (name == "jobs.start") {
+        std::string kind;
+        if (auto e = reqStr(params, "kind", kind)) return errOut(*e);
+        if (kind != "render.wav" && kind != "render.mp3" && kind != "analysis.wav")
+            return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser render.wav|render.mp3|analysis.wav", "kind");
+        const Value* jp = params.find("params");
+        Value jparams = jp ? *jp : Value::object();
+        if (!jparams.isObject()) return errOut("VALIDATION_INVALID_TYPE", "params debe ser un objeto", "params");
+
+        auto parseRenderOpts = [&](const Value& pr, audio::RenderOptions& opt, std::string& canonOut) -> std::optional<Error> {
+            std::string outPath;
+            if (auto e = reqStr(pr, "outputPath", outPath)) return e;
+            if (!pathAllowed(outPath, canonOut))
+                return validationError("PERMISSION_DENIED", "outputPath fuera de los directorios permitidos: " + outPath, "outputPath");
+            opt.sampleRate = p.sampleRate;
+            opt.channels = 2;
+            int64_t v64 = 0;
+            if (auto e = optInt(pr, "sampleRate", v64)) return e;
+            if (pr.has("sampleRate")) {
+                Error re;
+                if (!rangeCheckInt(v64, 8000, 384000, "sampleRate", re)) return re;
+                opt.sampleRate = static_cast<int>(v64);
+            }
+            int64_t startT = 0, endT = -1;
+            if (auto e = optInt(pr, "startTick", startT)) return e;
+            if (auto e = optInt(pr, "endTick", endT)) return e;
+            opt.startTick = startT;
+            opt.endTick = endT;
+            bool norm = false;
+            if (auto e = optBool(pr, "normalize", norm)) return e;
+            opt.normalize = norm;
+            std::string bd = "pcm16";
+            if (auto e = optStr(pr, "bitDepth", bd)) return e;
+            if (!audio::parseBitDepth(bd, opt.bitDepth))
+                return validationError("VALIDATION_OUT_OF_RANGE", "bitDepth debe ser pcm16|pcm24|float32", "bitDepth");
+            return std::nullopt;
+        };
+
+        audio::RenderOptions opt;
+        std::string canon;
+        int64_t bitrate = 192;
+        if (kind == "render.wav" || kind == "render.mp3") {
+            if (!ctx.hasPermission("export") || !ctx.hasPermission("file"))
+                return errOut("PERMISSION_DENIED", "jobs.start de render exige permisos export+file");
+            if (kind == "render.mp3") {
+                if (auto e = optInt(jparams, "bitrateKbps", bitrate)) return errOut(*e);
+                bool allowed = bitrate == 64 || bitrate == 96 || bitrate == 128 || bitrate == 160 ||
+                               bitrate == 192 || bitrate == 256 || bitrate == 320;
+                if (!allowed) return errOut("VALIDATION_OUT_OF_RANGE", "bitrateKbps invalido", "bitrateKbps");
+                if (jparams.has("sampleRate")) {
+                    int64_t v64 = 0;
+                    optInt(jparams, "sampleRate", v64);
+                    if (!rangeCheckInt(v64, 16000, 48000, "sampleRate", err)) return errOut(err);
+                }
+            }
+            if (auto e = parseRenderOpts(jparams, opt, canon)) return errOut(*e);
+        } else { // analysis.wav
+            if (!ctx.hasPermission("file"))
+                return errOut("PERMISSION_DENIED", "jobs.start de analisis exige el permiso 'file'");
+            std::string path;
+            if (auto e = reqStr(jparams, "path", path)) return errOut(*e);
+            if (!pathAllowed(path, canon))
+                return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        }
+
+        auto job = std::make_shared<Job>();
+        {
+            std::lock_guard<std::mutex> lk(jobsMutex_);
+            job->id = nextJobId_++;
+            job->kind = kind;
+            jobs_[job->id] = job;
+        }
+        Project projCopy = p;
+        std::string baseDir = projectDirString();
+        std::string actor = ctx.actor;
+        bool simulate = ctx.simulate;
+        job->th = std::thread([this, job, projCopy, jparams, opt, canon, baseDir, actor, simulate, kind, bitrate]() mutable {
+            auto complete = [&](const std::string& state, Error jobErr, Value result) {
+                job->state = state;
+                job->error = std::move(jobErr);
+                if (state == "done") {
+                    job->result = std::move(result);
+                    job->progress.store(1.0);
+                }
+                LogEntry le;
+                le.category = "jobs";
+                le.command = "jobs." + kind;
+                le.actor = actor;
+                le.ok = state == "done";
+                le.errorCode = job->error.code;
+                appendLog(std::move(le));
+            };
+            if (kind == "analysis.wav") {
+                job->progress.store(0.5);
+                if (job->cancel->load()) { complete("cancelled", validationError("CANCELLED", "cancelado por el usuario"), Value::null()); return; }
+                bool anCancelled = false;
+                audio::WavAnalysis a = audio::analyzeWav(canon, job->cancel.get(), &anCancelled);
+                if (anCancelled) { complete("cancelled", validationError("CANCELLED", "cancelado por el usuario"), Value::null()); return; }
+                if (!a.ok) { complete("failed", validationError("IO_ERROR", a.error), Value::null()); return; }
+                Value j = Value::object();
+                j.set("path", Value::str(canon));
+                j.set("integratedLufs", Value::number(a.loudnessIntegratedLufs));
+                j.set("truePeakDbTp", Value::number(a.truePeakDbTp));
+                j.set("loudnessRangeLu", Value::number(a.loudnessRangeLu));
+                j.set("peak", Value::number(a.peak));
+                j.set("rms", Value::number(a.rms));
+                if (simulate) j.set("simulated", Value::boolean(true));
+                complete("done", Error{}, std::move(j));
+                return;
+            }
+            opt.progress = [job, kind](double p) {
+                job->progress.store(kind == "render.mp3" ? p * 0.8 : p);
+            };
+            opt.cancelRequested = job->cancel.get();
+            audio::RenderResult rr = audio::renderProject(projCopy, opt, baseDir);
+            if (rr.cancelled || job->cancel->load()) {
+                complete("cancelled", validationError("CANCELLED", "cancelado por el usuario"), Value::null());
+                return;
+            }
+            if (!rr.ok) { complete("failed", validationError("IO_ERROR", rr.error), Value::null()); return; }
+            Value j = Value::object();
+            j.set("outputPath", Value::str(canon));
+            j.set("stats", statsToJson(rr.stats));
+            if (kind == "render.mp3") {
+                j.set("bitrateKbps", Value::integer(bitrate));
+                j.set("encoder", Value::str("Microsoft MP3 Encoder (Media Foundation)"));
+                if (!simulate) {
+                    std::function<void(double)> prog = [job](double p) { job->progress.store(0.8 + p * 0.2); };
+                    std::string merr;
+                    if (!audio::encodeMp3File(rr.samples.data(), rr.stats.frames, 2, opt.sampleRate,
+                                              static_cast<int>(bitrate), canon, merr, &prog, job->cancel.get())) {
+                        if (merr == "cancelled") complete("cancelled", validationError("CANCELLED", "cancelado por el usuario"), Value::null());
+                        else complete("failed", validationError("IO_ERROR", merr), Value::null());
+                        return;
+                    }
+                    std::error_code ec;
+                    j.set("fileBytes", Value::integer(static_cast<int64_t>(fs::file_size(canon, ec))));
+                }
+            } else {
+                j.set("bitDepth", Value::str(audio::toString(opt.bitDepth)));
+                if (!simulate) {
+                    std::string werr;
+                    if (job->cancel->load()) { complete("cancelled", validationError("CANCELLED", "cancelado por el usuario"), Value::null()); return; }
+                    if (!audio::writeWav(canon, rr.samples.data(), rr.stats.frames, 2, opt.sampleRate, opt.bitDepth, werr)) {
+                        complete("failed", validationError("IO_ERROR", werr), Value::null());
+                        return;
+                    }
+                }
+            }
+            if (simulate) j.set("simulated", Value::boolean(true));
+            complete("done", Error{}, std::move(j));
+        });
+        Value j = Value::object();
+        j.set("jobId", Value::integer(job->id));
+        j.set("kind", Value::str(kind));
+        j.set("state", Value::str("running"));
         return okOut(std::move(j));
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);

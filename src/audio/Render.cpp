@@ -642,10 +642,16 @@ RenderResult renderProject(const Project& project, const RenderOptions& opt, con
     const int chunk = 4096;
     renderer.seekSample(startSample);
     for (int64_t done = 0; done < frames;) {
+        if (opt.cancelRequested && opt.cancelRequested->load(std::memory_order_relaxed)) {
+            res.cancelled = true;
+            res.error = "cancelled";
+            return res;
+        }
         int n = static_cast<int>(std::min<int64_t>(chunk, frames - done));
         renderer.renderBlock(res.samples.data() + static_cast<size_t>(done) * static_cast<size_t>(opt.channels),
                              n, startSample + done);
         done += n;
+        if (opt.progress) opt.progress(frames > 0 ? static_cast<double>(done) / static_cast<double>(frames) : 1.0);
     }
     RenderStats st;
     st.frames = frames;

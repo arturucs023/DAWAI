@@ -1716,6 +1716,129 @@ static void testActivityEvents() {
     CHECK(!poll3.ok && poll3.error.code == "NOT_FOUND", "poll tras unsubscribe -> NOT_FOUND");
 }
 
+static void testJobs() {
+    g_current = "jobs";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"JobTrack"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":1920}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(clipIdOf(cl)) +
+             ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":120}");
+
+    auto pollJob = [&](int64_t jobId, int timeoutMs) {
+        auto last = exec(d, "jobs.status", "{\"jobId\":" + std::to_string(jobId) + "}");
+        for (int waited = 0; waited < timeoutMs; waited += 20) {
+            if (!last.ok) break;
+            std::string st = last.result.find("state")->asString();
+            if (st == "done" || st == "failed" || st == "cancelled") break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            last = exec(d, "jobs.status", "{\"jobId\":" + std::to_string(jobId) + "}");
+        }
+        return last;
+    };
+
+    // Render WAV como job: progreso hasta done y archivo real.
+    fs::path outWav = g_tmp / "job.wav";
+    auto st1 = exec(d, "jobs.start",
+                    "{\"kind\":\"render.wav\",\"params\":{\"outputPath\":\"" + outWav.string() + "\"}}");
+    CHECK(st1.ok, "jobs.start render.wav ok");
+    int64_t job1 = st1.result.find("jobId")->asInt();
+    auto fin1 = pollJob(job1, 10000);
+    CHECK(fin1.ok && fin1.result.find("state")->asString() == "done", "job render.wav termina done");
+    CHECK(fs::exists(outWav), "el job escribio el WAV");
+    bool peakOk = fin1.ok && fin1.result.find("result") && fin1.result.find("result")->find("stats") &&
+                  fin1.result.find("result")->find("stats")->find("peak")->asDouble() > 0.05;
+    CHECK(peakOk, "resultado del job con stats reales (peak>0)");
+
+    // MP3 como job.
+    fs::path outMp3 = g_tmp / "job.mp3";
+    auto st2 = exec(d, "jobs.start",
+                    "{\"kind\":\"render.mp3\",\"params\":{\"outputPath\":\"" + outMp3.string() +
+                        "\",\"bitrateKbps\":128}}");
+    CHECK(st2.ok, "jobs.start render.mp3 ok");
+    auto fin2 = pollJob(st2.result.find("jobId")->asInt(), 15000);
+    CHECK(fin2.ok && fin2.result.find("state")->asString() == "done", "job render.mp3 done");
+    CHECK(fs::exists(outMp3) && fs::file_size(outMp3) > 4000, "mp3 del job con bytes reales");
+
+    // Errores sincronos de validacion (no crea job).
+    auto badKind = exec(d, "jobs.start", R"({"kind":"render.avi","params":{}})");
+    CHECK(!badKind.ok && badKind.error.code == "VALIDATION_OUT_OF_RANGE", "kind invalido rechazado sin job");
+    auto badBitrate = exec(d, "jobs.start",
+                           "{\"kind\":\"render.mp3\",\"params\":{\"outputPath\":\"" +
+                               (g_tmp / "x.mp3").string() + "\",\"bitrateKbps\":999}}");
+    CHECK(!badBitrate.ok && badBitrate.error.code == "VALIDATION_OUT_OF_RANGE", "bitrate invalido rechazado sin job");
+
+    // Analisis como job.
+    auto st3 = exec(d, "jobs.start",
+                    "{\"kind\":\"analysis.wav\",\"params\":{\"path\":\"" + outWav.string() + "\"}}");
+    CHECK(st3.ok, "jobs.start analysis.wav ok");
+    auto fin3 = pollJob(st3.result.find("jobId")->asInt(), 10000);
+    bool lufsOk = fin3.ok && fin3.result.find("state")->asString() == "done" &&
+                  fin3.result.find("result")->find("integratedLufs") != nullptr &&
+                  std::isfinite(fin3.result.find("result")->find("integratedLufs")->asDouble());
+    CHECK(lufsOk, "job de analisis devuelve LUFS integrado finito");
+
+    // Cancelacion: render largo con polifonia densa cancelado en curso.
+    {
+        Dispatcher dc;
+        dc.allowDir(g_tmp.string());
+        auto t2 = exec(dc, "track.create", R"({"kind":"midi","name":"Largo"})");
+        int64_t tid2 = trackIdOf(t2);
+        auto c2 = exec(dc, "midi.create_clip",
+                       "{\"trackId\":" + std::to_string(tid2) + ",\"lengthTicks\":384000}");
+        int64_t cid2 = clipIdOf(c2);
+        // Setup directo del modelo (1600 notas solapadas = ~40 voces siempre):
+        // crearlas por API tardaria mas que el propio render.
+        Track* trk = dc.project().findTrack(tid2);
+        MidiClip* clip = dc.project().findMidiClip(*trk, cid2);
+        for (int i = 0; i < 1600; ++i) {
+            MidiNote n;
+            n.id = 100000 + i;
+            n.pitch = 69;
+            n.startTick = static_cast<int64_t>(i) * 240;
+            n.lengthTicks = 9600;
+            n.velocity = 120;
+            clip->notes.push_back(n);
+        }
+        dc.project().nextId = 200000;
+        fs::path longOut = g_tmp / "long.wav";
+        auto sj = exec(dc, "jobs.start",
+                       "{\"kind\":\"render.wav\",\"params\":{\"outputPath\":\"" + longOut.string() + "\"}}");
+        CHECK(sj.ok, "job largo iniciado");
+        int64_t jobLong = sj.result.find("jobId")->asInt();
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        auto canc = exec(dc, "jobs.cancel", "{\"jobId\":" + std::to_string(jobLong) + "}");
+        CHECK(canc.ok, "jobs.cancel aceptado");
+        std::string finState = "?";
+        for (int waited = 0; waited < 10000; waited += 50) {
+            auto s = exec(dc, "jobs.status", "{\"jobId\":" + std::to_string(jobLong) + "}");
+            if (s.ok) {
+                std::string st = s.result.find("state")->asString();
+                if (st == "cancelled" || st == "done" || st == "failed") { finState = st; break; }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        std::cout << "  [jobs] cancelacion estado final=" << finState << "\n";
+        CHECK(finState == "cancelled", "el job largo termina cancelled tras jobs.cancel");
+        CHECK(!fs::exists(longOut), "el render cancelado no deja archivo parcial publicado");
+    }
+
+    auto lst = exec(d, "jobs.list", "{}");
+    CHECK(lst.ok && lst.result.asArray().size() >= 3, "jobs.list enumera las tareas de la sesion");
+
+    // La bitacora registra los jobs terminados.
+    auto act = exec(d, "activity.list", R"({"actor":"local","limit":1000})");
+    bool sawJob = false;
+    if (act.ok) {
+        for (const auto& e : act.result.find("entries")->asArray())
+            if (e.find("category")->asString() == "jobs") sawJob = true;
+    }
+    CHECK(sawJob, "la bitacora contiene entradas de jobs");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1752,6 +1875,7 @@ int main() {
     testVst3HostDirect();
     testVst3Integration();
     testActivityEvents();
+    testJobs();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";
