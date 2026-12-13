@@ -40,7 +40,7 @@ static HWND g_main = nullptr;
 static HFONT g_font = nullptr, g_fontBold = nullptr, g_fontBig = nullptr, g_fontMono = nullptr;
 static bool g_themeDark = true;
 static int g_view = 0; // 0 Session 1 Arrangement 2 Piano 3 Mixer 4 Learn
-static const char* kViews[] = {"SESSION", "ARRANGEMENT", "PIANO ROLL", "MIXER", "LEARN"};
+static const char* kViews[] = {"SESSION", "ARRANGEMENT", "PIANO ROLL", "MIXER", "RACK", "AUTOMATION", "LIBRARY", "AI PRODUCER", "LEARN"};
 static int64_t g_selTrack = 0, g_selClip = 0, g_selNote = 0;
 static int g_browserCat = 0; // 0 instruments 1 drums 2 fx 3 samples 4 favorites
 static int64_t g_rollScrollTick = 0;
@@ -54,6 +54,9 @@ static int g_dragKind = 0; // 1 fader, 2 pan, 3 playhead
 static int g_dragTrackIdx = -1;
 static int g_dragY0 = 0;
 static double g_dragVal0 = 0;
+static std::string g_hover = ""; // id estable del control bajo el cursor
+struct Toast { std::string msg; COLORREF c; int ttl; };
+static std::vector<Toast> g_toasts;
 
 static const int kTopH = 62, kTabsH = 36, kSideW = 238, kStatusH = 30;
 static const int kTrackRowH = 62, kTrackHeadW = 196, kSlotW = 132;
@@ -131,6 +134,14 @@ static json::Value obj(std::initializer_list<std::pair<const char*, json::Value>
     return j;
 }
 static void setStatus(const std::string& s) { g_status = s; InvalidateRect(g_main, nullptr, FALSE); }
+static void toast(const std::string& m, COLORREF c) {
+    g_toasts.push_back({m, c, 32});
+    if (g_toasts.size() > 4) g_toasts.erase(g_toasts.begin());
+}
+static void setStatusToast(const std::string& s, bool ok) {
+    setStatus(s);
+    toast(s, ok ? P().green : P().red);
+}
 
 static void refreshTracks() {
     g_tracks.clear();
@@ -297,10 +308,29 @@ static RECT buttonRect(int idx) {
     if (idx == 9) return RECT{884, 14, 918, 48};
     return RECT{xs[idx], 14, xs[idx] + ws[idx], 48};
 }
-static void drawButton(HDC h, RECT r, const char* label, bool hot, COLORREF c, HFONT f = nullptr) {
-    roundBox(h, r.left, r.top, r.right - r.left, r.bottom - r.top, 6,
-             hot ? blend(c, P().text, 0.18) : c, blend(c, P().bg, 0.25));
-    text(h, r.left + 4, r.top + 1, label, P().bg, f ? f : g_fontBold, true, r.right - r.left - 8);
+static void drawGlyph(HDC h, int cx, int cy, char kind, COLORREF c) {
+    HPEN p = CreatePen(PS_SOLID, 2, c), op = (HPEN)SelectObject(h, p);
+    HBRUSH b = CreateSolidBrush(c), ob = (HBRUSH)SelectObject(h, b);
+    if (kind == '>') { POINT t[]{{cx - 4, cy - 5}, {cx - 4, cy + 5}, {cx + 5, cy}}; Polygon(h, t, 3); }
+    else if (kind == '#') Rectangle(h, cx - 4, cy - 4, cx + 5, cy + 5);
+    else if (kind == 'o') Ellipse(h, cx - 4, cy - 4, cx + 5, cy + 5);
+    else if (kind == 's') { MoveToEx(h, cx - 5, cy + 3, nullptr); LineTo(h, cx - 2, cy - 3); LineTo(h, cx + 1, cy + 1); LineTo(h, cx + 5, cy - 4); }
+    else if (kind == 'd') { MoveToEx(h, cx - 4, cy - 4, nullptr); LineTo(h, cx - 4, cy + 4); LineTo(h, cx + 4, cy + 4); MoveToEx(h, cx - 4, cy, nullptr); LineTo(h, cx + 2, cy); }
+    else if (kind == 'g') { Ellipse(h, cx - 5, cy - 5, cx + 5, cy + 5); MoveToEx(h, cx, cy, nullptr); LineTo(h, cx + 3, cy - 3); }
+    SelectObject(h, ob); SelectObject(h, op); DeleteObject(b); DeleteObject(p);
+}
+static void drawButton(HDC h, RECT r, const char* label, bool hot, COLORREF c, HFONT f = nullptr, char glyph = 0) {
+    bool hov = g_hover == std::string("btn:") + label;
+    roundBox(h, r.left, r.top, r.right - r.left, r.bottom - r.top, 4,
+             hot ? blend(c, P().text, 0.18) : (hov ? blend(c, P().sel, 0.25) : c),
+             hov ? P().sel : blend(c, P().bg, 0.25));
+    int cx = (r.left + r.right) / 2;
+    if (glyph) {
+        drawGlyph(h, label && *label ? cx - 22 : cx, (r.top + r.bottom) / 2, glyph, P().bg);
+        if (label && *label) text(h, r.left + 4, r.top + 1, label, P().bg, f ? f : g_fontBold, true, r.right - r.left - 8);
+    } else {
+        text(h, r.left + 4, r.top + 1, label, P().bg, f ? f : g_fontBold, true, r.right - r.left - 8);
+    }
 }
 static bool inRect(int x, int y, RECT r) { return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }
 
@@ -346,8 +376,8 @@ static void drawTop(HDC h, int W) {
     text(h, 20, 8, "DAWAI", P().text, g_fontBig);
     text(h, 22, 34, "STUDIO | AI-NATIVE", P().dim, g_fontMono);
     bool playing = g_engine && g_engine->isPlaying();
-    drawButton(h, buttonRect(0), playing ? "|" : ">", true, playing ? P().accent : P().panel2, g_fontBold);
-    drawButton(h, buttonRect(1), "#", true, P().panel2);
+    drawButton(h, buttonRect(0), playing ? "STOP" : "PLAY", true, playing ? P().accent : P().green, g_fontBold, playing ? '#' : '>');
+    drawButton(h, buttonRect(1), "S", true, P().panel2, nullptr, '#');
     drawButton(h, buttonRect(2), "REC", false, P().panel2);
     drawButton(h, buttonRect(3), "TEST SALIDA", false, P().panel2, g_fontMono);
     char tempo[32];
@@ -373,14 +403,21 @@ static void drawTop(HDC h, int W) {
 static void drawTabs(HDC h, int W) {
     fill(h, 0, kTopH, W, kTabsH, P().bg);
     int x = 12;
-    for (int i = 0; i < 5; ++i) {
-        int w = 118;
+    for (int i = 0; i < 9; ++i) {
+        int w = i < 5 ? 118 : 104;
+        if (x + w > W - 8) break;
         bool on = i == g_view;
+        std::string hovId = std::string("tab:") + kViews[i];
         if (on) {
-            roundBox(h, x, kTopH + 5, w, kTabsH - 8, 5, P().panel2, P().line);
+            roundBox(h, x, kTopH + 5, w, kTabsH - 8, 4, P().panel2, P().line);
             fill(h, x + 8, kTopH + kTabsH - 4, w - 16, 3, P().accent);
+        } else if (g_hover == hovId) {
+            roundBox(h, x, kTopH + 5, w, kTabsH - 8, 4, P().panel, P().sel);
         }
-        text(h, x + 8, kTopH + 10, kViews[i], on ? P().accent : P().dim, g_fontBold);
+        std::string label = kViews[i];
+        if (i == 0 && !g_tracks.empty()) { char b[16]; std::snprintf(b, sizeof(b), " (%zu)", g_tracks.size()); label += b; }
+        if (i == 1 && !g_clips.empty()) { char b[16]; std::snprintf(b, sizeof(b), " (%zu)", g_clips.size()); label += b; }
+        text(h, x + 8, kTopH + 10, label, on ? P().accent : (g_hover == hovId ? P().text : P().dim), g_fontBold);
         x += w + 6;
     }
     line(h, 0, kTopH + kTabsH - 1, W, kTopH + kTabsH - 1, P().line);
@@ -623,6 +660,18 @@ static void drawLearn(HDC h, int W, int H) {
     }
     if (g_lessons.empty()) text(h, x0 + 24, y0 + 60, "sin lecciones disponibles", P().dim, g_fontMono);
 }
+static void drawToasts(HDC h, int W, int H) {
+    int ty = kTopH + kTabsH + 12;
+    for (size_t i = 0; i < g_toasts.size(); ++i) {
+        const auto& t = g_toasts[i];
+        int tw = std::min(520, W - kSideW - 40);
+        int tx = W - tw - 16;
+        roundBox(h, tx, ty, tw, 26, 4, P().panel, t.c);
+        fill(h, tx + 4, ty + 4, 4, 18, t.c);
+        text(h, tx + 14, ty + 6, t.msg.substr(0, 90), P().text, g_fontMono);
+        ty += 30;
+    }
+}
 static void drawStatus(HDC h, int W, int H) {
     int y = H - kStatusH;
     fill(h, 0, y, W, kStatusH, P().panel);
@@ -824,7 +873,14 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetTimer(hwnd, 1, 80, nullptr);
         return 0;
     }
-    if (msg == WM_TIMER) { InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+    if (msg == WM_TIMER) {
+        for (auto it = g_toasts.begin(); it != g_toasts.end();) {
+            if (--it->ttl <= 0) it = g_toasts.erase(it);
+            else ++it;
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_SIZE) { InvalidateRect(hwnd, nullptr, FALSE); return 0; }
     if (msg == WM_DESTROY) {
@@ -851,6 +907,28 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (up && g_dragging) {
             g_dragging = false;
             refreshAll();
+            return 0;
+        }
+        if (move && !g_dragging) {
+            std::string nh = "";
+            if (y < kTopH) {
+                int ids[] = {0,1,2,3,4,5,6,7,8,9};
+                const char* lbs[] = {"", "", "", "TEST SALIDA", "RENDER", "SAVE", "LOAD", "", "", ""};
+                for (int k = 0; k < 10; ++k)
+                    if (inRect(x, y, buttonRect(ids[k]))) { nh = std::string("btn:") + lbs[k]; break; }
+            } else if (y >= kTopH && y < kTopH + kTabsH) {
+                for (int i = 0; i < 9; ++i) {
+                    int tx = 12;
+                    for (int j = 0; j < i; ++j) tx += (j < 5 ? 118 : 104) + 6;
+                    int w = i < 5 ? 118 : 104;
+                    if (x >= tx && x < tx + w) { nh = std::string("tab:") + kViews[i]; break; }
+                }
+            }
+            if (nh != g_hover) {
+                g_hover = nh;
+                SetCursor(LoadCursorA(nullptr, nh.empty() ? IDC_ARROW : IDC_HAND));
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             return 0;
         }
         if (move && g_dragging) {
@@ -906,9 +984,10 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         // pestanas
         if (y >= kTopH && y < kTopH + kTabsH) {
-            for (int i = 0; i < 5; ++i) {
-                int tx = 12 + i * 124;
-                if (x >= tx && x < tx + 118) {
+            int tx = 12;
+            for (int i = 0; i < 9; ++i) {
+                int w = i < 5 ? 118 : 104;
+                if (x >= tx && x < tx + w) {
                     g_view = i;
                     if (i == 2 && !g_selClip) {
                         for (const auto& c : g_clips) if (!c.audio) { g_selClip = c.id; refreshNotes(); break; }
@@ -916,6 +995,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 }
+                tx += w + 6;
             }
         }
         // sidebar
@@ -1104,7 +1184,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             setStatus(ok ? (g_engine->isPlaying() ? "Play" : "Stop") : ("Play: " + e));
             return 0;
         }
-        if (wp >= '1' && wp <= '5') { g_view = static_cast<int>(wp - '1'); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+        if (wp >= '1' && wp <= '9') { g_view = static_cast<int>(wp - '1'); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
         if (wp == VK_DELETE && g_selClip) {
             int64_t tid = 0;
             for (const auto& c : g_clips) if (c.id == g_selClip) { tid = c.trackId; break; }
@@ -1139,6 +1219,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (g_view == 3) drawMixer(h, W, H);
         else drawLearn(h, W, H);
         drawStatus(h, W, H);
+        drawToasts(h, W, H);
         db.end(scr);
         EndPaint(hwnd, &ps);
         return 0;
