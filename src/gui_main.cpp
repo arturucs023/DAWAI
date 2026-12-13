@@ -2740,7 +2740,7 @@ static LRESULT CALLBACK rackWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, pal().text);
         HFONT oldF = g_fontBold ? static_cast<HFONT>(SelectObject(hdc, g_fontBold)) : nullptr;
-        { const char* t = "CHANNEL RACK  -  clic: paso on/off · clic derecho: velocidad · cabecera der.: preset."; TextOutA(hdc, 12, 8, t, static_cast<int>(std::strlen(t))); }
+        { const char* t = "CHANNEL RACK  -  clic: paso on/off | clic derecho: velocidad | cabecera der.: preset."; TextOutA(hdc, 12, 8, t, static_cast<int>(std::strlen(t))); }
         if (oldF && g_font) SelectObject(hdc, g_font);
         int steps = rackSteps();
         int stepW = 0;
