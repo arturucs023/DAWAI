@@ -94,7 +94,7 @@ foreach ($t in $targets) {
     } else {
         $srcs = ($t.Src + $libSources) -join ' '
         $out = Join-Path $root $t.Out
-        $lines += "cl $commonFlags /Fe:`"$out`" $srcs /link ole32.lib avrt.lib uuid.lib user32.lib gdi32.lib comdlg32.lib"
+        $lines += "cl $commonFlags /Fe:`"$out`" $srcs /link ole32.lib avrt.lib uuid.lib user32.lib gdi32.lib comdlg32.lib ws2_32.lib mfplat.lib mfuuid.lib"
     }
     $lines += 'if errorlevel 1 goto :error'
 }

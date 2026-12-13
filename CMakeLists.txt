@@ -31,7 +31,7 @@ add_library(dawlib STATIC
 )
 target_include_directories(dawlib PUBLIC src third_party/clap/include)
 target_include_directories(dawlib PRIVATE third_party/vst3sdk)
-target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid)
+target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid ws2_32)
 
 add_executable(daw src/main.cpp)
 target_link_libraries(daw PRIVATE dawlib)

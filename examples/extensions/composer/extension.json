@@ -1,0 +1,9 @@
+{
+  "id": "dawai.example.composer",
+  "name": "Composer Agent (ejemplo)",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "composer.py",
+  "permissions": ["read", "edit", "export", "file"],
+  "description": "Crea una progresion Am-F-C-G de bajo y acordes via la API publica."
+}

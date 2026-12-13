@@ -1,3 +1,9 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
 #include "Commands.hpp"
 #include "audio/Analysis.hpp"
 #include "audio/Mp3.hpp"
@@ -157,6 +163,252 @@ bool writeTextAtomic(const std::string& path, const std::string& content, std::s
     return true;
 }
 
+// Ejecuta un proceso capturando stdout+stderr con timeout (aislamiento de
+// extensiones/scripts: corren como subproceso, nunca en el hilo de audio).
+struct ProcResult {
+    bool spawned = false;
+    bool timedOut = false;
+    unsigned long exitCode = 0;
+    std::string output;
+};
+
+std::string quoteArg(const std::string& a) {
+    if (a.find_first_of(" \t\"") == std::string::npos) return a;
+    std::string out = "\"";
+    for (char c : a) {
+        if (c == '"') out += "\\\"";
+        else out.push_back(c);
+    }
+    out.push_back('"');
+    return out;
+}
+
+ProcResult runProcessCapture(const std::vector<std::string>& args, int timeoutMs) {
+    ProcResult res;
+    std::string cmdline;
+    for (const auto& a : args) {
+        if (!cmdline.empty()) cmdline.push_back(' ');
+        cmdline += quoteArg(a);
+    }
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRead = nullptr, hWrite = nullptr;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return res;
+    SetHandleInformation(hWrite, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+    HANDLE hNul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = hNul ? hNul : INVALID_HANDLE_VALUE;
+    si.hStdOutput = hWrite;
+    si.hStdError = hWrite;
+    PROCESS_INFORMATION pi{};
+    std::wstring wcmd;
+    {
+        int len = MultiByteToWideChar(CP_UTF8, 0, cmdline.c_str(), -1, nullptr, 0);
+        wcmd.assign(static_cast<size_t>(std::max(0, len - 1)), L'\0');
+        if (len > 1) MultiByteToWideChar(CP_UTF8, 0, cmdline.c_str(), -1, wcmd.data(), len);
+    }
+    BOOL ok = CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
+    CloseHandle(hWrite);
+    if (hNul) CloseHandle(hNul);
+    if (!ok) { CloseHandle(hRead); return res; }
+    res.spawned = true;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    char buf[4096];
+    while (true) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            DWORD n = 0;
+            if (ReadFile(hRead, buf, static_cast<DWORD>(std::min<size_t>(sizeof(buf), avail)), &n, nullptr) && n > 0)
+                res.output.append(buf, n);
+            continue;
+        }
+        DWORD wr = WaitForSingleObject(pi.hProcess, 50);
+        if (wr == WAIT_OBJECT_0) {
+            DWORD avail2 = 0;
+            while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail2, nullptr) && avail2 > 0) {
+                DWORD n = 0;
+                if (!ReadFile(hRead, buf, static_cast<DWORD>(std::min<size_t>(sizeof(buf), avail2)), &n, nullptr) || n == 0) break;
+                res.output.append(buf, n);
+            }
+            break;
+        }
+        if (std::chrono::steady_clock::now() > deadline) {
+            res.timedOut = true;
+            TerminateProcess(pi.hProcess, 124);
+            WaitForSingleObject(pi.hProcess, 5000);
+            break;
+        }
+    }
+    GetExitCodeProcess(pi.hProcess, &res.exitCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(hRead);
+    return res;
+}
+
+std::string currentExeDir() {
+    char buf[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    if (n == 0) return ".";
+    fs::path p(std::string(buf, n));
+    return p.parent_path().string();
+}
+
+std::string findSdkFile(const std::string& name) {
+    std::vector<fs::path> cands;
+    fs::path exeDir = currentExeDir();
+    cands.push_back(exeDir / "sdk" / "python" / name);
+    cands.push_back(exeDir / ".." / "sdk" / "python" / name);
+    cands.push_back(fs::current_path() / "sdk" / "python" / name);
+    for (const auto& c : cands) {
+        std::error_code ec;
+        if (fs::exists(c, ec)) return fs::absolute(c, ec).string();
+    }
+    return "";
+}
+
+std::string findPythonExe() {
+    if (const char* env = std::getenv("PYTHON")) return env;
+    return "python";
+}
+
+std::string findDawExe() {
+    fs::path cand = fs::path(currentExeDir()) / "daw.exe";
+    std::error_code ec;
+    if (fs::exists(cand, ec)) return cand.string();
+    return "";
+}
+
+// Puente de extensiones: escucha en 127.0.0.1:puerto efímero y ejecuta en
+// ESTE dispatcher (mismo proyecto) con los permisos efectivos de la extension.
+struct ExtensionBridge {
+    SOCKET listenSock = INVALID_SOCKET;
+    std::thread th;
+    int port = 0;
+    std::atomic<bool> stop{false};
+};
+
+std::string recvLineFromSocket(SOCKET s, std::string& leftover) {
+    char buf[4096];
+    while (true) {
+        size_t nl = leftover.find('\n');
+        if (nl != std::string::npos) {
+            std::string line = leftover.substr(0, nl);
+            leftover = leftover.substr(nl + 1);
+            return line;
+        }
+        int n = recv(s, buf, static_cast<int>(sizeof(buf)), 0);
+        if (n <= 0) return "";
+        leftover.append(buf, buf + n);
+    }
+}
+
+std::shared_ptr<ExtensionBridge> startExtensionBridge(Dispatcher* disp, std::vector<std::string> effectivePerms,
+                                                      const std::string& actor) {
+    static std::once_flag wsaOnce;
+    std::call_once(wsaOnce, []() {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+    auto bridge = std::make_shared<ExtensionBridge>();
+    bridge->listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (bridge->listenSock == INVALID_SOCKET) return nullptr;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(bridge->listenSock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+        listen(bridge->listenSock, 4) != 0) {
+        closesocket(bridge->listenSock);
+        return nullptr;
+    }
+    int len = sizeof(addr);
+    if (getsockname(bridge->listenSock, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+        closesocket(bridge->listenSock);
+        return nullptr;
+    }
+    bridge->port = ntohs(addr.sin_port);
+    SOCKET lsock = bridge->listenSock;
+    bridge->th = std::thread([bridge, disp, effectivePerms, actor, lsock]() {
+        auto* self = bridge.get();
+        while (!self->stop.load()) {
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(lsock, &rfds);
+            timeval tv{};
+            tv.tv_sec = 0;
+            tv.tv_usec = 100000;
+            int sel = select(0, &rfds, nullptr, nullptr, &tv);
+            if (sel <= 0) continue;
+            SOCKET conn = accept(lsock, nullptr, nullptr);
+            if (conn == INVALID_SOCKET) break;
+            u_long noblock = 0;
+            ioctlsocket(conn, FIONBIO, &noblock);
+            std::string leftover;
+            while (!self->stop.load()) {
+                std::string line = recvLineFromSocket(conn, leftover);
+                if (line.empty()) break;
+                auto parsed = json::parse(line);
+                json::Value resp = json::Value::object();
+                if (!parsed.value) {
+                    resp.set("ok", json::Value::boolean(false));
+                    resp.set("error", json::Value::object());
+                    resp.findMut("error")->set("code", json::Value::str("PARSE_ERROR"));
+                    resp.findMut("error")->set("message", json::Value::str(parsed.error));
+                } else {
+                    const json::Value& env = *parsed.value;
+                    std::string command;
+                    json::Value params = json::Value::object();
+                    json::Value jid = json::Value::null();
+                    bool confirm = false;
+                    if (env.isObject()) {
+                        if (env.has("id")) jid = *env.find("id");
+                        if (env.has("command") && env.find("command")->isString()) command = env.find("command")->asString();
+                        if (env.has("params") && env.find("params")->isObject()) params = *env.find("params");
+                        if (env.has("confirm")) confirm = env.find("confirm")->asBool();
+                    }
+                    CallContext ctx;
+                    ctx.permissions = effectivePerms;
+                    ctx.actor = actor;
+                    ctx.confirm = confirm;
+                    ExecResult r = disp->execute(command, params, ctx);
+                    resp.set("id", jid);
+                    resp.set("command", json::Value::str(command));
+                    resp.set("ok", json::Value::boolean(r.ok));
+                    resp.set("stateVersion", json::Value::integer(disp->stateVersion()));
+                    if (r.ok) {
+                        resp.set("result", r.result);
+                    } else {
+                        json::Value ev = json::Value::object();
+                        ev.set("code", json::Value::str(r.error.code));
+                        ev.set("message", json::Value::str(r.error.message));
+                        if (!r.error.field.empty()) ev.set("field", json::Value::str(r.error.field));
+                        resp.set("error", std::move(ev));
+                    }
+                }
+                std::string outStr = json::stringify(resp) + "\n";
+                send(conn, outStr.c_str(), static_cast<int>(outStr.size()), 0);
+            }
+            closesocket(conn);
+        }
+    });
+    return bridge;
+}
+
+void stopExtensionBridge(const std::shared_ptr<ExtensionBridge>& bridge) {
+    if (!bridge) return;
+    bridge->stop.store(true);
+    if (bridge->listenSock != INVALID_SOCKET) {
+        closesocket(bridge->listenSock);
+        bridge->listenSock = INVALID_SOCKET;
+    }
+    if (bridge->th.joinable()) bridge->th.join();
+}
+
 bool readTextFile(const std::string& path, std::string& out, std::string& error) {
     std::ifstream in(path, std::ios::binary);
     if (!in) { error = "no se puede abrir: " + path; return false; }
@@ -255,6 +507,13 @@ std::vector<CommandSpec> buildSpecs() {
         S("jobs.status", "Estado/progreso/resultado de una tarea.", "read", false, false, {P{"jobId", "integer", true, ""}}),
         S("jobs.cancel", "Solicita cancelar una tarea en curso.", "edit", false, false, {P{"jobId", "integer", true, ""}}),
         S("jobs.list", "Lista las tareas de la sesion.", "read", false, false, {}),
+        S("extensions.load", "Registra una extension (manifiesto extension.json, apiVersion 1).", "file", false, false,
+          {P{"path", "string", true, "Ruta al manifiesto o a la carpeta de la extension"}}),
+        S("extensions.list", "Extensiones registradas en la sesion.", "read", false, false, {}),
+        S("extensions.info", "Ficha de una extension registrada.", "read", false, false, {P{"extensionId", "string", true, ""}}),
+        S("extensions.unload", "Retira una extension del registro.", "edit", false, false, {P{"extensionId", "string", true, ""}}),
+        S("extensions.call", "Ejecuta una accion de extension (subproceso Python, permisos minimos).", "edit", false, false,
+          {P{"extensionId", "string", true, ""}, P{"action", "string", true, ""}, P{"params", "object", false, ""}}),
         S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
           {P{"trackId", "integer", false, ""}}),
         S("automation.create", "Crea una lane (gainDb|pan|fxParam) para una pista.", "edit", false, true,
@@ -3038,6 +3297,158 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("kind", Value::str(kind));
         j.set("state", Value::str("running"));
         return okOut(std::move(j));
+    }
+    // ---- Fase 4 B3/B5: extensiones (registro + ejecucion aislada)
+    auto extJson = [](const Dispatcher::ExtensionInfo& e) {
+        Value j = Value::object();
+        j.set("id", Value::str(e.id));
+        j.set("name", Value::str(e.name));
+        j.set("version", Value::str(e.version));
+        j.set("apiVersion", Value::integer(e.apiVersion));
+        j.set("entry", Value::str(e.entryPath));
+        j.set("description", Value::str(e.description));
+        Value ps = Value::array();
+        for (const auto& p : e.permissions) ps.push(Value::str(p));
+        j.set("permissions", std::move(ps));
+        return j;
+    };
+    if (name == "extensions.load") {
+        std::string path;
+        if (auto e = reqStr(params, "path", path)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(path, canon))
+            return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        fs::path mp(canon);
+        std::error_code ec;
+        if (fs::is_directory(mp, ec)) mp /= "extension.json";
+        std::string content, rerr;
+        if (!readTextFile(mp.string(), content, rerr)) return errOut("IO_ERROR", rerr, "path");
+        auto parsed = json::parse(content);
+        if (!parsed.value) return errOut("PARSE_ERROR", "manifiesto JSON invalido: " + parsed.error);
+        const Value& m = *parsed.value;
+        auto reqField = [&](const char* k, std::string& out) -> std::optional<Error> {
+            const Value* v = m.find(k);
+            if (!v) return validationError("VALIDATION_MISSING_FIELD", std::string("falta campo del manifiesto: ") + k, k);
+            if (!v->isString()) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba texto: ") + k, k);
+            out = v->asString();
+            return std::nullopt;
+        };
+        ExtensionInfo info;
+        if (auto e = reqField("id", info.id)) return errOut(*e);
+        if (auto e = reqField("name", info.name)) return errOut(*e);
+        if (auto e = reqField("version", info.version)) return errOut(*e);
+        std::string entry;
+        if (auto e = reqField("entry", entry)) return errOut(*e);
+        const Value* av = m.find("apiVersion");
+        if (!av || av->type() != Value::Type::Int)
+            return errOut("VALIDATION_MISSING_FIELD", "falta apiVersion entero", "apiVersion");
+        info.apiVersion = static_cast<int>(av->asInt());
+        if (info.apiVersion != 1)
+            return errOut("UNSUPPORTED", "apiVersion no soportada: " + std::to_string(info.apiVersion) + " (host=1)", "apiVersion");
+        if (const Value* d = m.find("description"); d && d->isString()) info.description = d->asString();
+        if (const Value* ps = m.find("permissions")) {
+            if (!ps->isArray()) return errOut("VALIDATION_INVALID_TYPE", "permissions debe ser array", "permissions");
+            static const char* known[] = {"read", "edit", "delete", "export", "file"};
+            for (const auto& pv : ps->asArray()) {
+                if (!pv.isString()) return errOut("VALIDATION_INVALID_TYPE", "permissions debe contener textos", "permissions");
+                bool okp = false;
+                for (const char* k : known) if (pv.asString() == k) okp = true;
+                if (!okp) return errOut("VALIDATION_OUT_OF_RANGE", "permiso desconocido: " + pv.asString(), "permissions");
+                info.permissions.push_back(pv.asString());
+            }
+        }
+        fs::path entryPath = fs::path(entry);
+        if (entryPath.is_relative()) entryPath = mp.parent_path() / entryPath;
+        if (!fs::exists(entryPath, ec)) return errOut("IO_ERROR", "entry no encontrado: " + entryPath.string(), "entry");
+        info.entryPath = entryPath.string();
+        bool replaced = extensions_.count(info.id) != 0;
+        extensions_[info.id] = info;
+        Value j = extJson(info);
+        j.set("replaced", Value::boolean(replaced));
+        return okOut(std::move(j));
+    }
+    if (name == "extensions.list") {
+        Value arr = Value::array();
+        for (const auto& kv : extensions_) arr.push(extJson(kv.second));
+        return okOut(arr);
+    }
+    if (name == "extensions.info" || name == "extensions.unload") {
+        std::string eid;
+        if (auto e = reqStr(params, "extensionId", eid)) return errOut(*e);
+        auto it = extensions_.find(eid);
+        if (it == extensions_.end()) return errOut("NOT_FOUND", "extension no registrada", "extensionId");
+        if (name == "extensions.info") return okOut(extJson(it->second));
+        extensions_.erase(it);
+        Value j = Value::object();
+        j.set("unloaded", Value::boolean(true));
+        return okOut(std::move(j));
+    }
+    if (name == "extensions.call") {
+        std::string eid, action;
+        if (auto e = reqStr(params, "extensionId", eid)) return errOut(*e);
+        if (auto e = reqStr(params, "action", action)) return errOut(*e);
+        auto it = extensions_.find(eid);
+        if (it == extensions_.end()) return errOut("NOT_FOUND", "extension no registrada", "extensionId");
+        const ExtensionInfo& info = it->second;
+        // Permisos efectivos: manifiesto ∩ llamante (nunca mas que ambos).
+        std::vector<std::string> effective;
+        for (const auto& perm : info.permissions)
+            if (ctx.hasPermission(perm)) effective.push_back(perm);
+        if (effective.empty())
+            return errOut("PERMISSION_DENIED", "la extension no tiene permisos efectivos con este llamante");
+        std::string runner = findSdkFile("run_extension.py");
+        if (runner.empty())
+            return errOut("UNSUPPORTED", "runner del SDK no encontrado junto al ejecutable (sdk/python/run_extension.py)");
+        std::string dawExe = findDawExe();
+        if (dawExe.empty())
+            return errOut("UNSUPPORTED", "daw.exe no encontrado junto al ejecutable actual");
+        Value eparams = Value::object();
+        if (const Value* ep = params.find("params")) eparams = *ep;
+        // Fichero temporal de parametros.
+        char tmpBuf[MAX_PATH] = {};
+        GetTempPathA(MAX_PATH, tmpBuf);
+        fs::path tmpFile = fs::path(tmpBuf) / ("dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" + eid + ".json");
+        {
+            std::ofstream o(tmpFile, std::ios::binary | std::ios::trunc);
+            if (!o) return errOut("IO_ERROR", "no se pudo escribir params temporales");
+            o << json::stringify(eparams);
+        }
+        std::string allowJoin;
+        for (const auto& perm : effective) { if (!allowJoin.empty()) allowJoin += ","; allowJoin += perm; }
+        auto bridge = startExtensionBridge(this, effective, "extension:" + eid);
+        if (!bridge) return errOut("IO_ERROR", "no se pudo abrir el puente de extension");
+        std::vector<std::string> args = {findPythonExe(), runner,
+                                         "--entry", info.entryPath,
+                                         "--action", action,
+                                         "--params", tmpFile.string(),
+                                         "--exe", dawExe,
+                                         "--allow", allowJoin,
+                                         "--actor", "extension:" + eid,
+                                         "--bridge-port", std::to_string(bridge->port)};
+        ProcResult pr = runProcessCapture(args, 30000);
+        stopExtensionBridge(bridge);
+        std::error_code ec;
+        fs::remove(tmpFile, ec);
+        if (!pr.spawned) return errOut("UNSUPPORTED", "no se pudo lanzar el proceso de la extension (python disponible?)");
+        if (pr.timedOut) return errOut("IO_ERROR", "extension timeout (30 s): " + eid + "/" + action);
+        // Extraer RESULT_JSON.
+        const std::string marker = "RESULT_JSON: ";
+        size_t pos = pr.output.rfind(marker);
+        if (pos == std::string::npos)
+            return errOut("IO_ERROR", "la extension no devolvio resultado (exit=" + std::to_string(pr.exitCode) + "): " + pr.output.substr(0, 300));
+        std::string jsonText = pr.output.substr(pos + marker.size());
+        size_t nl = jsonText.find('\n');
+        if (nl != std::string::npos) jsonText = jsonText.substr(0, nl);
+        auto parsed = json::parse(jsonText);
+        if (!parsed.value) return errOut("IO_ERROR", "resultado de extension ilegible");
+        const Value* okv = parsed.value->find("ok");
+        if (okv && okv->isBool() && !okv->asBool()) {
+            std::string msg;
+            if (const Value* ev = parsed.value->find("error"); ev && ev->isString()) msg = ev->asString();
+            return errOut("IO_ERROR", "extension: " + msg);
+        }
+        if (const Value* rv = parsed.value->find("result")) return okOut(*rv);
+        return okOut(Value::object());
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
 }

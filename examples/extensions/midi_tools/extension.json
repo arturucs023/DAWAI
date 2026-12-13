@@ -1,0 +1,9 @@
+{
+  "id": "dawai.example.midi_tools",
+  "name": "MIDI Tools (ejemplo)",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "midi_tools.py",
+  "permissions": ["read", "edit"],
+  "description": "Cuantiza y transporta clips MIDI usando solo la API publica."
+}

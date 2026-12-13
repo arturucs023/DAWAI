@@ -1839,6 +1839,100 @@ static void testJobs() {
     CHECK(sawJob, "la bitacora contiene entradas de jobs");
 }
 
+static void testExtensionsAndScripting() {
+    g_current = "extensiones/scripting";
+    fs::path exeDir = exeDirPath();
+    std::vector<fs::path> sdkCands = {exeDir / "sdk", exeDir / ".." / "sdk", fs::current_path() / "sdk"};
+    fs::path sdkDir;
+    for (auto& c : sdkCands) if (fs::exists(c / "python" / "runner.py")) { sdkDir = fs::absolute(c); break; }
+    if (sdkDir.empty()) {
+        std::cerr << "SKIP [ext] sdk/python no localizado\n";
+        return;
+    }
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    d.allowDir(sdkDir.string());
+    d.allowDir(exeDir.string());
+
+    fs::path midiTools = sdkDir.parent_path() / "examples" / "extensions" / "midi_tools";
+    auto ld = exec(d, "extensions.load", "{\"path\":\"" + midiTools.string() + "\"}");
+    CHECK(ld.ok, "extensions.load midi_tools ok: " + (ld.ok ? std::string("") : ld.error.message));
+    auto lst = exec(d, "extensions.list", "{}");
+    CHECK(lst.ok && lst.result.asArray().size() == 1, "extensions.list muestra la registrada");
+
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"ExtTrack"})");
+    int64_t tid = trackIdOf(tr);
+    auto cl = exec(d, "midi.create_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":1920}");
+    int64_t cid = clipIdOf(cl);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+             ",\"pitch\":60,\"startTick\":100,\"lengthTicks\":200,\"velocity\":100}");
+    auto call1 = exec(d, "extensions.call",
+                      "{\"extensionId\":\"dawai.example.midi_tools\",\"action\":\"quantize\",\"params\":{\"trackId\":" +
+                          std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + ",\"gridTicks\":480}}");
+    CHECK(call1.ok, "extensions.call quantize ok: " + (call1.ok ? std::string("") : call1.error.message));
+    auto gc = exec(d, "midi.get_clip",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+    CHECK(gc.ok && gc.result.find("notes")->asArray()[0].find("startTick")->asInt() == 0,
+          "la extension cuantizo la nota via dispatcher");
+
+    // Aislamiento: la extension no tiene permiso delete en su manifiesto.
+    auto call2 = exec(d, "extensions.call",
+                      "{\"extensionId\":\"dawai.example.midi_tools\",\"action\":\"delete_track\",\"params\":{\"trackId\":" +
+                          std::to_string(tid) + "}}");
+    CHECK(call2.ok && call2.result.find("denied") && call2.result.find("denied")->asBool(),
+          "la extension sin permiso delete es denegada por el dispatcher");
+    auto still = exec(d, "track.get", "{\"trackId\":" + std::to_string(tid) + "}");
+    CHECK(still.ok, "la pista sigue existiendo tras el intento denegado");
+
+    // Manifiesto con apiVersion incompatible.
+    fs::path badDir = g_tmp / "badext";
+    fs::create_directories(badDir);
+    {
+        std::ofstream o(badDir / "extension.json");
+        o << R"({"id":"bad.ext","name":"Bad","version":"1","apiVersion":99,"entry":"x.py","permissions":[]})";
+    }
+    { std::ofstream o(badDir / "x.py"); o << "def handle(a,p,d):\n    return {}\n"; }
+    auto bad = exec(d, "extensions.load", "{\"path\":\"" + (badDir / "extension.json").string() + "\"}");
+    CHECK(!bad.ok && bad.error.code == "UNSUPPORTED", "apiVersion 99 rechazada al cargar");
+
+    // Extension composer: produce pistas por API.
+    fs::path composerDir = sdkDir.parent_path() / "examples" / "extensions" / "composer";
+    auto ld2 = exec(d, "extensions.load", "{\"path\":\"" + composerDir.string() + "\"}");
+    CHECK(ld2.ok, "extensions.load composer ok");
+    auto call3 = exec(d, "extensions.call",
+                      "{\"extensionId\":\"dawai.example.composer\",\"action\":\"create_progression\",\"params\":{}}");
+    CHECK(call3.ok && call3.result.find("bassTrackId") != nullptr,
+          "composer crea la progresion via dispatcher: " + (call3.ok ? std::string("") : call3.error.message));
+
+    auto unkn = exec(d, "extensions.call", R"({"extensionId":"no.existe","action":"x"})");
+    CHECK(!unkn.ok && unkn.error.code == "NOT_FOUND", "call a extension desconocida -> NOT_FOUND");
+    auto unl = exec(d, "extensions.unload", R"({"extensionId":"dawai.example.midi_tools"})");
+    CHECK(unl.ok, "extensions.unload ok");
+
+    // Scripting embebido: runner.py ejecuta un script contra daw serve.
+    fs::path scriptPath = g_tmp / "script_test.py";
+    fs::path marker = g_tmp / "script_marker.json";
+    {
+        std::ofstream o(scriptPath);
+        o << "import json, sys\n"
+          << "tr = daw.call('track.create', {'kind': 'midi', 'name': 'ScriptTrack'})\n"
+          << "open(sys.argv[1], 'w').write(json.dumps({'trackId': tr['id']}))\n";
+    }
+    std::string cmd = "python \"" + (sdkDir / "python" / "runner.py").string() + "\" \"" + scriptPath.string() +
+                      "\" --exe \"" + (exeDir / "daw.exe").string() +
+                      "\" --allow read,edit,file,export --allow-dir \"" + g_tmp.string() + "\" -- \"" + marker.string() + "\"";
+    int rc = std::system(cmd.c_str());
+    CHECK(rc == 0, "runner.py ejecuta el script (exit 0)");
+    CHECK(fs::exists(marker), "el script escribio su marcador");
+    if (fs::exists(marker)) {
+        std::ifstream in(marker);
+        std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(content.find("\"trackId\"") != std::string::npos, "el script creo una pista via daw.call");
+    }
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1876,6 +1970,7 @@ int main() {
     testVst3Integration();
     testActivityEvents();
     testJobs();
+    testExtensionsAndScripting();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

@@ -166,6 +166,17 @@ private:
     std::mutex jobsMutex_;
     std::map<int64_t, std::shared_ptr<Job>> jobs_;
     int64_t nextJobId_ = 1;
+    // Registro de extensiones (Fase 4 B3)
+    struct ExtensionInfo {
+        std::string id;
+        std::string name;
+        std::string version;
+        int apiVersion = 0;
+        std::string entryPath;
+        std::string description;
+        std::vector<std::string> permissions;
+    };
+    std::map<std::string, ExtensionInfo> extensions_;
     mutable std::mutex logMutex_;
     std::deque<LogEntry> log_;
     int64_t logSeq_ = 0;

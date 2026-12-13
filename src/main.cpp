@@ -1,10 +1,16 @@
-// Punto de entrada CLI. Modos: mcp | serve | render | info.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+// Punto de entrada CLI. Modos: mcp | serve | render | info | script.
 // GUI y scripting comparten el mismo Dispatcher (paridad interfaz/API).
 #include "ai/McpServer.hpp"
 #include "audio/Wasapi.hpp"
 #include "core/Commands.hpp"
 #include "json/Json.hpp"
 #include <filesystem>
+#include <process.h>
+#include <cerrno>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -28,7 +34,9 @@ void printHelp() {
         "  daw render <proyecto.daw.json> <salida.wav> [startTick] [endTick]\n"
         "      Render offline sin GUI ni dispositivo.\n"
         "  daw info\n"
-        "      Info del sistema/capacidades (JSON).\n";
+        "      Info del sistema/capacidades (JSON).\n"
+        "  daw script <script.py> [--allow perms] [--actor nombre] [--allow-dir RUTA] [-- args]\n"
+        "      Ejecuta un script Python contra el dispatcher (SDK en sdk/python).\n";
 }
 
 struct Args {
@@ -256,6 +264,63 @@ int main(int argc, char** argv) {
     }
     if (mode == "render") {
         return runRender(parsed);
+    }
+    if (mode == "script") {
+        // daw script <script.py> [--allow ...] [--actor ...] [--allow-dir ...] [-- args...]
+        if (parsed.positional.empty()) {
+            std::cerr << "uso: daw script <script.py> [--allow perms] [--actor nombre] [--allow-dir RUTA] [-- args]\n";
+            return 2;
+        }
+        std::string script = parsed.positional[0];
+        // Localizar runner.py del SDK junto al ejecutable o en el cwd.
+        char exeBuf[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, exeBuf, MAX_PATH);
+        fs::path exeDir = fs::path(exeBuf).parent_path();
+        std::vector<fs::path> cands = {exeDir / "sdk" / "python" / "runner.py",
+                                       exeDir / ".." / "sdk" / "python" / "runner.py",
+                                       fs::current_path() / "sdk" / "python" / "runner.py"};
+        std::string runner;
+        std::error_code ec;
+        for (const auto& c : cands) if (fs::exists(c, ec)) { runner = fs::absolute(c, ec).string(); break; }
+        if (runner.empty()) {
+            std::cerr << "runner del SDK no encontrado (sdk/python/runner.py junto a daw.exe)\n";
+            return 2;
+        }
+        const char* pyEnv = std::getenv("PYTHON");
+        std::string python = pyEnv ? pyEnv : "python";
+        std::string allowJoin;
+        for (const auto& p : parsed.permissions) { if (!allowJoin.empty()) allowJoin += ","; allowJoin += p; }
+        std::vector<std::string> argv;
+        argv.push_back(python);
+        argv.push_back(runner);
+        argv.push_back(script);
+        argv.push_back("--exe");
+        argv.push_back(exeBuf);
+        argv.push_back("--allow");
+        argv.push_back(allowJoin);
+        argv.push_back("--actor");
+        argv.push_back("script");
+        for (const auto& d : parsed.allowDirs) { argv.push_back("--allow-dir"); argv.push_back(d); }
+        // Separador y args del script: recalcular desde argv original.
+        bool dashdash = false;
+        bool afterScript = false;
+        for (size_t i = 2; i < args.size(); ++i) {
+            if (!dashdash && args[i] == "--") { dashdash = true; argv.push_back("--"); continue; }
+            if (dashdash) argv.push_back(args[i]);
+            else if (args[i] == script) afterScript = true;
+            else if (afterScript && args[i] != "--allow" && args[i] != "--allow-dir" && args[i] != "--no-audio") {
+                // valores sueltos tras flags ya consumidas: ignorar (parseArgs los gestiono)
+            }
+        }
+        std::vector<char*> cargv;
+        for (auto& s : argv) cargv.push_back(s.data());
+        cargv.push_back(nullptr);
+        int rc = _spawnv(_P_WAIT, python.c_str(), cargv.data());
+        if (rc < 0) {
+            std::cerr << "no se pudo lanzar Python (PYTHON='" << python << "'): " << std::strerror(errno) << "\n";
+            return 2;
+        }
+        return rc;
     }
     std::cerr << "modo desconocido: " << mode << "\n";
     printHelp();
