@@ -7,12 +7,14 @@
 #include "audio/Effects.hpp"
 #include "audio/Pdc.hpp"
 #include "audio/Recording.hpp"
+#include "audio/NativeInstruments.hpp"
 #include "plugins/Vst3Host.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -66,9 +68,13 @@ struct BlockRenderer {
         double phase = 0.0;
         double freq = 440.0;
         double amp = 0.5;
-        int preset = 0; // 0 sine 1 saw 2 square
+        int preset = 0; // builtin clasico: 0 sine 1 saw 2 square
         int trackIdx = -1;
         double gainL = 1.0, gainR = 1.0;
+        // Instrumentos nativos (Fase 6)
+        int nativeKind = 0; // NativeKindTag (0 = builtin clasico)
+        double phase2 = 0.0, filtLo = 0.0, filtBand = 0.0, freqCur = 440.0, lfoPhase = 0.0, samplePos = 0.0;
+        uint32_t rngState = 2463534242u;
     };
 
     daw::core::Project project;
@@ -78,6 +84,7 @@ struct BlockRenderer {
     struct NoteEvent {
         int64_t startSample = 0, endSample = 0;
         int trackIdx = -1, pitch = 60, velocity = 100, preset = 0;
+        int nativeKind = 0;
     };
     std::vector<NoteEvent> events;
     size_t nextEvent = 0;
@@ -112,6 +119,14 @@ struct BlockRenderer {
     // Cadenas de efectos y buffers internos por pista (Fase 2)
     std::vector<EffectChain> trackChains;                    // por índice de pista
     std::vector<std::vector<float>> trackScratch;            // por pista: frames*2
+    // Instrumentos nativos (Fase 6): params base por pista + copia del bloque (con fxParam).
+    std::vector<NativeSynthParams> synthParams_;
+    std::vector<NativeSynthParams> blockSynth_;
+    std::vector<const NativeInstrumentDef*> synthDefs_;
+    std::map<int, std::shared_ptr<const WavData>> samplerWav_;
+    // Sidechain (Fase 6): fuente por entrada de cadena (-1 = ninguna) y buffer del bloque anterior.
+    std::vector<std::vector<int>> chainSidechainSrc_;
+    std::vector<std::vector<float>> sidechainCache_;
     // PDC (Fase 2): líneas de retardo por ruta, calculadas en init().
     struct DelayLine {
         std::vector<float> buf; // frames*2 (tamaño == retardo, o vacío si 0)

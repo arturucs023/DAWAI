@@ -2262,6 +2262,347 @@ static void testPluginStateCommands() {
           "plugin.presets responde (vacia en este fixture, sin inventar)");
 }
 
+static void testNativeEffects() {
+    g_current = "native-effects";
+    auto hfEnergy = [](const daw::audio::WavData& w) {
+        if (w.samples.size() < 2 || w.channels <= 0) return 0.0;
+        double acc = 0.0;
+        size_t n = 0;
+        for (size_t i = static_cast<size_t>(w.channels); i < w.samples.size(); i += static_cast<size_t>(w.channels)) {
+            acc += std::fabs(static_cast<double>(w.samples[i]) - static_cast<double>(w.samples[i - w.channels]));
+            ++n;
+        }
+        return n ? acc / static_cast<double>(n) : 0.0;
+    };
+    // Proyecto de una pista con una nota larga; devuelve stats de render.
+    auto buildAndRender = [&](const std::string& tag, const std::string& fxKind, const std::string& fxParams,
+                              int velocity, int pitch, int64_t noteLen, double trackGainDb,
+                              double& peak, double& rms) -> bool {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Fx"})");
+        int64_t tid = trackIdOf(tr);
+        if (trackGainDb != 0.0)
+            exec(d, "mixer.set_gain_db",
+                 "{\"trackId\":" + std::to_string(tid) + ",\"gainDb\":" + std::to_string(trackGainDb) + "}");
+        auto cl = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+        int64_t cid = clipIdOf(cl);
+        exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                 ",\"pitch\":" + std::to_string(pitch) + ",\"startTick\":0,\"lengthTicks\":" +
+                 std::to_string(noteLen) + ",\"velocity\":" + std::to_string(velocity) + "}");
+        if (!fxKind.empty()) {
+            auto ea = exec(d, "effects.add",
+                           "{\"trackId\":" + std::to_string(tid) + ",\"kind\":\"" + fxKind + "\"}");
+            if (!ea.ok) { std::fprintf(stderr, "[fx] add %s fallo\n", fxKind.c_str()); return false; }
+            int64_t eid = ea.result.find("id")->asInt();
+            if (!fxParams.empty()) {
+                auto eu = exec(d, "effects.update",
+                               "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(eid) +
+                                   ",\"params\":" + fxParams + "}");
+                if (!eu.ok) { std::fprintf(stderr, "[fx] update %s fallo\n", fxKind.c_str()); return false; }
+            }
+        }
+        fs::path out = g_tmp / (tag + ".wav");
+        auto rr = exec(d, "render.offline", "{\"outputPath\":\"" + out.string() + "\"}");
+        if (!rr.ok) return false;
+        peak = rr.result.find("stats")->find("peak")->asDouble();
+        rms = rr.result.find("stats")->find("rms")->asDouble();
+        return true;
+    };
+
+    double peak = 0, rms = 0, peakB = 0, rmsB = 0;
+    // Limiter: techo -12 dB sobre la senal de la cadena (antes del fader)
+    CHECK(buildAndRender("lim_bypass", "", "", 127, 69, 3840, 0.0, peakB, rmsB), "bypass para limiter");
+    CHECK(buildAndRender("limiter", "limiter", R"({"thresholdDb":-18,"ceilingDb":-12,"releaseMs":50,"makeupDb":0})",
+                         127, 69, 3840, 0.0, peak, rms),
+          "limiter renderiza");
+    CHECK(peakB > 0.3 && peak < peakB * 0.65 && peak > 0.03, "limiter limita al techo -12 dB");
+
+    // Gate: nota baja por debajo del umbral -> silencio
+    CHECK(buildAndRender("gate_bypass", "", "", 30, 69, 1920, 0.0, peakB, rmsB), "bypass para gate");
+    CHECK(buildAndRender("gate", "gate", R"({"thresholdDb":-10,"rangeDb":60})", 30, 69, 1920, 0.0, peak, rms),
+          "gate renderiza");
+    CHECK(peakB > 0.08 && peak < 0.02, "gate cierra con senal baja");
+
+    // Chorus: RMS distinto del bypass (modulacion real)
+    CHECK(buildAndRender("chorus_bypass", "", "", 110, 69, 3840, 0.0, peakB, rmsB), "bypass para chorus");
+    CHECK(buildAndRender("chorus", "chorus", R"({"rateHz":2,"depthMs":10,"mix":1,"feedback":0.3})",
+                         110, 69, 3840, 0.0, peak, rms),
+          "chorus renderiza");
+    CHECK(std::fabs(rms - rmsB) > rmsB * 0.02, "chorus modula la senal (RMS distinto)");
+
+    // Reverb: nota corta + cola en la segunda mitad
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Verb"})");
+        int64_t tid = trackIdOf(tr);
+        auto cl = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+        int64_t cid = clipIdOf(cl);
+        exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                 ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":120,\"velocity\":120}");
+        auto ea = exec(d, "effects.add", "{\"trackId\":" + std::to_string(tid) + ",\"kind\":\"reverb\"}");
+        int64_t eid = ea.result.find("id")->asInt();
+        exec(d, "effects.update",
+             "{\"trackId\":" + std::to_string(tid) + ",\"effectId\":" + std::to_string(eid) +
+                 ",\"params\":{\"size\":0.8,\"wet\":0.8,\"damping\":0.3}}");
+        fs::path out = g_tmp / "reverb.wav";
+        auto rr = exec(d, "render.offline", "{\"outputPath\":\"" + out.string() + "\"}");
+        daw::audio::WavData w;
+        std::string werr;
+        CHECK(rr.ok && daw::audio::readWav(out.string(), w, werr), "reverb render legible");
+        size_t winStart = static_cast<size_t>(w.sampleRate * w.channels * 0.25);
+        size_t winEnd = std::min(w.samples.size(), static_cast<size_t>(w.sampleRate * w.channels * 0.9));
+        double e2 = 0;
+        for (size_t i = winStart; i < winEnd; ++i) e2 += static_cast<double>(w.samples[i]) * w.samples[i];
+        double rmsTail = std::sqrt(e2 / std::max<size_t>(1, winEnd - winStart));
+        CHECK(rmsTail > 0.002, "reverb deja cola audible tras la nota corta");
+    }
+
+    // Saturacion/distorsion: factor de cresta (RMS/pico) muy superior al seno limpio
+    {
+        double pClean = 0, rClean = 0, pSat = 0, rSat = 0, pDist = 0, rDist = 0;
+        CHECK(buildAndRender("sat_clean", "", "", 110, 69, 3840, 0.0, pClean, rClean), "bypass saturacion");
+        CHECK(buildAndRender("sat_drive", "saturation", R"({"driveDb":24,"mode":1,"mix":1})", 110, 69, 3840, 0.0, pSat, rSat),
+              "saturacion renderiza");
+        double crestClean = pClean > 0 ? rClean / pClean : 0;
+        double crestSat = pSat > 0 ? rSat / pSat : 0;
+        CHECK(crestSat > crestClean + 0.18, "saturacion aplana la cresta (armonicos reales)");
+        CHECK(buildAndRender("dist_drive", "distortion", R"({"driveDb":30,"mix":1})", 110, 69, 3840, 0.0, pDist, rDist),
+              "distortion renderiza");
+        double crestDist = pDist > 0 ? rDist / pDist : 0;
+        CHECK(crestDist > crestClean + 0.12, "distortion aplana la cresta");
+    }
+
+    // Clipper: techo -12 dB (la ganancia de pista va tras la cadena)
+    CHECK(buildAndRender("clip_bypass", "", "", 127, 69, 3840, 0.0, peakB, rmsB), "bypass para clipper");
+    CHECK(buildAndRender("clipper", "clipper", R"({"thresholdDb":-18,"ceilingDb":-12,"kneeDb":6})",
+                         127, 69, 3840, 0.0, peak, rms),
+          "clipper renderiza");
+    CHECK(peak < peakB * 0.7 && peak > 0.03, "clipper respeta el techo");
+
+    // Multibanda: fundamental baja atenuada por gainLowDb
+    CHECK(buildAndRender("mb_bypass", "", "", 127, 36, 3840, 0.0, peakB, rmsB), "bypass multibanda");
+    CHECK(buildAndRender("multiband", "multiband-compressor",
+                         R"({"freq1Hz":200,"freq2Hz":4000,"thresholdDb":-60,"gainLowDb":-24})",
+                         127, 36, 3840, 0.0, peak, rms),
+          "multibanda renderiza");
+    CHECK(peak < peakB * 0.5, "multibanda atenua la banda baja");
+
+    // Presencia del resto de efectos (renderizan senal real)
+    const char* kinds[] = {"flanger", "phaser", "stereo-imager", "transient-shaper", "dynamic-eq", "de-esser", "tape"};
+    for (const char* k : kinds) {
+        double p2 = 0, r2v = 0;
+        bool okFx = buildAndRender(std::string("fx_") + k, k, "{}", 110, 69, 3840, 0.0, p2, r2v);
+        CHECK(okFx && p2 > 0.02, std::string("efecto presente y audible: ") + k);
+    }
+
+    // Sidechain: el kick reduce el pad solo cuando hay referencia (Goertzel @261.6 Hz por ventanas)
+    {
+        auto goertzelAmp = [](const daw::audio::WavData& w, double freqHz, double t0, double t1) {
+            size_t i0 = static_cast<size_t>(w.sampleRate * w.channels * t0);
+            size_t i1 = std::min(w.samples.size(), static_cast<size_t>(w.sampleRate * w.channels * t1));
+            if (i1 <= i0 || w.sampleRate <= 0) return 0.0;
+            double re = 0, im = 0;
+            double coeff = 2.0 * 3.141592653589793 * freqHz / w.sampleRate;
+            size_t n = 0;
+            for (size_t i = i0; i < i1; i += static_cast<size_t>(std::max(1, w.channels))) {
+                double ph = coeff * static_cast<double>(n++);
+                re += static_cast<double>(w.samples[i]) * std::cos(ph);
+                im -= static_cast<double>(w.samples[i]) * std::sin(ph);
+            }
+            return n ? 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(n) : 0.0;
+        };
+        auto runSidechain = [&](bool withSidechain) {
+            Dispatcher d;
+            d.allowDir(g_tmp.string());
+            auto tk = exec(d, "track.create", R"({"kind":"midi","name":"Kick"})");
+            int64_t tkId = trackIdOf(tk);
+            auto tp = exec(d, "track.create", R"({"kind":"midi","name":"Pad"})");
+            int64_t tpId = trackIdOf(tp);
+            exec(d, "mixer.set_gain_db",
+                 "{\"trackId\":" + std::to_string(tpId) + ",\"gainDb\":0}");
+            auto ck = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tkId) + ",\"lengthTicks\":3840}");
+            int64_t ckId = clipIdOf(ck);
+            for (int i = 0; i < 8; ++i)
+                exec(d, "midi.add_note",
+                     "{\"trackId\":" + std::to_string(tkId) + ",\"clipId\":" + std::to_string(ckId) +
+                         ",\"pitch\":69,\"startTick\":" + std::to_string(i * 480) +
+                         ",\"lengthTicks\":240,\"velocity\":127}");
+            auto cp = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tpId) + ",\"lengthTicks\":3840}");
+            int64_t cpId = clipIdOf(cp);
+            exec(d, "midi.add_note",
+                 "{\"trackId\":" + std::to_string(tpId) + ",\"clipId\":" + std::to_string(cpId) +
+                     ",\"pitch\":60,\"startTick\":0,\"lengthTicks\":3840,\"velocity\":40}");
+            auto ea = exec(d, "effects.add", "{\"trackId\":" + std::to_string(tpId) + ",\"kind\":\"compressor\"}");
+            int64_t eid = ea.result.find("id")->asInt();
+            std::string prm = "{\"thresholdDb\":-24,\"ratio\":10,\"attackMs\":1,\"releaseMs\":60}";
+            if (withSidechain)
+                prm = "{\"thresholdDb\":-24,\"ratio\":10,\"attackMs\":1,\"releaseMs\":60,\"sidechainTrackId\":" +
+                      std::to_string(tkId) + "}";
+            exec(d, "effects.update",
+                 "{\"trackId\":" + std::to_string(tpId) + ",\"effectId\":" + std::to_string(eid) +
+                     ",\"params\":" + prm + "}");
+            fs::path out = g_tmp / (withSidechain ? "side_on.wav" : "side_off.wav");
+            auto rr = exec(d, "render.offline", "{\"outputPath\":\"" + out.string() + "\"}");
+            daw::audio::WavData w;
+            std::string werr2;
+            if (!rr.ok || !daw::audio::readWav(out.string(), w, werr2)) return std::pair<double, double>{-1, -1};
+            const double f0 = 261.6256; // pitch 60
+            return std::pair<double, double>{goertzelAmp(w, f0, 0.27, 0.33), goertzelAmp(w, f0, 0.45, 0.49)};
+        };
+        auto prOff = runSidechain(false);
+        auto prOn = runSidechain(true);
+        CHECK(prOff.first > 0.01 && prOff.second > 0.01 && prOff.first > prOff.second * 0.75,
+              "sin sidechain el pad suena igual con y sin kick");
+        CHECK(prOn.first > 0 && prOn.second > 0 && prOn.first < prOn.second * 0.6,
+              "con sidechain el kick duckea el pad (Goertzel durante < hueco)");
+    }
+}
+
+static void testNativeInstruments() {
+    g_current = "native-instruments";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    auto hfEnergy = [](const daw::audio::WavData& w) {
+        if (w.samples.size() < 2 || w.channels <= 0) return 0.0;
+        double acc = 0.0;
+        size_t n = 0;
+        for (size_t i = static_cast<size_t>(w.channels); i < w.samples.size(); i += static_cast<size_t>(w.channels)) {
+            acc += std::fabs(static_cast<double>(w.samples[i]) - static_cast<double>(w.samples[i - w.channels]));
+            ++n;
+        }
+        return n ? acc / static_cast<double>(n) : 0.0;
+    };
+
+    auto cat = exec(d, "instruments.list", "{}");
+    bool hasPoly = false, hasDrums = false, hasSampler = false, hasBuiltin = false;
+    if (cat.ok)
+        for (const auto& e : cat.result.asArray()) {
+            std::string id = e.find("id")->asString();
+            if (id == "dawai.poly-synth") hasPoly = true;
+            if (id == "dawai.drum-machine") hasDrums = true;
+            if (id == "dawai.sampler") hasSampler = true;
+            if (id == "builtin.synth") hasBuiltin = true;
+        }
+    CHECK(cat.ok && hasPoly && hasDrums && hasSampler && hasBuiltin, "catalogo incluye poly/drums/sampler/builtin");
+
+    auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Poly"})");
+    int64_t tid = trackIdOf(tr);
+    auto sn = exec(d, "instrument.set_native",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"instrumentId\":\"dawai.poly-synth\",\"preset\":\"Init Saw\"}");
+    CHECK(sn.ok, "instrument.set_native poly-synth");
+    auto cl = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) + ",\"lengthTicks\":3840}");
+    int64_t cid = clipIdOf(cl);
+    for (int i = 0; i < 3; ++i)
+        exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + ",\"pitch\":" +
+                 std::to_string(60 + i * 4) + ",\"startTick\":" + std::to_string(i * 480) +
+                 ",\"lengthTicks\":1440,\"velocity\":110}");
+    fs::path pw = g_tmp / "poly.wav";
+    auto rr = exec(d, "render.offline", "{\"outputPath\":\"" + pw.string() + "\"}");
+    CHECK(rr.ok && rr.result.find("stats")->find("peak")->asDouble() > 0.05, "poly synth suena (peak real)");
+    daw::audio::WavData w1;
+    std::string werr;
+    CHECK(daw::audio::readWav(pw.string(), w1, werr), "poly.wav legible");
+    double hfOpen = hfEnergy(w1);
+
+    auto sp = exec(d, "instrument.set_params",
+                   "{\"trackId\":" + std::to_string(tid) + ",\"params\":{\"cutoffHz\":200}}");
+    CHECK(sp.ok, "instrument.set_params cutoffHz");
+    auto badParam = exec(d, "instrument.set_params",
+                         "{\"trackId\":" + std::to_string(tid) + ",\"params\":{\"noExiste\":1}}");
+    CHECK(!badParam.ok && badParam.error.code == "VALIDATION_OUT_OF_RANGE", "parametro desconocido rechazado");
+    fs::path pw2 = g_tmp / "poly_low.wav";
+    exec(d, "render.offline", "{\"outputPath\":\"" + pw2.string() + "\"}");
+    daw::audio::WavData w2;
+    CHECK(daw::audio::readWav(pw2.string(), w2, werr), "poly_low.wav legible");
+    double hfLow = hfEnergy(w2);
+    CHECK(hfLow < hfOpen * 0.5, "cutoff 200 Hz reduce la energia HF (filtro real)");
+
+    // Persistencia de preset + parametros tras save/load en dispatcher nuevo
+    fs::path pf = g_tmp / "native.daw.json";
+    exec(d, "project.save", "{\"path\":\"" + pf.string() + "\"}");
+    Dispatcher d2;
+    d2.allowDir(g_tmp.string());
+    exec(d2, "project.load", "{\"path\":\"" + pf.string() + "\"}");
+    auto gp = exec(d2, "instrument.get_params", "{\"trackId\":" + std::to_string(tid) + "}");
+    bool cutoffOk = false;
+    if (gp.ok && gp.result.find("params"))
+        for (const auto& pp : gp.result.find("params")->asArray())
+            if (pp.find("name")->asString() == "cutoffHz" && pp.find("value")->asDouble() == 200.0) cutoffOk = true;
+    CHECK(gp.ok && cutoffOk && gp.result.find("preset")->asString() == "Init Saw",
+          "get_params nativo: preset y cutoff persisten tras recarga");
+
+    // Bateria: bombo + hat sintetizados
+    auto trd = exec(d, "track.create", R"({"kind":"midi","name":"Drums"})");
+    int64_t tdr = trackIdOf(trd);
+    exec(d, "instrument.set_native",
+         "{\"trackId\":" + std::to_string(tdr) + ",\"instrumentId\":\"dawai.drum-machine\"}");
+    auto cld = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tdr) + ",\"lengthTicks\":1920}");
+    int64_t cidd = clipIdOf(cld);
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tdr) + ",\"clipId\":" + std::to_string(cidd) +
+             ",\"pitch\":36,\"startTick\":0,\"lengthTicks\":480,\"velocity\":127}");
+    exec(d, "midi.add_note",
+         "{\"trackId\":" + std::to_string(tdr) + ",\"clipId\":" + std::to_string(cidd) +
+             ",\"pitch\":42,\"startTick\":480,\"lengthTicks\":240,\"velocity\":100}");
+    auto rrd = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "drums.wav").string() + "\"}");
+    CHECK(rrd.ok && rrd.result.find("stats")->find("peak")->asDouble() > 0.05, "drum machine suena (bombo+hat)");
+
+    // Sampler: WAV propio, nota por encima de la raiz
+    {
+        std::vector<float> samples(24000 * 2, 0.0f);
+        for (int i = 0; i < 24000; ++i) {
+            float v = 0.7f * static_cast<float>(std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0));
+            samples[static_cast<size_t>(i) * 2] = v;
+            samples[static_cast<size_t>(i) * 2 + 1] = v;
+        }
+        fs::path sw = g_tmp / "sine440.wav";
+        CHECK(daw::audio::writeWav(sw.string(), samples.data(), 24000, 2, 48000, daw::audio::BitDepth::Pcm16, werr),
+              "WAV del sampler generado");
+        auto trs = exec(d, "track.create", R"({"kind":"midi","name":"Sampler"})");
+        int64_t ts = trackIdOf(trs);
+        auto sns = exec(d, "instrument.set_native",
+                        "{\"trackId\":" + std::to_string(ts) +
+                            ",\"instrumentId\":\"dawai.sampler\",\"sourcePath\":\"" + sw.string() + "\",\"preset\":\"Loop\"}");
+        CHECK(sns.ok, "instrument.set_native sampler con WAV");
+        auto cls = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(ts) + ",\"lengthTicks\":1920}");
+        int64_t cids = clipIdOf(cls);
+        exec(d, "midi.add_note",
+             "{\"trackId\":" + std::to_string(ts) + ",\"clipId\":" + std::to_string(cids) +
+                 ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":110}");
+        auto rrs = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "sampler.wav").string() + "\"}");
+        CHECK(rrs.ok && rrs.result.find("stats")->find("peak")->asDouble() > 0.1, "sampler reproduce el WAV");
+    }
+
+    // Piano: la segunda mitad suena menos que la primera (decay aditivo)
+    {
+        Dispatcher dp;
+        dp.allowDir(g_tmp.string());
+        auto trp = exec(dp, "track.create", R"({"kind":"midi","name":"Piano"})");
+        int64_t tp2 = trackIdOf(trp);
+        exec(dp, "instrument.set_native",
+             "{\"trackId\":" + std::to_string(tp2) + ",\"instrumentId\":\"dawai.piano\",\"preset\":\"Grand\"}");
+        auto clp = exec(dp, "midi.create_clip", "{\"trackId\":" + std::to_string(tp2) + ",\"lengthTicks\":3840}");
+        int64_t cidp = clipIdOf(clp);
+        exec(dp, "midi.add_note",
+             "{\"trackId\":" + std::to_string(tp2) + ",\"clipId\":" + std::to_string(cidp) +
+                 ",\"pitch\":60,\"startTick\":0,\"lengthTicks\":3840,\"velocity\":110}");
+        fs::path pwt = g_tmp / "piano.wav";
+        auto rrp = exec(dp, "render.offline", "{\"outputPath\":\"" + pwt.string() + "\"}");
+        daw::audio::WavData wp;
+        CHECK(rrp.ok && daw::audio::readWav(pwt.string(), wp, werr), "piano render legible");
+        double rmsFirst = 0, rmsSecond = 0;
+        size_t half = wp.samples.size() / 2;
+        for (size_t i = 0; i < half; ++i) rmsFirst += static_cast<double>(wp.samples[i]) * wp.samples[i];
+        for (size_t i = half; i < wp.samples.size(); ++i) rmsSecond += static_cast<double>(wp.samples[i]) * wp.samples[i];
+        CHECK(rmsSecond < rmsFirst * 0.6, "piano aditivo decae (2a mitad < 1a)");
+    }
+}
+
 static void testLearnTutor() {
     g_current = "learning/tutor";
     fs::path prog = g_tmp / "learn-progress.json";
@@ -2405,6 +2746,8 @@ static const SuiteCase kSuites[] = {
     {"mcp-acceptance", "integration", "ai-mcp,commands,render,plugins-vst3", testMcpAcceptance},
     {"plugin-state", "integration", "plugins-vst3,core,commands", testPluginStateCommands},
     {"learning", "integration", "core,commands,ai-mcp", testLearnTutor},
+    {"native-instruments", "integration", "audio,render,commands", testNativeInstruments},
+    {"native-effects", "integration", "audio-effects,render,audio", testNativeEffects},
 };
 
 static int levelRank(const std::string& lvl) {

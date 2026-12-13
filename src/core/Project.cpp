@@ -69,20 +69,90 @@ const std::vector<EffectParamSpec>& effectParamSpecs(const std::string& kind) {
     static const std::vector<EffectParamSpec> kCompressor = {
         {"thresholdDb", -60, 0, -18}, {"ratio", 1, 20, 4}, {"attackMs", 0.01, 100, 10},
         {"releaseMs", 10, 1000, 100}, {"kneeDb", 0, 40, 6}, {"makeupDb", 0, 24, 0},
-        {"lookaheadMs", 0, 50, 0},
+        {"lookaheadMs", 0, 50, 0}, {"sidechainTrackId", 0, 100000000, 0},
     };
     static const std::vector<EffectParamSpec> kDelay = {
         {"delayMs", 0.1, 2000, 250}, {"feedback", 0, 0.9, 0.3}, {"mix", 0, 1, 0.3},
+    };
+    static const std::vector<EffectParamSpec> kLimiter = {
+        {"thresholdDb", -60, 0, -6}, {"ceilingDb", -12, 0, -0.3}, {"releaseMs", 1, 1000, 100}, {"makeupDb", -24, 24, 0},
+    };
+    static const std::vector<EffectParamSpec> kGate = {
+        {"thresholdDb", -80, 0, -40}, {"attackMs", 0.1, 200, 1}, {"holdMs", 0, 1000, 50},
+        {"releaseMs", 1, 2000, 200}, {"rangeDb", 0, 80, 60},
+    };
+    static const std::vector<EffectParamSpec> kChorus = {
+        {"rateHz", 0.01, 10, 0.8}, {"depthMs", 0, 25, 7}, {"mix", 0, 1, 0.5}, {"feedback", 0, 0.7, 0.3},
+    };
+    static const std::vector<EffectParamSpec> kFlanger = {
+        {"rateHz", 0.01, 5, 0.3}, {"depthMs", 0, 10, 2}, {"feedback", 0, 0.9, 0.5}, {"mix", 0, 1, 0.5},
+    };
+    static const std::vector<EffectParamSpec> kPhaser = {
+        {"rateHz", 0.01, 5, 0.3}, {"depth", 0, 1, 0.7}, {"stages", 2, 12, 4}, {"feedback", 0, 0.8, 0.3}, {"mix", 0, 1, 0.5},
+    };
+    static const std::vector<EffectParamSpec> kReverb = {
+        {"size", 0, 1, 0.6}, {"damping", 0, 1, 0.5}, {"predelayMs", 0, 200, 0}, {"wet", 0, 1, 0.35}, {"width", 0, 1, 1},
+    };
+    static const std::vector<EffectParamSpec> kSaturation = {
+        {"driveDb", 0, 36, 6}, {"mode", 0, 2, 0}, {"mix", 0, 1, 1}, {"outputDb", -24, 24, 0},
+    };
+    static const std::vector<EffectParamSpec> kDistortion = {
+        {"driveDb", 0, 48, 12}, {"toneHz", 100, 18000, 6000}, {"mix", 0, 1, 1}, {"outputDb", -24, 24, 0},
+    };
+    static const std::vector<EffectParamSpec> kClipper = {
+        {"thresholdDb", -24, 0, -6}, {"ceilingDb", -12, 0, -0.3}, {"kneeDb", 0, 24, 6},
+    };
+    static const std::vector<EffectParamSpec> kImager = {
+        {"width", -1, 2, 1},
+    };
+    static const std::vector<EffectParamSpec> kTransient = {
+        {"attack", -50, 50, 0}, {"sustain", -50, 50, 0},
+    };
+    static const std::vector<EffectParamSpec> kMultiband = {
+        {"freq1Hz", 20, 5000, 200}, {"freq2Hz", 500, 15000, 4000}, {"thresholdDb", -60, 0, -18},
+        {"ratio", 1, 20, 3}, {"attackMs", 0.01, 100, 10}, {"releaseMs", 10, 1000, 120},
+        {"gainLowDb", -24, 24, 0}, {"gainMidDb", -24, 24, 0}, {"gainHighDb", -24, 24, 0}, {"makeupDb", 0, 24, 0},
+    };
+    static const std::vector<EffectParamSpec> kDynamicEq = {
+        {"freqHz", 20, 18000, 3000}, {"maxGainDb", -15, 15, 6}, {"q", 0.1, 10, 1},
+        {"thresholdDb", -60, 0, -30}, {"rangeDb", 1, 40, 12},
+    };
+    static const std::vector<EffectParamSpec> kDeEsser = {
+        {"freqHz", 1000, 12000, 6000}, {"thresholdDb", -60, 0, -24}, {"ratio", 1, 20, 4},
+        {"attackMs", 0.01, 50, 1}, {"releaseMs", 10, 1000, 100},
+    };
+    static const std::vector<EffectParamSpec> kTape = {
+        {"wowDepthMs", 0, 5, 1.5}, {"flutterDepthMs", 0, 1, 0.3}, {"driveDb", 0, 24, 4},
+        {"toneHz", 1000, 18000, 12000}, {"mix", 0, 1, 1},
     };
     static const std::vector<EffectParamSpec> kEmpty;
     if (kind == "eq") return kEq;
     if (kind == "compressor") return kCompressor;
     if (kind == "delay") return kDelay;
+    if (kind == "limiter") return kLimiter;
+    if (kind == "gate") return kGate;
+    if (kind == "chorus") return kChorus;
+    if (kind == "flanger") return kFlanger;
+    if (kind == "phaser") return kPhaser;
+    if (kind == "reverb") return kReverb;
+    if (kind == "saturation") return kSaturation;
+    if (kind == "distortion") return kDistortion;
+    if (kind == "clipper") return kClipper;
+    if (kind == "stereo-imager") return kImager;
+    if (kind == "transient-shaper") return kTransient;
+    if (kind == "multiband-compressor") return kMultiband;
+    if (kind == "dynamic-eq") return kDynamicEq;
+    if (kind == "de-esser") return kDeEsser;
+    if (kind == "tape") return kTape;
     return kEmpty;
 }
 
 bool isKnownEffectKind(const std::string& kind) {
-    return kind == "eq" || kind == "compressor" || kind == "delay" || kind == "vst3" || kind == "clap";
+    return kind == "eq" || kind == "compressor" || kind == "delay" || kind == "vst3" || kind == "clap" ||
+           kind == "limiter" || kind == "gate" || kind == "chorus" || kind == "flanger" || kind == "phaser" ||
+           kind == "reverb" || kind == "saturation" || kind == "distortion" || kind == "clipper" ||
+           kind == "stereo-imager" || kind == "transient-shaper" || kind == "multiband-compressor" ||
+           kind == "dynamic-eq" || kind == "de-esser" || kind == "tape";
 }
 
 namespace {

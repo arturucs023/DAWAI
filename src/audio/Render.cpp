@@ -136,6 +136,10 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
     bool anySolo = false;
     for (const auto& t : proj.tracks) if (t.solo) anySolo = true;
     trackAudible.assign(proj.tracks.size(), 0);
+    synthParams_.assign(proj.tracks.size(), NativeSynthParams{});
+    blockSynth_.assign(proj.tracks.size(), NativeSynthParams{});
+    synthDefs_.assign(proj.tracks.size(), nullptr);
+    samplerWav_.clear();
     for (size_t i = 0; i < proj.tracks.size(); ++i) {
         const auto& t = proj.tracks[i];
         bool audible = (!t.mute && (!anySolo || t.solo));
@@ -158,6 +162,25 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
         if (!trackChains[i].init(proj.tracks[i].effects, sr, ch, eerr)) {
             error = "cadena de efectos inválida (" + proj.tracks[i].name + "): " + eerr;
             return false;
+        }
+    }
+    chainSidechainSrc_.assign(proj.tracks.size(), {});
+    sidechainCache_.assign(proj.tracks.size(), {});
+    for (size_t i = 0; i < proj.tracks.size(); ++i) {
+        for (const auto& edef : proj.tracks[i].effects) {
+            int src = -1;
+            if (edef.kind == "compressor") {
+                double sid = edef.paramOr("sidechainTrackId", 0);
+                if (sid != 0) {
+                    for (size_t j = 0; j < proj.tracks.size(); ++j)
+                        if (proj.tracks[j].id == static_cast<Id>(sid)) src = static_cast<int>(j);
+                    if (src < 0) {
+                        error = "sidechainTrackId inexistente en la pista " + proj.tracks[i].name;
+                        return false;
+                    }
+                }
+            }
+            chainSidechainSrc_[i].push_back(src);
         }
     }
     trackScratch.assign(proj.tracks.size(), {});
@@ -201,6 +224,28 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
         const auto& t = proj.tracks[ti];
         int preset = 0;
         if (t.instrument) preset = presetIndex(t.instrument->preset);
+        int nativeTag = 0;
+        if (t.instrument) {
+            nativeTag = nativeKindTagOf(t.instrument->kind);
+            if (nativeTag != NS_NONE) {
+                const NativeInstrumentDef* def = findNativeInstrument(nativeIdOfKind(t.instrument->kind));
+                if (!def) { error = "instrumento nativo desconocido (" + t.instrument->kind + ")"; return false; }
+                synthDefs_[ti] = def;
+                synthParams_[ti] = resolveNativeParams(*t.instrument, *def);
+                blockSynth_[ti] = synthParams_[ti];
+                if (def->tag == NS_SAMPLER) {
+                    const std::string prefix = "dawai.sampler:";
+                    std::string spath = t.instrument->kind.size() > prefix.size() ? t.instrument->kind.substr(prefix.size()) : "";
+                    auto w = std::make_shared<WavData>();
+                    std::string werr;
+                    if (spath.empty() || !readWav(resolvePath(spath, baseDir), *w, werr)) {
+                        error = "sample del sampler ilegible (" + t.name + "): " + werr;
+                        return false;
+                    }
+                    samplerWav_[static_cast<int>(ti)] = w;
+                }
+            }
+        }
         int plugIdx = -1;
         if (t.instrument && t.instrument->kind.rfind("vst3:", 0) == 0) {
             std::string path = t.instrument->kind.substr(5);
@@ -245,6 +290,7 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
                 ev.pitch = n.pitch;
                 ev.velocity = n.velocity;
                 ev.preset = preset;
+                ev.nativeKind = nativeTag;
                 if (plugIdx >= 0) pluginTracks[static_cast<size_t>(plugIdx)].events.push_back(ev);
                 else events.push_back(ev);
             }
@@ -318,6 +364,27 @@ void BlockRenderer::seekSample(int64_t sampleAbs) {
             v.delaySamples = 0;
             double cycles = (static_cast<double>(age) * v.freq) / sampleRate;
             v.phase = cycles - std::floor(cycles);
+            v.nativeKind = ev.nativeKind;
+            if (ev.nativeKind != 0 && ev.trackIdx >= 0 && ev.trackIdx < static_cast<int>(synthParams_.size())) {
+                const NativeSynthParams& P = synthParams_[static_cast<size_t>(ev.trackIdx)];
+                double f2rel = std::pow(2.0, P.osc2PitchSemi / 12.0 + P.osc2DetuneCents / 1200.0);
+                double cyc2 = static_cast<double>(age) * v.freq * f2rel / sampleRate;
+                v.phase2 = cyc2 - std::floor(cyc2);
+                v.freqCur = v.freq;
+                double lfoCyc = static_cast<double>(age) * P.lfoRateHz / sampleRate;
+                v.lfoPhase = lfoCyc - std::floor(lfoCyc);
+                if (ev.nativeKind == NS_SAMPLER) {
+                    auto wit = samplerWav_.find(ev.trackIdx);
+                    if (wit != samplerWav_.end() && wit->second) {
+                        double rootFreq = 440.0 * std::pow(2.0, (P.samplerRoot - 69.0) / 12.0);
+                        v.samplePos = static_cast<double>(age) * (v.freq / std::max(1.0, rootFreq)) *
+                                      (static_cast<double>(wit->second->sampleRate) / sampleRate);
+                        if (P.samplerLoop > 0.5 && wit->second->frames() > 0)
+                            v.samplePos = std::fmod(v.samplePos, static_cast<double>(wit->second->frames()));
+                    }
+                }
+                v.rngState = 2463534242u ^ (static_cast<uint32_t>(ev.pitch + 1) * 2654435761u);
+            }
             break;
         }
     }
@@ -383,6 +450,27 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         dst[0] += l;
         dst[1] += r;
     };
+
+    // Parametros nativos del bloque: base + automatizacion fxParam del instrumento.
+    blockSynth_ = synthParams_;
+    {
+        int64_t blkTickB = samplesToTicks(project, startSampleAbs, sampleRate);
+        for (const auto& lane : project.automationLanes) {
+            if (lane.target != "fxParam" || lane.effectId != 0) continue;
+            int tiFound = -1;
+            for (size_t ti2 = 0; ti2 < project.tracks.size(); ++ti2)
+                if (project.tracks[ti2].id == lane.trackId) { tiFound = static_cast<int>(ti2); break; }
+            if (tiFound < 0 || tiFound >= static_cast<int>(synthDefs_.size()) || !synthDefs_[static_cast<size_t>(tiFound)]) continue;
+            const NativeInstrumentDef* def = synthDefs_[static_cast<size_t>(tiFound)];
+            const NativeParamDef* pd = nullptr;
+            for (const auto& cand : def->params)
+                if (cand.id == lane.paramId) pd = &cand;
+            if (!pd) continue;
+            double nv = project.automationLaneValueAt(lane, blkTickB, 0.0);
+            double real = pd->minV + nv * (pd->maxV - pd->minV);
+            applyNativeParam(blockSynth_[static_cast<size_t>(tiFound)], lane.paramId, real);
+        }
+    }
 
     // Pistas con plugin CLAP: process() por bloque con eventos de nota.
     for (auto& ps : pluginTracks) {
@@ -462,42 +550,189 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         (void)t; // ganancia/pan de pista se aplican tras la cadena (Fase 2)
         double gain = 1.0;
         int64_t delay = std::max<int64_t>(0, ev.startSample - startSampleAbs);
-        for (auto& v : voices) {
-            if (v.active) continue;
-            v.active = true;
-            v.freq = midiFreq(ev.pitch);
-            v.amp = 0.5 * (ev.velocity / 127.0) * gain;
-            v.preset = ev.preset;
-            v.trackIdx = ev.trackIdx;
-            v.gainL = gl; v.gainR = gr;
-            v.totalSamples = std::max<int64_t>(1, ev.endSample - ev.startSample);
-            v.samplesLeft = v.totalSamples;
-            v.delaySamples = delay;
-            v.ageSamples = 0;
-            v.phase = 0.0;
-            break;
+        bool spawned = false;
+        if (ev.nativeKind == NS_MONO || ev.nativeKind == NS_SUB) {
+            for (auto& v2 : voices) {
+                if (!v2.active || v2.trackIdx != ev.trackIdx) continue;
+                v2.freq = midiFreq(ev.pitch);
+                v2.amp = 0.5 * (ev.velocity / 127.0) * gain;
+                int64_t tot = std::max<int64_t>(1, ev.endSample - ev.startSample);
+                v2.samplesLeft = std::max(v2.samplesLeft, tot);
+                v2.totalSamples = std::max(v2.totalSamples, tot);
+                v2.delaySamples = delay;
+                if (ev.trackIdx >= 0 && ev.trackIdx < static_cast<int>(blockSynth_.size()) &&
+                    blockSynth_[static_cast<size_t>(ev.trackIdx)].glideMs <= 0)
+                    v2.ageSamples = 0;
+                spawned = true;
+                break;
+            }
+        }
+        if (!spawned) {
+            for (auto& v : voices) {
+                if (v.active) continue;
+                v.active = true;
+                v.freq = midiFreq(ev.pitch);
+                v.amp = 0.5 * (ev.velocity / 127.0) * gain;
+                v.preset = ev.preset;
+                v.trackIdx = ev.trackIdx;
+                v.gainL = gl; v.gainR = gr;
+                v.totalSamples = std::max<int64_t>(1, ev.endSample - ev.startSample);
+                v.samplesLeft = v.totalSamples;
+                v.delaySamples = delay;
+                v.ageSamples = 0;
+                v.phase = 0.0;
+                v.nativeKind = ev.nativeKind;
+                v.phase2 = 0.0;
+                v.filtLo = 0.0;
+                v.filtBand = 0.0;
+                v.freqCur = v.freq;
+                v.lfoPhase = 0.0;
+                v.samplePos = 0.0;
+                v.rngState = 2463534242u ^ (static_cast<uint32_t>(ev.pitch + 1) * 2654435761u);
+                break;
+            }
         }
     }
 
-    // Voces activas.
+    // Voces activas (clasicas builtin o instrumentos nativos Fase 6).
+    auto waveOf = [](double wave, double ph) {
+        double frac = ph - std::floor(ph);
+        int w = static_cast<int>(std::lround(wave));
+        if (w == 0) return std::sin(2.0 * 3.14159265358979323846 * ph);
+        if (w == 2) return frac < 0.5 ? 1.0 : -1.0;
+        if (w == 3) return frac < 0.5 ? (4.0 * frac - 1.0) : (3.0 - 4.0 * frac);
+        return 2.0 * frac - 1.0; // saw
+    };
     for (auto& v : voices) {
         if (!v.active) continue;
-        double phaseInc = v.freq / sampleRate;
+        if (v.nativeKind == 0) {
+            double phaseInc = v.freq / sampleRate;
+            for (int f = 0; f < frames && v.samplesLeft > 0; ++f) {
+                if (v.delaySamples > 0) { --v.delaySamples; continue; }
+                double env = voiceEnv(v, v.ageSamples, sampleRate);
+                // Release en los últimos 50 ms.
+                double releaseSecs = 0.05 * sampleRate;
+                if (v.samplesLeft < releaseSecs) env *= static_cast<double>(v.samplesLeft) / std::max(1.0, releaseSecs);
+                double osc = 0.0;
+                double frac = v.phase - std::floor(v.phase);
+                if (v.preset == 0) osc = std::sin(2.0 * 3.14159265358979323846 * v.phase);
+                else if (v.preset == 1) osc = 2.0 * frac - 1.0;
+                else osc = frac < 0.5 ? 1.0 : -1.0;
+                float s = static_cast<float>(osc * env * v.amp);
+                addSample(v.trackIdx, f, s * static_cast<float>(v.gainL), s * static_cast<float>(v.gainR));
+                v.phase += phaseInc;
+                if (v.phase >= 1.0) v.phase -= std::floor(v.phase);
+                ++v.ageSamples;
+                --v.samplesLeft;
+            }
+            if (v.samplesLeft <= 0) v.active = false;
+            continue;
+        }
+        // --- Instrumento nativo ---
+        const NativeSynthParams& P = (v.trackIdx >= 0 && v.trackIdx < static_cast<int>(blockSynth_.size()))
+                                         ? blockSynth_[static_cast<size_t>(v.trackIdx)]
+                                         : synthParams_[0];
+        const double gainLin = dbToGain(P.gainDb);
+        const double srD = static_cast<double>(sampleRate);
         for (int f = 0; f < frames && v.samplesLeft > 0; ++f) {
             if (v.delaySamples > 0) { --v.delaySamples; continue; }
-            double env = voiceEnv(v, v.ageSamples, sampleRate);
-            // Release en los últimos 50 ms.
-            double releaseSecs = 0.05 * sampleRate;
-            if (v.samplesLeft < releaseSecs) env *= static_cast<double>(v.samplesLeft) / std::max(1.0, releaseSecs);
-            double osc = 0.0;
-            double frac = v.phase - std::floor(v.phase);
-            if (v.preset == 0) osc = std::sin(2.0 * 3.14159265358979323846 * v.phase);
-            else if (v.preset == 1) osc = 2.0 * frac - 1.0;
-            else osc = frac < 0.5 ? 1.0 : -1.0;
-            float s = static_cast<float>(osc * env * v.amp);
-            addSample(v.trackIdx, f, s * static_cast<float>(v.gainL), s * static_cast<float>(v.gainR));
-            v.phase += phaseInc;
-            if (v.phase >= 1.0) v.phase -= std::floor(v.phase);
+            double ageSec = static_cast<double>(v.ageSamples) / srD;
+            double s = 0.0;
+            if (v.nativeKind == NS_DRUMS) {
+                double vel01 = std::min(1.0, v.amp * 2.0);
+                s = drumSample(static_cast<int>(std::lround(69.0 + 12.0 * std::log2(std::max(1.0, v.freq) / 440.0))),
+                               ageSec, vel01, P.drumDecay, P.drumTune, v.rngState);
+                s *= gainLin;
+            } else if (v.nativeKind == NS_SAMPLER) {
+                auto wit = samplerWav_.find(v.trackIdx);
+                if (wit != samplerWav_.end() && wit->second && wit->second->frames() > 0) {
+                    const WavData& w = *wit->second;
+                    double rootFreq = 440.0 * std::pow(2.0, (P.samplerRoot - 69.0) / 12.0);
+                    double rate = (v.freq / std::max(1.0, rootFreq)) * (static_cast<double>(w.sampleRate) / srD);
+                    int64_t idx = static_cast<int64_t>(std::floor(v.samplePos));
+                    if (idx >= w.frames()) {
+                        if (P.samplerLoop > 0.5 && w.frames() > 0) v.samplePos = std::fmod(v.samplePos, static_cast<double>(w.frames()));
+                        idx = static_cast<int64_t>(std::floor(v.samplePos));
+                    }
+                    if (idx >= 0 && idx < w.frames()) {
+                        double fr = v.samplePos - static_cast<double>(idx);
+                        auto smp = [&](int64_t fr2) {
+                            double acc = 0.0;
+                            for (int cch = 0; cch < w.channels; ++cch)
+                                acc += w.samples[static_cast<size_t>(fr2) * static_cast<size_t>(w.channels) + static_cast<size_t>(cch)];
+                            return acc / std::max(1, w.channels);
+                        };
+                        int64_t idx2 = std::min<int64_t>(w.frames() - 1, idx + 1);
+                        double raw = smp(idx) * (1.0 - fr) + smp(idx2) * fr;
+                        double coeff = 1.0 - std::exp(-2.0 * 3.14159265358979323846 * P.cutoffHz / srD);
+                        v.filtLo += coeff * (raw - v.filtLo);
+                        double attS = P.attackMs / 1000.0 * srD, relS = P.releaseMs / 1000.0 * srD;
+                        double env = 1.0;
+                        if (attS > 0 && v.ageSamples < attS) env *= static_cast<double>(v.ageSamples) / attS;
+                        if (relS > 0 && v.samplesLeft < relS) env *= static_cast<double>(v.samplesLeft) / relS;
+                        s = v.filtLo * env * gainLin * (v.amp * 2.0);
+                    }
+                    v.samplePos += rate;
+                }
+            } else if (v.nativeKind == NS_PIANO) {
+                double vel01 = std::min(1.0, v.amp * 2.0);
+                double acc = 0.0;
+                for (int k = 1; k <= 6; ++k) {
+                    double ph = v.phase * static_cast<double>(k);
+                    double ampK = std::pow(1.0 / static_cast<double>(k), 0.4 + 1.6 * (1.0 - P.pianoBright) * (1.2 - vel01 * 0.4));
+                    acc += std::sin(2.0 * 3.14159265358979323846 * ph) * ampK *
+                           std::exp(-ageSec * (0.45 + 0.35 * static_cast<double>(k)) / P.pianoDecay);
+                }
+                double coeff = 1.0 - std::exp(-2.0 * 3.14159265358979323846 * P.cutoffHz / srD);
+                v.filtLo += coeff * (acc - v.filtLo);
+                double relS = 0.08 * srD;
+                double env = 1.0;
+                if (v.samplesLeft < relS) env = static_cast<double>(v.samplesLeft) / std::max(1.0, relS);
+                s = v.filtLo * 0.45 * env * vel01 * gainLin;
+                v.phase += v.freq / srD;
+                if (v.phase >= 1.0) v.phase -= std::floor(v.phase);
+            } else {
+                // Sintetizadores (poly/mono/bass/sub)
+                if (P.glideMs > 0) {
+                    double c = 1.0 - std::exp(-1.0 / std::max(1.0, (P.glideMs / 1000.0) * srD));
+                    v.freqCur += (v.freq - v.freqCur) * c;
+                } else v.freqCur = v.freq;
+                double lfo = std::sin(2.0 * 3.14159265358979323846 * v.lfoPhase);
+                v.lfoPhase += P.lfoRateHz / srD;
+                if (v.lfoPhase >= 1.0) v.lfoPhase -= std::floor(v.lfoPhase);
+                double pitchF = std::pow(2.0, lfo * P.lfoToPitch / 12.0);
+                double attS = P.attackMs / 1000.0 * srD, decS = P.decayMs / 1000.0 * srD, relS = P.releaseMs / 1000.0 * srD;
+                double env;
+                if (v.ageSamples < attS) env = attS > 0 ? static_cast<double>(v.ageSamples) / attS : 1.0;
+                else if (v.ageSamples < attS + decS) {
+                    double tt = decS > 0 ? static_cast<double>(v.ageSamples - static_cast<int64_t>(attS)) / decS : 1.0;
+                    env = 1.0 - (1.0 - P.sustain) * tt;
+                } else env = P.sustain;
+                if (relS > 0 && v.samplesLeft < relS) env *= static_cast<double>(v.samplesLeft) / relS;
+                int uni = std::max(1, std::min(4, static_cast<int>(std::lround(P.unison))));
+                double f2rel = std::pow(2.0, P.osc2PitchSemi / 12.0 + P.osc2DetuneCents / 1200.0);
+                double acc = 0.0;
+                for (int u = 0; u < uni; ++u) {
+                    double detSemi = uni > 1 ? (static_cast<double>(u) - (uni - 1) / 2.0) * (P.detuneCents / 100.0) : 0.0;
+                    double ratio1 = std::pow(2.0, detSemi / 12.0) * pitchF;
+                    double o1 = waveOf(P.osc1Wave, v.phase * ratio1 + static_cast<double>(u) * 0.137);
+                    double o2 = waveOf(P.osc2Wave, v.phase2 * ratio1 * f2rel + static_cast<double>(u) * 0.211);
+                    acc += o1 * (1.0 - P.osc2Mix) + o2 * P.osc2Mix;
+                }
+                acc /= static_cast<double>(uni);
+                double fc = std::max(20.0, std::min(srD * 0.45, P.cutoffHz * std::pow(2.0, lfo * P.lfoToCutoff * 2.0)));
+                double F = 2.0 * std::sin(3.14159265358979323846 * fc / srD);
+                double damp = 2.0 - 1.9 * std::max(0.0, std::min(1.0, P.resonance));
+                double high = acc - v.filtLo - damp * v.filtBand;
+                v.filtLo += F * high;
+                v.filtBand += F * high;
+                s = v.filtLo * env * v.amp * gainLin;
+                v.phase += v.freqCur / srD;
+                if (v.phase >= 1.0) v.phase -= std::floor(v.phase);
+                v.phase2 += v.freqCur * f2rel / srD;
+                if (v.phase2 >= 1.0) v.phase2 -= std::floor(v.phase2);
+            }
+            addSample(v.trackIdx, f, static_cast<float>(s * v.gainL), static_cast<float>(s * v.gainR));
             ++v.ageSamples;
             --v.samplesLeft;
         }
@@ -574,7 +809,21 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
                         entry.proc->setParamNormalized(lane.paramId, v);
                     }
                 }
+                if (ti < chainSidechainSrc_.size()) {
+                    const auto& entries = trackChains[ti].entries();
+                    for (size_t ei = 0; ei < entries.size() && ei < chainSidechainSrc_[ti].size(); ++ei) {
+                        int srcIdx = chainSidechainSrc_[ti][ei];
+                        if (srcIdx >= 0 && entries[ei].proc && srcIdx < static_cast<int>(sidechainCache_.size())) {
+                            const float* srcBuf = sidechainCache_[static_cast<size_t>(srcIdx)].empty()
+                                                      ? nullptr
+                                                      : sidechainCache_[static_cast<size_t>(srcIdx)].data();
+                            entries[ei].proc->setSidechainBuffer(srcBuf, frames);
+                        }
+                    }
+                }
                 trackChains[ti].process(buf, frames, 2);
+                if (ti < sidechainCache_.size())
+                    sidechainCache_[ti].assign(buf, buf + trackNeed);
                 float pk = 0.0f;
                 for (size_t s = 0; s < trackNeed; ++s) pk = std::max(pk, std::fabs(buf[s]));
                 if (trackPeaks_ && ti < trackPeakCount_) trackPeaks_[ti].store(pk, std::memory_order_relaxed);

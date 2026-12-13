@@ -17,6 +17,7 @@ add_library(dawlib STATIC
     src/audio/Wasapi.cpp
     src/audio/Analysis.cpp
     src/audio/Effects.cpp
+    src/audio/NativeInstruments.cpp
     src/audio/Pdc.cpp
     src/audio/Loudness.cpp
     src/audio/Mp3.cpp

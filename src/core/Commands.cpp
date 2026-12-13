@@ -618,6 +618,12 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"path", "string", true, "Ruta del .clap"}}),
         S("instrument.set_synth", "Asigna el sintetizador interno (preset sine|saw|square).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"preset", "string", true, "sine|saw|square"}}),
+        S("instruments.list", "Catalogo de instrumentos nativos DAWAI (params y presets).", "read", false, false, {}),
+        S("instrument.set_native", "Asigna un instrumento nativo DAWAI (preset opcional; sampler pide sourcePath).", "file", false, true,
+          {P{"trackId", "integer", true, ""}, P{"instrumentId", "string", true, ""},
+           P{"preset", "string", false, ""}, P{"sourcePath", "string", false, "solo dawai.sampler"}}),
+        S("instrument.set_params", "Fija parametros de un instrumento nativo por nombre (objeto nombre->valor).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"params", "object", true, ""}}),
         S("instrument.get_params", "Parámetros estables del instrumento (CLAP) o presets (interno).", "read", false, false,
           {P{"trackId", "integer", true, ""}}),
         S("instrument.set_param", "Fija un parámetro CLAP por id estable (se persiste en el proyecto).", "edit", false, true,
@@ -1746,8 +1752,9 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         }
         if (target == "fxParam") {
             if (effId == 0) {
-                if (!t->instrument || !(t->instrument->kind.rfind("vst3:", 0) == 0 || t->instrument->kind.rfind("clap:", 0) == 0))
-                    return errOut("CONFLICT", "fxParam de instrumento requiere instrumento plugin VST3/CLAP", "effectId");
+                if (!t->instrument || !(t->instrument->kind.rfind("vst3:", 0) == 0 || t->instrument->kind.rfind("clap:", 0) == 0 ||
+                                        t->instrument->kind.rfind("dawai.", 0) == 0))
+                    return errOut("CONFLICT", "fxParam de instrumento requiere instrumento VST3/CLAP/nativo", "effectId");
             } else {
                 bool exists = false;
                 for (const auto& e : t->effects) if (e.id == effId) exists = true;
@@ -2545,8 +2552,35 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (!hasPluginScan_) return errOut("INVALID_OPERATION", "aún no se ha ejecutado plugin.scan en esta sesión");
         return okOut(lastPluginScan_);
     }
+    if (name == "instruments.list") {
+        Value arr = Value::array();
+        for (const auto& def : audio::nativeCatalog()) {
+            Value j = Value::object();
+            j.set("id", Value::str(def.id));
+            j.set("name", Value::str(def.name));
+            j.set("category", Value::str(def.category));
+            j.set("native", Value::boolean(def.tag != audio::NS_NONE));
+            Value ps = Value::array();
+            for (const auto& pd : def.params) {
+                Value pj = Value::object();
+                pj.set("id", Value::integer(pd.id));
+                pj.set("name", Value::str(pd.name));
+                pj.set("min", Value::number(pd.minV));
+                pj.set("max", Value::number(pd.maxV));
+                pj.set("default", Value::number(pd.defV));
+                ps.push(std::move(pj));
+            }
+            j.set("params", std::move(ps));
+            Value prs = Value::array();
+            for (const auto& pr : def.presets) prs.push(Value::str(pr.name));
+            j.set("presets", std::move(prs));
+            arr.push(std::move(j));
+        }
+        return okOut(arr);
+    }
     if (name == "instrument.set_clap" || name == "instrument.set_vst3" || name == "instrument.set_synth" ||
-        name == "instrument.get_params" || name == "instrument.set_param") {
+        name == "instrument.get_params" || name == "instrument.set_param" ||
+        name == "instrument.set_native" || name == "instrument.set_params") {
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         Track* t = nullptr;
@@ -2564,6 +2598,80 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             j.set("trackId", Value::integer(tid));
             j.set("kind", Value::str(ref.kind));
             j.set("preset", Value::str(preset));
+            return okOut(std::move(j));
+        }
+        if (name == "instrument.set_native") {
+            if (t->kind != TrackKind::Midi)
+                return errOut("CONFLICT", "un instrumento requiere una pista MIDI", "trackId");
+            std::string iid;
+            if (auto e = reqStr(params, "instrumentId", iid)) return errOut(*e);
+            const audio::NativeInstrumentDef* def = audio::findNativeInstrument(iid);
+            if (!def || def->tag == audio::NS_NONE)
+                return errOut("NOT_FOUND", "instrumento nativo no encontrado (builtin.synth va con instrument.set_synth)", "instrumentId");
+            std::string presetName;
+            optStr(params, "preset", presetName);
+            const audio::NativePresetDef* presetDef = nullptr;
+            if (!presetName.empty()) {
+                for (const auto& pr : def->presets)
+                    if (pr.name == presetName) presetDef = &pr;
+                if (!presetDef) return errOut("NOT_FOUND", "preset no encontrado: " + presetName, "preset");
+            } else if (!def->presets.empty()) {
+                presetDef = &def->presets[0];
+                presetName = presetDef->name;
+            }
+            InstrumentRef ref;
+            if (def->tag == audio::NS_SAMPLER) {
+                std::string src;
+                if (auto e = reqStr(params, "sourcePath", src)) return errOut(*e);
+                std::string canon;
+                if (!pathAllowed(src, canon))
+                    return errOut("PERMISSION_DENIED", "sourcePath fuera de los directorios permitidos: " + src, "sourcePath");
+                audio::WavData wav;
+                std::string werr;
+                if (!audio::readWav(canon, wav, werr)) return errOut("IO_ERROR", werr, "sourcePath");
+                ref.kind = "dawai.sampler:" + src;
+            } else {
+                ref.kind = iid;
+            }
+            ref.preset = presetName;
+            if (presetDef) ref.params = presetDef->values;
+            t->instrument = ref;
+            Value j = Value::object();
+            j.set("trackId", Value::integer(tid));
+            j.set("instrumentId", Value::str(iid));
+            j.set("kind", Value::str(ref.kind));
+            j.set("preset", Value::str(presetName));
+            return okOut(std::move(j));
+        }
+        if (name == "instrument.set_params") {
+            if (!t->instrument || t->instrument->kind.rfind("dawai.", 0) != 0)
+                return errOut("CONFLICT", "instrument.set_params requiere un instrumento nativo DAWAI", "trackId");
+            const audio::NativeInstrumentDef* def = audio::findNativeInstrument(audio::nativeIdOfKind(t->instrument->kind));
+            if (!def) return errOut("CONFLICT", "instrumento nativo desconocido", "trackId");
+            const Value* prm = params.find("params");
+            if (!prm || !prm->isObject()) return errOut("VALIDATION_INVALID_TYPE", "params (objeto) requerido", "params");
+            std::vector<std::pair<uint32_t, double>> updates;
+            for (const auto& kv : prm->asObject()) {
+                const audio::NativeParamDef* pd = nullptr;
+                for (const auto& cand : def->params)
+                    if (std::string(cand.name) == kv.first) pd = &cand;
+                if (!pd) return errOut("VALIDATION_OUT_OF_RANGE", "parametro desconocido: " + kv.first, kv.first);
+                if (!kv.second.isNumber()) return errOut("VALIDATION_INVALID_TYPE", "valor numerico requerido para " + kv.first, kv.first);
+                double v = kv.second.asDouble();
+                if (!(v >= pd->minV && v <= pd->maxV))
+                    return errOut("VALIDATION_OUT_OF_RANGE", "valor fuera de rango para " + kv.first, kv.first);
+                updates.push_back({pd->id, v});
+            }
+            for (const auto& up : updates) {
+                bool replaced = false;
+                for (auto& kv : t->instrument->params)
+                    if (kv.first == up.first) { kv.second = up.second; replaced = true; }
+                if (!replaced) t->instrument->params.push_back(up);
+            }
+            Value j = Value::object();
+            j.set("trackId", Value::integer(tid));
+            j.set("instrumentId", Value::str(def->id));
+            j.set("paramsApplied", Value::integer(static_cast<int64_t>(updates.size())));
             return okOut(std::move(j));
         }
         if (!t->instrument) {
@@ -2622,6 +2730,31 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         std::string cpath = clapPathOf(*t);
         std::string vpath = vst3PathOf(*t);
         if (name == "instrument.get_params") {
+            if (t->instrument && t->instrument->kind.rfind("dawai.", 0) == 0) {
+                const audio::NativeInstrumentDef* def = audio::findNativeInstrument(audio::nativeIdOfKind(t->instrument->kind));
+                if (!def) return errOut("CONFLICT", "instrumento nativo desconocido", "trackId");
+                audio::NativeSynthParams resolved = audio::resolveNativeParams(*t->instrument, *def);
+                Value j = Value::object();
+                j.set("instrumentId", Value::str(def->id));
+                j.set("kind", Value::str(t->instrument->kind));
+                j.set("preset", Value::str(t->instrument->preset));
+                Value ps = Value::array();
+                for (const auto& pd : def->params) {
+                    Value pj = Value::object();
+                    pj.set("id", Value::integer(pd.id));
+                    pj.set("name", Value::str(pd.name));
+                    pj.set("value", Value::number(audio::nativeParamValue(resolved, pd.id)));
+                    pj.set("min", Value::number(pd.minV));
+                    pj.set("max", Value::number(pd.maxV));
+                    pj.set("default", Value::number(pd.defV));
+                    ps.push(std::move(pj));
+                }
+                j.set("params", std::move(ps));
+                Value prs = Value::array();
+                for (const auto& pr : def->presets) prs.push(Value::str(pr.name));
+                j.set("presets", std::move(prs));
+                return okOut(std::move(j));
+            }
             if (!vpath.empty()) {
                 daw::plugins::PluginInfo info;
                 std::string serr;
@@ -2812,7 +2945,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (kind == "vst3" || kind == "clap")
                 return errOut("VALIDATION_OUT_OF_RANGE", "usa effects.add_plugin para efectos de plugin", "kind");
             if (!isKnownEffectKind(kind))
-                return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser eq|compressor|delay", "kind");
+                return errOut("VALIDATION_OUT_OF_RANGE", "kind de efecto interno no soportado: " + kind, "kind");
             bool enabled = true;
             if (auto e = optBool(params, "enabled", enabled)) return errOut(*e);
             EffectDef def;
