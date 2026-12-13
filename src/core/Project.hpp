@@ -12,7 +12,7 @@ namespace daw::core {
 using Id = int64_t;
 inline constexpr Id kInvalidId = 0;
 inline constexpr int64_t kPpq = 960;
-inline constexpr int kFormatVersion = 6; // v1..v5 se migran al cargar (masterGainDb ausente = 0)
+inline constexpr int kFormatVersion = 7; // v1..v6 se migran al cargar (probability/fades ausentes = 100/0)
 
 struct Error {
     std::string code;
@@ -36,6 +36,7 @@ struct MidiNote {
     int64_t lengthTicks = 1;   // > 0
     int velocity = 100;        // 1..127
     int channel = 0;           // 0..15
+    int probability = 100;     // 0..100: % de reproduccion (determinista por id)
 };
 
 struct MidiClip {
@@ -54,6 +55,8 @@ struct AudioClip {
     int64_t lengthTicks = 1;
     std::string sourcePath;
     int64_t offsetTicks = 0;
+    int64_t fadeInTicks = 0;   // rampa de entrada (0 = sin fade)
+    int64_t fadeOutTicks = 0;  // rampa de salida
     int64_t endTick() const { return startTick + lengthTicks; }
 };
 

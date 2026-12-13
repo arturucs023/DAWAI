@@ -233,6 +233,11 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
         }
         for (const auto& clip : t.midiClips) {
             for (const auto& n : clip.notes) {
+                // Probabilidad de reproduccion: determinista por id de nota (hash).
+                if (n.probability < 100) {
+                    uint32_t h = static_cast<uint32_t>(n.id) * 2654435761u;
+                    if (static_cast<int>(h % 100u) >= n.probability) continue;
+                }
                 NoteEvent ev;
                 ev.startSample = ticksToSamples(proj, clip.startTick + n.startTick, sr);
                 ev.endSample = ticksToSamples(proj, clip.startTick + n.startTick + n.lengthTicks, sr);
@@ -261,6 +266,8 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
             seg.startSample = ticksToSamples(proj, clip.startTick, sr);
             seg.offsetSample = ticksToSamples(proj, clip.offsetTicks, sr);
             seg.lengthSamples = ticksToSamples(proj, clip.lengthTicks, sr);
+            seg.fadeInSamples = ticksToSamples(proj, clip.fadeInTicks, sr);
+            seg.fadeOutSamples = ticksToSamples(proj, clip.fadeOutTicks, sr);
             seg.wav = wav;
             audioSegs.push_back(std::move(seg));
         }
@@ -524,6 +531,15 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             float lIn = static_cast<float>(sampleAt(srcFrame, 0) * (1.0 - frac) + sampleAt(srcFrame + 1, 0) * frac);
             float rIn = static_cast<float>(sampleAt(srcFrame, 1) * (1.0 - frac) + sampleAt(srcFrame + 1, 1) * frac);
             if (w.channels == 1) rIn = lIn;
+            if (seg.fadeInSamples > 0 || seg.fadeOutSamples > 0) {
+                double fg = 1.0;
+                if (seg.fadeInSamples > 0 && rel < seg.fadeInSamples)
+                    fg *= static_cast<double>(rel) / static_cast<double>(seg.fadeInSamples);
+                if (seg.fadeOutSamples > 0 && rel > seg.lengthSamples - seg.fadeOutSamples)
+                    fg *= static_cast<double>(seg.lengthSamples - rel) / static_cast<double>(seg.fadeOutSamples);
+                lIn = static_cast<float>(lIn * fg);
+                rIn = static_cast<float>(rIn * fg);
+            }
             addSample(seg.trackIdx, static_cast<int>(sAbs - startSampleAbs), lIn, rIn);
         }
     }

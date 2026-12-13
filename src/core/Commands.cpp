@@ -453,11 +453,12 @@ std::vector<CommandSpec> buildSpecs() {
         S("midi.add_note", "Añade una nota (debe caber en el clip).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"pitch", "integer", true, "0..127"},
            P{"startTick", "integer", true, "relativo al clip"}, P{"lengthTicks", "integer", true, ">0"},
-           P{"velocity", "integer", false, "1..127 def 100"}, P{"channel", "integer", false, "0..15"}}),
+           P{"velocity", "integer", false, "1..127 def 100"}, P{"channel", "integer", false, "0..15"},
+           P{"probability", "integer", false, "0..100 def 100"}}),
         S("midi.update_note", "Modifica una nota.", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"noteId", "integer", true, ""},
            P{"pitch", "integer", false, ""}, P{"startTick", "integer", false, ""}, P{"lengthTicks", "integer", false, ""},
-           P{"velocity", "integer", false, ""}, P{"channel", "integer", false, ""}}),
+           P{"velocity", "integer", false, ""}, P{"channel", "integer", false, ""}, P{"probability", "integer", false, ""}}),
         S("midi.delete_note", "Elimina una nota (requiere permiso delete).", "delete", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"noteId", "integer", true, ""}}),
         S("midi.clear_clip", "Vacía un clip MIDI (destructivo).", "delete", true, true,
@@ -582,6 +583,9 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
            P{"gridTicks", "integer", true, ">0"}, P{"swingPercent", "integer", true, "0..75"}}),
         S("clip.list", "Lista clips (MIDI y audio) de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("clip.set_fades", "Fades de entrada/salida de un clip de audio (ticks).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "audio"},
+           P{"fadeInTicks", "integer", false, ">=0"}, P{"fadeOutTicks", "integer", false, ">=0"}}),
         S("clip.resize", "Cambia la longitud de un clip (recorte no destructivo).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"},
            P{"newLengthTicks", "integer", true, ">=240"}}),
@@ -1274,6 +1278,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 nj.set("lengthTicks", Value::integer(n.lengthTicks));
                 nj.set("velocity", Value::integer(n.velocity));
                 nj.set("channel", Value::integer(n.channel));
+                nj.set("probability", Value::integer(n.probability));
                 notes.push(std::move(nj));
             }
             cj.set("notes", std::move(notes));
@@ -1321,12 +1326,13 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return errOut("NOT_FOUND", "nota no encontrada", "noteId");
         }
         if (name == "midi.add_note") {
-            int64_t pitch = 0, start = 0, len = 0, vel = 100, chn = 0;
+            int64_t pitch = 0, start = 0, len = 0, vel = 100, chn = 0, prob = 100;
             if (auto e = reqInt(params, "pitch", pitch, *spec)) return errOut(*e);
             if (auto e = reqInt(params, "startTick", start, *spec)) return errOut(*e);
             if (auto e = reqInt(params, "lengthTicks", len, *spec)) return errOut(*e);
             if (auto e = optInt(params, "velocity", vel)) return errOut(*e);
             if (auto e = optInt(params, "channel", chn)) return errOut(*e);
+            if (auto e = optInt(params, "probability", prob)) return errOut(*e);
             MidiNote n;
             n.id = p.allocId();
             n.pitch = static_cast<int>(pitch);
@@ -1334,6 +1340,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             n.lengthTicks = len;
             n.velocity = static_cast<int>(vel);
             n.channel = static_cast<int>(chn);
+            n.probability = static_cast<int>(prob);
             if (auto v = validate(n, c->lengthTicks)) return errOut(*v);
             c->notes.push_back(n);
             return okOut(clipJson(*c));
@@ -1351,6 +1358,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (params.has("lengthTicks")) { if (auto e = optInt(params, "lengthTicks", v)) return errOut(*e); found->lengthTicks = v; }
             if (params.has("velocity")) { if (auto e = optInt(params, "velocity", v)) return errOut(*e); found->velocity = static_cast<int>(v); }
             if (params.has("channel")) { if (auto e = optInt(params, "channel", v)) return errOut(*e); found->channel = static_cast<int>(v); }
+            if (params.has("probability")) { if (auto e = optInt(params, "probability", v)) return errOut(*e); found->probability = static_cast<int>(v); }
             if (auto ve = validate(*found, c->lengthTicks)) return errOut(*ve);
             return okOut(clipJson(*c));
         }
@@ -1397,6 +1405,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             cj.set("lengthTicks", Value::integer(c.lengthTicks));
             cj.set("sourcePath", Value::str(c.sourcePath));
             cj.set("offsetTicks", Value::integer(c.offsetTicks));
+            cj.set("fadeInTicks", Value::integer(c.fadeInTicks));
+            cj.set("fadeOutTicks", Value::integer(c.fadeOutTicks));
             return cj;
         };
         if (name == "audio.list_clips") {
@@ -2101,7 +2111,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         return okOut(std::move(j));
     }
     if (name == "clip.list" || name == "clip.move" || name == "clip.duplicate" ||
-        name == "clip.split" || name == "clip.delete" || name == "clip.waveform" || name == "clip.resize") {
+        name == "clip.split" || name == "clip.delete" || name == "clip.waveform" || name == "clip.resize" ||
+        name == "clip.set_fades") {
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         Track* t = nullptr;
@@ -2209,6 +2220,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 c->startTick = ns;
                 Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
             }
+            if (name == "clip.set_fades")
+                return errOut("CONFLICT", "los fades solo aplican a clips de audio", "kind");
             if (name == "clip.resize") {
                 int64_t nl = 0;
                 if (auto e = reqInt(params, "newLengthTicks", nl, *spec)) return errOut(*e);
@@ -2269,6 +2282,20 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 if (ns < 0) return errOut("VALIDATION_OUT_OF_RANGE", "newStartTick negativo", "newStartTick");
                 c->startTick = ns;
                 Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
+            }
+            if (name == "clip.set_fades") {
+                int64_t fi = c->fadeInTicks, fo = c->fadeOutTicks;
+                if (auto e = optInt(params, "fadeInTicks", fi)) return errOut(*e);
+                if (auto e = optInt(params, "fadeOutTicks", fo)) return errOut(*e);
+                if (fi < 0 || fo < 0 || fi + fo > c->lengthTicks)
+                    return errOut("VALIDATION_OUT_OF_RANGE", "fades fuera de rango para la longitud del clip", "fadeInTicks");
+                c->fadeInTicks = fi;
+                c->fadeOutTicks = fo;
+                Value j = Value::object();
+                j.set("id", Value::integer(c->id));
+                j.set("fadeInTicks", Value::integer(fi));
+                j.set("fadeOutTicks", Value::integer(fo));
+                return okOut(std::move(j));
             }
             if (name == "clip.resize") {
                 int64_t nl = 0;

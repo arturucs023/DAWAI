@@ -387,6 +387,17 @@ static void testAudioClip() {
                          ",\"kind\":\"audio\",\"newLengthTicks\":960}");
     CHECK(rszA.ok && rszA.result.find("lengthTicks")->asInt() == 960, "clip.resize audio ok");
 
+    // Fades reales: rampa completa de entrada reduce el RMS (~x0.58 teorico)
+    auto rrFade0 = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "fade0.wav").string() + "\"}");
+    double rmsNoFade = rrFade0.result.find("stats")->find("rms")->asDouble();
+    auto fades = exec(d, "clip.set_fades",
+                      "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                          ",\"kind\":\"audio\",\"fadeInTicks\":960,\"fadeOutTicks\":0}");
+    CHECK(fades.ok && fades.result.find("fadeInTicks")->asInt() == 960, "clip.set_fades ok");
+    auto rrFade1 = exec(d, "render.offline", "{\"outputPath\":\"" + (g_tmp / "fade1.wav").string() + "\"}");
+    double rmsFade = rrFade1.result.find("stats")->find("rms")->asDouble();
+    CHECK(rrFade1.ok && rmsNoFade > 0 && rmsFade < rmsNoFade * 0.75, "fade-in completo reduce el RMS real");
+
     // Archivo inexistente -> IO_ERROR honesto
     ac = exec(d, "audio.create_clip",
               "{\"trackId\":" + std::to_string(tid) + ",\"sourcePath\":\"" + (g_tmp / "nope.wav").string() + "\"}");
@@ -771,6 +782,32 @@ static void testMidiProcessingAndClips() {
                         ",\"kind\":\"midi\"}",
                     true);
     CHECK(del.ok, "clip.delete ok");
+
+    // Probabilidad de reproduccion: 0 = nunca suena, 100 = siempre (determinista)
+    {
+        Dispatcher dp;
+        dp.allowDir(g_tmp.string());
+        auto tp3 = exec(dp, "track.create", R"({"kind":"midi","name":"Prob"})");
+        int64_t tid3 = trackIdOf(tp3);
+        auto cp3 = exec(dp, "midi.create_clip",
+                        "{\"trackId\":" + std::to_string(tid3) + ",\"lengthTicks\":960}");
+        int64_t cid3 = clipIdOf(cp3);
+        auto an = exec(dp, "midi.add_note",
+                       "{\"trackId\":" + std::to_string(tid3) + ",\"clipId\":" + std::to_string(cid3) +
+                           ",\"pitch\":69,\"startTick\":0,\"lengthTicks\":960,\"velocity\":127,\"probability\":0}");
+        CHECK(an.ok, "add_note con probability 0 aceptada");
+        auto rp = exec(dp, "render.offline", "{\"outputPath\":\"" + (g_tmp / "prob0.wav").string() + "\"}");
+        CHECK(rp.ok && rp.result.find("stats")->find("peak")->asDouble() == 0.0, "probability 0 -> silencio total");
+        auto gc3 = exec(dp, "midi.get_clip",
+                        "{\"trackId\":" + std::to_string(tid3) + ",\"clipId\":" + std::to_string(cid3) + "}");
+        int64_t nid3 = gc3.result.find("notes")->asArray()[0].find("id")->asInt();
+        auto up = exec(dp, "midi.update_note",
+                       "{\"trackId\":" + std::to_string(tid3) + ",\"clipId\":" + std::to_string(cid3) +
+                           ",\"noteId\":" + std::to_string(nid3) + ",\"probability\":100}");
+        CHECK(up.ok, "update_note probability 100");
+        auto rp2 = exec(dp, "render.offline", "{\"outputPath\":\"" + (g_tmp / "prob100.wav").string() + "\"}");
+        CHECK(rp2.ok && rp2.result.find("stats")->find("peak")->asDouble() > 0.05, "probability 100 -> suena");
+    }
 }
 
 static void testStemsAndAnalysis() {
@@ -820,8 +857,8 @@ static void testStemsAndAnalysis() {
     CHECK(sv.ok, "guardado tras migración ok");
     std::ifstream in(v2);
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(content.find("\"formatVersion\": 6") != std::string::npos || content.find("\"formatVersion\":6") != std::string::npos,
-          "el archivo guardado es formatVersion 6 (migra v1..v5)");
+    CHECK(content.find("\"formatVersion\": 7") != std::string::npos || content.find("\"formatVersion\":7") != std::string::npos,
+          "el archivo guardado es formatVersion 7 (migra v1..v6)");
     CHECK(content.find("automationLanes") != std::string::npos, "el v2 incluye automationLanes");
 }
 

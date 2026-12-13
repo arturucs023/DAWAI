@@ -84,6 +84,7 @@ struct BlockRenderer {
     struct AudioSeg {
         int trackIdx = -1;
         int64_t startSample = 0, offsetSample = 0, lengthSamples = 0;
+        int64_t fadeInSamples = 0, fadeOutSamples = 0;
         std::shared_ptr<const WavData> wav;
     };
     std::vector<AudioSeg> audioSegs;

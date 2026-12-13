@@ -148,6 +148,7 @@ std::optional<Error> validate(const MidiNote& n, int64_t clipLengthTicks) {
     if (n.pitch < 0 || n.pitch > 127) return validationError("VALIDATION_OUT_OF_RANGE", "pitch fuera de 0..127", "pitch");
     if (n.velocity < 1 || n.velocity > 127) return validationError("VALIDATION_OUT_OF_RANGE", "velocity fuera de 1..127", "velocity");
     if (n.channel < 0 || n.channel > 15) return validationError("VALIDATION_OUT_OF_RANGE", "channel fuera de 0..15", "channel");
+    if (n.probability < 0 || n.probability > 100) return validationError("VALIDATION_OUT_OF_RANGE", "probability fuera de 0..100", "probability");
     if (n.startTick < 0) return validationError("VALIDATION_OUT_OF_RANGE", "startTick negativo", "startTick");
     if (n.lengthTicks <= 0) return validationError("VALIDATION_OUT_OF_RANGE", "lengthTicks debe ser > 0", "lengthTicks");
     if (n.startTick + n.lengthTicks > clipLengthTicks)
@@ -182,6 +183,8 @@ std::optional<Error> validate(const Project& p) {
         for (const auto& c : t.audioClips) {
             if (c.lengthTicks <= 0 || c.startTick < 0 || c.offsetTicks < 0 || c.sourcePath.empty())
                 return validationError("VALIDATION_OUT_OF_RANGE", "clip de audio inválido", "sourcePath");
+            if (c.fadeInTicks < 0 || c.fadeOutTicks < 0 || c.fadeInTicks + c.fadeOutTicks > c.lengthTicks)
+                return validationError("VALIDATION_OUT_OF_RANGE", "fades de audio inválidos", "fadeInTicks");
         }
         for (const auto& s : t.sends) {
             if (!(s.gainDb >= -60.0 && s.gainDb <= 12.0))
@@ -333,6 +336,7 @@ Value trackToJson(const Track& t) {
             nj.set("lengthTicks", Value::integer(n.lengthTicks));
             nj.set("velocity", Value::integer(n.velocity));
             nj.set("channel", Value::integer(n.channel));
+            nj.set("probability", Value::integer(n.probability));
             notes.push(std::move(nj));
         }
         cj.set("notes", std::move(notes));
@@ -348,6 +352,8 @@ Value trackToJson(const Track& t) {
         cj.set("lengthTicks", Value::integer(c.lengthTicks));
         cj.set("sourcePath", Value::str(c.sourcePath));
         cj.set("offsetTicks", Value::integer(c.offsetTicks));
+        cj.set("fadeInTicks", Value::integer(c.fadeInTicks));
+        cj.set("fadeOutTicks", Value::integer(c.fadeOutTicks));
         acs.push(std::move(cj));
     }
     j.set("audioClips", std::move(acs));
@@ -500,12 +506,13 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
         const Value* notes = cj.find("notes");
         if (!notes || !notes->isArray()) { err = validationError("VALIDATION_MISSING_FIELD", "falta notes", "notes"); return false; }
         for (const auto& nj : notes->asArray()) {
-            if (!checkKeys(nj, {"id","pitch","startTick","lengthTicks","velocity","channel"}, err, "note")) return false;
-            MidiNote n; int64_t nid = 0, pitch = 0, vel = 100, ch = 0;
+            if (!checkKeys(nj, {"id","pitch","startTick","lengthTicks","velocity","channel","probability"}, err, "note")) return false;
+            MidiNote n; int64_t nid = 0, pitch = 0, vel = 100, ch = 0, prob = 100;
             if (!reqInt(nj, "id", nid, err) || !reqInt(nj, "pitch", pitch, err) ||
                 !reqInt(nj, "startTick", n.startTick, err) || !reqInt(nj, "lengthTicks", n.lengthTicks, err)) return false;
-            if (!optInt(nj, "velocity", vel, err) || !optInt(nj, "channel", ch, err)) return false;
+            if (!optInt(nj, "velocity", vel, err) || !optInt(nj, "channel", ch, err) || !optInt(nj, "probability", prob, err)) return false;
             n.id = nid; n.pitch = static_cast<int>(pitch); n.velocity = static_cast<int>(vel); n.channel = static_cast<int>(ch);
+            n.probability = static_cast<int>(prob);
             c.notes.push_back(n);
         }
         out.midiClips.push_back(std::move(c));
@@ -513,7 +520,7 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
     const Value* acs = tj.find("audioClips");
     if (!acs || !acs->isArray()) { err = validationError("VALIDATION_MISSING_FIELD", "falta audioClips", "audioClips"); return false; }
     for (const auto& cj : acs->asArray()) {
-        if (!checkKeys(cj, {"id","name","startTick","lengthTicks","sourcePath","offsetTicks"}, err, "audioClip")) return false;
+        if (!checkKeys(cj, {"id","name","startTick","lengthTicks","sourcePath","offsetTicks","fadeInTicks","fadeOutTicks"}, err, "audioClip")) return false;
         AudioClip c; int64_t cid = 0;
         if (!reqInt(cj, "id", cid, err) || !reqStr(cj, "name", c.name, err) ||
             !reqInt(cj, "startTick", c.startTick, err) || !reqInt(cj, "lengthTicks", c.lengthTicks, err) ||
@@ -522,6 +529,8 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
         int64_t off = 0;
         if (!optInt(cj, "offsetTicks", off, err)) return false;
         c.offsetTicks = off;
+        if (!optInt(cj, "fadeInTicks", c.fadeInTicks, err)) return false;
+        if (!optInt(cj, "fadeOutTicks", c.fadeOutTicks, err)) return false;
         out.audioClips.push_back(std::move(c));
     }
     (void)p;
