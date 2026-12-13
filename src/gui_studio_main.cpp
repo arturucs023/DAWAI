@@ -43,6 +43,20 @@ static int g_view = 0; // 0 Session 1 Arrangement 2 Piano 3 Mixer 4 Learn
 static const char* kViews[] = {"SESSION", "ARRANGEMENT", "PIANO ROLL", "MIXER", "RACK", "AUTOMATION", "LIBRARY", "AI PRODUCER", "LEARN"};
 static int64_t g_selTrack = 0, g_selClip = 0, g_selNote = 0;
 static int g_browserCat = 0; // 0 instruments 1 drums 2 fx 3 samples 4 favorites
+static bool g_showSettings = false;
+static int g_deviceIdx = -1;
+static std::vector<std::string> g_devices;
+static int g_rackSteps = 16;
+static int g_autoSelLane = -1;
+static std::vector<json::Value> g_autoLanes;
+static std::vector<json::Value> g_libraries;
+static std::vector<json::Value> g_collections;
+static std::string g_aiInput;
+static bool g_aiFocus = false;
+static std::vector<std::string> g_aiLog;
+static int g_keyH = 12;
+static int g_pianoTool = 0; // 0 draw 1 erase
+static std::vector<json::Value> g_fxList;
 static int64_t g_rollScrollTick = 0;
 static double g_zoom = 0.5; // ticks por pixel en Arrangement
 static bool g_searchFocus = false;
@@ -94,6 +108,11 @@ struct Cl {
     bool audio = false;
     std::string name;
 };
+struct Mini { int64_t start = 0, len = 0; int pitch = 60; };
+static std::map<int64_t, std::vector<float>> g_clipPeaks;
+static std::map<int64_t, std::vector<Mini>> g_clipMinis;
+struct UiMarker { int64_t id = 0, tick = 0; std::string name; };
+static std::vector<UiMarker> g_markers;
 struct Nt { int64_t id = 0, start = 0, len = 0; int pitch = 60, vel = 100; };
 struct BItem {
     std::string kind, id, label, sub, path;
@@ -245,10 +264,61 @@ static void refreshBrowser() {
     if (les.ok && les.result.isArray()) g_lessons = les.result.asArray();
     if (g_browserSel >= static_cast<int>(g_browser.size())) g_browserSel = -1;
 }
+static void refreshClipContent() {
+    g_clipPeaks.clear();
+    g_clipMinis.clear();
+    int budget = 120;
+    for (const auto& c : g_clips) {
+        if (budget-- <= 0) break;
+        if (c.audio) {
+            auto p = obj();
+            p.set("trackId", json::Value::integer(c.trackId));
+            p.set("clipId", json::Value::integer(c.id));
+            p.set("buckets", json::Value::integer(48));
+            auto r = ex("clip.waveform", p);
+            if (r.ok && r.result.find("peaks") && r.result.find("peaks")->isArray()) {
+                std::vector<float> v;
+                for (const auto& x : r.result.find("peaks")->asArray())
+                    v.push_back(static_cast<float>(x.asDouble()));
+                g_clipPeaks[c.id] = std::move(v);
+            }
+        } else {
+            auto p = obj();
+            p.set("trackId", json::Value::integer(c.trackId));
+            p.set("clipId", json::Value::integer(c.id));
+            auto r = ex("midi.get_clip", p);
+            if (r.ok && r.result.find("notes") && r.result.find("notes")->isArray()) {
+                std::vector<Mini> v;
+                int n = 0;
+                for (const auto& x : r.result.find("notes")->asArray()) {
+                    if (++n > 300) break;
+                    Mini m;
+                    m.start = iOf(x.find("startTick"));
+                    m.len = iOf(x.find("lengthTicks"));
+                    m.pitch = static_cast<int>(iOf(x.find("pitch"), 60));
+                    v.push_back(m);
+                }
+                g_clipMinis[c.id] = std::move(v);
+            }
+        }
+    }
+    g_markers.clear();
+    auto mr = ex("marker.list");
+    if (mr.ok && mr.result.isArray()) {
+        for (const auto& m : mr.result.asArray()) {
+            UiMarker mk;
+            mk.id = iOf(m.find("id"));
+            mk.tick = iOf(m.find("tick"));
+            mk.name = sOf(m.find("name"), "M");
+            g_markers.push_back(std::move(mk));
+        }
+    }
+}
 static void refreshAll() {
     refreshTracks();
     refreshClips();
     if (g_selClip) refreshNotes();
+    refreshClipContent();
     InvalidateRect(g_main, nullptr, FALSE);
 }
 
@@ -301,11 +371,11 @@ static void text(HDC h, int x, int y, const std::string& s, COLORREF c, HFONT f 
     SelectObject(h, of);
 }
 static RECT buttonRect(int idx) {
-    // 0 play, 1 stop, 2 rec, 3 test, 4 render, 5 save, 6 load, 7 theme, 8 tempo-, 9 tempo+
-    int xs[] = {158, 206, 254, 316, 430, 530, 618, 706, 0, 0};
-    int ws[] = {42, 42, 42, 100, 88, 80, 80, 44, 0, 0};
-    if (idx == 8) return RECT{758, 14, 792, 48};
-    if (idx == 9) return RECT{884, 14, 918, 48};
+    // 0 play, 1 stop, 2 rec, 3 test, 4 render, 5 save, 6 load, 7 theme, 8 tempo-, 9 tempo+, 10 ajustes
+    int xs[] = {158, 206, 254, 316, 430, 530, 618, 706, 0, 0, 756};
+    int ws[] = {42, 42, 42, 100, 88, 80, 80, 44, 0, 0, 70};
+    if (idx == 8) return RECT{832, 14, 866, 48};
+    if (idx == 9) return RECT{968, 14, 1002, 48};
     return RECT{xs[idx], 14, xs[idx] + ws[idx], 48};
 }
 static void drawGlyph(HDC h, int cx, int cy, char kind, COLORREF c) {
@@ -364,6 +434,13 @@ static std::string fmtDb(double db) {
     return b;
 }
 static int64_t barTicks() { return 960LL * g_d.project().timeSigNumerator * 4 / std::max(1, g_d.project().timeSigDenominator); }
+static void zoomFit(int W) {
+    int64_t end = 0;
+    for (const auto& c : g_clips) end = std::max(end, c.start + c.len);
+    if (end <= 0) end = barTicks() * 8;
+    int avail = std::max(200, W - kSideW - 40);
+    g_zoom = std::max(0.05, std::min(4.0, static_cast<double>(end) / avail));
+}
 static int posTick() {
     int sr = g_engine ? g_engine->sampleRate() : 0;
     return sr > 0 ? daw::audio::samplesToTicks(g_d.project(), g_engine->positionSamples(), sr) : 0;
@@ -382,14 +459,15 @@ static void drawTop(HDC h, int W) {
     drawButton(h, buttonRect(3), "TEST SALIDA", false, P().panel2, g_fontMono);
     char tempo[32];
     std::snprintf(tempo, sizeof(tempo), "%.0f BPM", g_d.project().tempoBpm);
-    roundBox(h, 792, 13, 92, 36, 6, P().panel2, P().line);
-    text(h, 798, 17, tempo, P().sel, g_fontMono, true, 80);
+    roundBox(h, 870, 13, 94, 36, 6, P().panel2, P().line);
+    text(h, 876, 17, tempo, P().sel, g_fontMono, true, 82);
     drawButton(h, buttonRect(8), "-", false, P().panel2);
     drawButton(h, buttonRect(9), "+", false, P().panel2);
     drawButton(h, buttonRect(4), "RENDER", false, P().panel2, g_fontMono);
     drawButton(h, buttonRect(5), "SAVE", false, P().panel2, g_fontMono);
     drawButton(h, buttonRect(6), "LOAD", false, P().panel2, g_fontMono);
     drawButton(h, buttonRect(7), g_themeDark ? "D" : "L", false, P().panel2, g_fontMono);
+    drawButton(h, buttonRect(10), "AJUSTES", false, P().panel2, g_fontMono, 'g');
     // Master: medidor REAL del stream + nombre de dispositivo
     int mx = W - 300;
     text(h, mx, 8, g_deviceName.substr(0, 32), P().dim, g_fontMono);
@@ -515,11 +593,32 @@ static void drawSession(HDC h, int W, int H) {
                 int64_t slotTicks = s * barTicks() * 2;
                 if (c.start >= slotTicks && c.start < slotTicks + barTicks() * 2) {
                     COLORREF cc = c.audio ? P().blue : trackColor(i);
-                    roundBox(h, sx + 7, y + 10, kSlotW - 14, kTrackRowH - 22, 4, blend(cc, P().panel2, 0.45), cc);
-                    text(h, sx + 12, y + 14, c.name.substr(0, 15), P().text, g_fontBold);
-                    char lb[32];
-                    std::snprintf(lb, sizeof(lb), "%.1f comp", c.len / static_cast<double>(barTicks()));
-                    text(h, sx + 12, y + 31, lb, P().dim, g_fontMono);
+                    int cw = kSlotW - 14, chh = kTrackRowH - 22;
+                    roundBox(h, sx + 7, y + 10, cw, chh, 4, blend(cc, P().panel2, 0.45), cc);
+                    if (c.audio) {
+                        auto it = g_clipPeaks.find(c.id);
+                        if (it != g_clipPeaks.end() && !it->second.empty()) {
+                            const auto& pk = it->second;
+                            int n = static_cast<int>(pk.size());
+                            for (int b = 0; b < n; ++b) {
+                                int bx = sx + 9 + b * (cw - 4) / n;
+                                int bh = std::max(1, static_cast<int>(pk[static_cast<size_t>(b)] * (chh - 18)));
+                                int by = y + 10 + (chh - bh) / 2 + 8;
+                                fill(h, bx, by, std::max(1, (cw - 4) / n - 1), bh, blend(P().green, P().bg, 0.15));
+                            }
+                        }
+                    } else {
+                        auto it = g_clipMinis.find(c.id);
+                        if (it != g_clipMinis.end() && !it->second.empty() && c.len > 0) {
+                            for (const auto& m : it->second) {
+                                int mx2 = sx + 9 + static_cast<int>(static_cast<double>(m.start) / c.len * (cw - 4));
+                                int mw = std::max(2, static_cast<int>(static_cast<double>(std::max<int64_t>(60, m.len)) / c.len * (cw - 4)));
+                                int my = y + 34 - std::max(0, std::min(24, (m.pitch - 48)));
+                                fill(h, mx2, my, mw, 3, blend(cc, P().text, 0.35));
+                            }
+                        }
+                    }
+                    text(h, sx + 12, y + 14, c.name.substr(0, 13), P().text, g_fontBold);
                     if (c.id == g_selClip) line(h, sx + 7, y + 9, sx + kSlotW - 7, y + 9, P().sel, 2);
                 }
             }
@@ -530,11 +629,17 @@ static void drawArrangement(HDC h, int W, int H) {
     int x0 = kSideW, y0 = kTopH + kTabsH, rulerH = 28;
     fill(h, x0, y0, W - x0, rulerH, P().panel);
     int tickPx = std::max(1, static_cast<int>(g_zoom));
-    for (int64_t t = 0; t * g_zoom < (W - x0 - 20); t += barTicks()) {
-        int x = x0 + 12 + static_cast<int>(t * g_zoom);
+    for (int64_t t = 0; t / g_zoom < (W - x0 - 20); t += barTicks()) {
+        int x = x0 + 12 + static_cast<int>(t / g_zoom);
         line(h, x, y0, x, y0 + rulerH, P().line);
         char lb[16]; std::snprintf(lb, sizeof(lb), "%lld", static_cast<long long>(t / barTicks()) + 1);
         text(h, x + 4, y0 + 6, lb, P().dim, g_fontMono);
+    }
+    for (const auto& m : g_markers) {
+        int mx = x0 + 12 + static_cast<int>(m.tick / tickPx);
+        if (mx < x0 || mx > W) continue;
+        fill(h, mx - 1, y0 + 2, 7, 12, P().sel);
+        text(h, mx + 7, y0 + 2, m.name.substr(0, 12), P().sel, g_fontMono);
     }
     int ly0 = y0 + rulerH;
     for (size_t i = 0; i < g_tracks.size(); ++i) {
@@ -552,7 +657,30 @@ static void drawArrangement(HDC h, int W, int H) {
             if (cx > W || cx + cw < x0 + kTrackHeadW) continue;
             COLORREF cc = c.audio ? P().blue : trackColor(i);
             roundBox(h, cx, y + 6, cw, 38, 4, blend(cc, P().panel, 0.42), cc);
-            if (cw > 40) text(h, cx + 6, y + 10, c.name.substr(0, static_cast<size_t>(cw / 8)), P().text, g_fontMono);
+            if (c.audio) {
+                auto it = g_clipPeaks.find(c.id);
+                if (it != g_clipPeaks.end() && !it->second.empty() && cw > 24) {
+                    const auto& pk = it->second;
+                    int n = static_cast<int>(pk.size());
+                    for (int b = 0; b < n; ++b) {
+                        int bx = cx + 3 + b * (cw - 6) / n;
+                        int bh = std::max(1, static_cast<int>(pk[static_cast<size_t>(b)] * 30));
+                        fill(h, bx, y + 25 - bh / 2, std::max(1, (cw - 6) / n - 1), bh, blend(P().green, P().bg, 0.1));
+                    }
+                }
+            } else {
+                auto it = g_clipMinis.find(c.id);
+                if (it != g_clipMinis.end() && !it->second.empty() && c.len > 0 && cw > 24) {
+                    for (const auto& m : it->second) {
+                        int mx2 = cx + 3 + static_cast<int>(static_cast<double>(m.start) / c.len * (cw - 6));
+                        int mw = std::max(2, static_cast<int>(static_cast<double>(std::max<int64_t>(120, m.len)) / c.len * (cw - 6)));
+                        int my = y + 34 - std::max(0, std::min(26, (m.pitch - 48) * 2));
+                        fill(h, mx2, my, mw, 3, blend(cc, P().text, 0.4));
+                    }
+                }
+            }
+            if (cw > 60) text(h, cx + 6, y + 10, c.name.substr(0, static_cast<size_t>(cw / 9)), P().text, g_fontMono);
+            if (c.id == g_selClip) line(h, cx, y + 5, cx + cw, y + 5, P().sel, 2);
         }
     }
     int px = x0 + 12 + static_cast<int>(posTick() / tickPx);
@@ -569,14 +697,20 @@ static void drawPiano(HDC h, int W, int H) {
         text(h, x0 + 30, y0 + 40, "Selecciona un clip MIDI en Session/Arrangement", P().dim, g_fontMono);
         return;
     }
-    int stepW = 16, keyH = 12;
+    int stepW = 16, keyH = g_keyH;
     int keys = 36; // C2..C5
     int basePitch = 36;
+    int velH = 64;
+    int gridBot = H - kStatusH - velH;
+    const char* toolLb = g_pianoTool == 0 ? "Dibujar" : "Borrar";
+    roundBox(h, x0 + 64, y0 + 4, 90, 22, 4, P().panel2, P().line);
+    text(h, x0 + 70, y0 + 8, toolLb, P().text, g_fontMono);
+    text(h, x0 + 160, y0 + 8, "T: herramienta  Ctrl+rueda: zoom vertical", P().dim, g_fontMono);
     fill(h, x0, y0, 58, H - y0 - kStatusH, P().panel);
     for (int p = 0; p < keys; ++p) {
         int pitch = basePitch + p;
         int y = y0 + 24 + (keys - 1 - p) * keyH;
-        if (y < y0 + 20 || y > H - kStatusH - 10) continue;
+        if (y < y0 + 20 || y > gridBot - 4) continue;
         bool black = ((pitch % 12) == 1 || (pitch % 12) == 3 || (pitch % 12) == 6 ||
                       (pitch % 12) == 8 || (pitch % 12) == 10);
         fill(h, x0, y, 58, keyH - 1, black ? P().panel2 : P().bg);
@@ -589,8 +723,8 @@ static void drawPiano(HDC h, int W, int H) {
     int sx = x0 + 58;
     for (int st = 0; st * stepW < (W - sx); ++st) {
         int64_t tk = g_rollScrollTick + st * 240;
-        if (tk % 960 == 0) line(h, sx + st * stepW, y0 + 20, sx + st * stepW, H - kStatusH, P().line);
-        else line(h, sx + st * stepW, y0 + 20, sx + st * stepW, H - kStatusH, P().grid);
+        if (tk % 960 == 0) line(h, sx + st * stepW, y0 + 20, sx + st * stepW, gridBot, P().line);
+        else line(h, sx + st * stepW, y0 + 20, sx + st * stepW, gridBot, P().grid);
     }
     for (const auto& n : g_notes) {
         int nx = sx + static_cast<int>((n.start - g_rollScrollTick) / 240.0 * stepW);
@@ -605,11 +739,24 @@ static void drawPiano(HDC h, int W, int H) {
     int64_t rel = posTick() - cl->start;
     if (rel >= 0) {
         int px = sx + static_cast<int>(rel / 240.0 * stepW);
-        if (px < W) line(h, px, y0 + 20, px, H - kStatusH, P().accent, 2);
+        if (px < W) line(h, px, y0 + 20, px, gridBot, P().accent, 2);
+    }
+    // lane de velocities
+    fill(h, sx, gridBot + 2, W - sx, velH - 4, P().panel);
+    line(h, sx, gridBot + 2, W, gridBot + 2, P().line);
+    text(h, sx + 6, gridBot + 6, "VEL", P().dim, g_fontMono);
+    for (const auto& n : g_notes) {
+        int nx = sx + static_cast<int>((n.start - g_rollScrollTick) / 240.0 * stepW);
+        if (nx < sx || nx > W - 4) continue;
+        int bh = std::max(3, n.vel * (velH - 18) / 127);
+        fill(h, nx, gridBot + velH - 6 - bh, 3, bh, n.id == g_selNote ? P().sel : P().dim);
     }
 }
 static void drawMixer(HDC h, int W, int H) {
-    int x0 = kSideW, y0 = kTopH + kTabsH, sw = 116;
+    int x0 = kSideW, y0 = kTopH + kTabsH;
+    int sw = 116;
+    if (!g_tracks.empty())
+        sw = std::max(84, std::min(116, (W - x0 - 230) / static_cast<int>(g_tracks.size() + 1)));
     auto peaks = g_engine ? g_engine->trackPeaksSnapshot() : std::vector<float>{};
     for (size_t i = 0; i < g_tracks.size(); ++i) {
         const Tr& t = g_tracks[i];
@@ -637,7 +784,33 @@ static void drawMixer(HDC h, int W, int H) {
             roundBox(h, bx, bot - 48, 22, 18, 3, on ? (k == 0 ? P().red : P().sel) : P().panel2, P().line);
             text(h, bx, bot - 47, k == 0 ? "M" : "S", on ? P().bg : P().dim, g_fontBold, true, 22);
         }
-        text(h, x + 8, bot - 24, "ganancia real", P().dim, g_fontMono);
+        text(h, x + 8, bot - 24, t.inst.substr(0, 13), P().dim, g_fontMono);
+    }
+    // panel FX de la pista seleccionada
+    {
+        int fx = x0 + 10 + static_cast<int>(g_tracks.size()) * sw + sw;
+        if (g_selTrack && fx + 200 < W + 40) {
+            roundBox(h, fx, y0 + 12, 200, H - kStatusH - y0 - 26, 6, P().panel, P().line);
+            text(h, fx + 10, y0 + 22, "FX | pista sel.", P().accent, g_fontBold);
+            int fy2 = y0 + 46;
+            for (size_t i = 0; i < g_fxList.size() && fy2 < H - kStatusH - 90; ++i) {
+                std::string kn = sOf(g_fxList[i].find("kind"), "?");
+                bool en = bOf(g_fxList[i].find("enabled"), true);
+                roundBox(h, fx + 10, fy2, 130, 20, 4, en ? P().panel2 : P().bg, en ? P().line : P().red);
+                text(h, fx + 16, fy2 + 4, kn.substr(0, 16), en ? P().text : P().dim, g_fontMono);
+                roundBox(h, fx + 146, fy2, 18, 20, 4, P().panel2, P().line);
+                text(h, fx + 146, fy2 + 4, "x", P().dim, g_fontMono, true, 18);
+                fy2 += 24;
+            }
+            const char* adds[] = {"+EQ", "+Comp", "+Rev"};
+            const char* kinds[] = {"eq", "compressor", "reverb"};
+            for (int i = 0; i < 3; ++i) {
+                int bx = fx + 10 + i * 62;
+                roundBox(h, bx, H - kStatusH - 66, 56, 22, 4, P().panel2, P().line);
+                text(h, bx, H - kStatusH - 61, adds[i], P().text, g_fontMono, true, 56);
+            }
+            (void)kinds;
+        }
     }
     // master
     int mx = x0 + 10 + static_cast<int>(g_tracks.size()) * sw;
@@ -648,6 +821,161 @@ static void drawMixer(HDC h, int W, int H) {
         drawMeter(h, mx + 14, y0 + 60, 20, H - kStatusH - y0 - 150, op, true);
     }
 }
+static void aiLog(const std::string& s) {
+    g_aiLog.push_back(s);
+    if (g_aiLog.size() > 200) g_aiLog.erase(g_aiLog.begin());
+}
+static void refreshAutomation() {
+    g_autoLanes.clear();
+    auto r = ex("automation.list");
+    if (r.ok && r.result.isArray()) g_autoLanes = r.result.asArray();
+}
+static void refreshLibraries() {
+    g_libraries.clear(); g_collections.clear();
+    auto r = ex("library.list");
+    if (r.ok) {
+        if (r.result.find("libraries") && r.result.find("libraries")->isArray())
+            g_libraries = r.result.find("libraries")->asArray();
+        if (r.result.find("collections") && r.result.find("collections")->isArray())
+            g_collections = r.result.find("collections")->asArray();
+    }
+}
+static void refreshFx() {
+    g_fxList.clear();
+    if (!g_selTrack) return;
+    auto p = obj(); p.set("trackId", json::Value::integer(g_selTrack));
+    auto r = ex("effects.list", p);
+    if (r.ok) {
+        if (r.result.find("effects") && r.result.find("effects")->isArray()) g_fxList = r.result.find("effects")->asArray();
+        else if (r.result.isArray()) g_fxList = r.result.asArray();
+    }
+}
+static void drawRack(HDC h, int W, int H) {
+    int x0 = kSideW, y0 = kTopH + kTabsH;
+    text(h, x0 + 16, y0 + 10, "CHANNEL RACK  |  clic: paso on/off  |  boton derecho: borrar fila  |  pasos por compas", P().accent, g_fontBold);
+    int y = y0 + 36;
+    for (size_t i = 0; i < g_tracks.size() && y < H - kStatusH - 30; ++i) {
+        const Tr& t = g_tracks[i];
+        if (t.kind != "midi") continue;
+        text(h, x0 + 16, y + 4, t.name.substr(0, 16), P().text, g_fontBold);
+        auto it = g_clipMinis.end();
+        int64_t cid = 0;
+        for (const auto& c : g_clips) if (c.trackId == t.id && !c.audio) { cid = c.id; it = g_clipMinis.find(c.id); break; }
+        for (int s = 0; s < g_rackSteps; ++s) {
+            int cx = x0 + 170 + s * 30;
+            if (cx + 26 > W) break;
+            bool on = false; int vel = 0;
+            if (it != g_clipMinis.end()) {
+                int64_t bt = barTicks();
+                if (bt <= 0) bt = 3840;
+                for (const auto& m : it->second) {
+                    int st = static_cast<int>((m.start % bt) / 240);
+                    if (st == s) { on = true; vel = 100; break; }
+                }
+            }
+            bool hov = g_hover == "rack:" + std::to_string(t.id) + ":" + std::to_string(s);
+            roundBox(h, cx, y, 26, 22, 3, on ? trackColor(i) : (hov ? P().panel : P().panel2), on ? trackColor(i) : P().line);
+            if (on) { char vb[8]; std::snprintf(vb, sizeof(vb), "%d", vel); }
+        }
+        y += 30;
+    }
+    if (y == y0 + 36) text(h, x0 + 16, y, "Sin pistas MIDI: crea una con Session (doble clic en escena vacia no; usa + pista)", P().dim, g_fontMono);
+}
+static void drawAutomation(HDC h, int W, int H) {
+    int x0 = kSideW, y0 = kTopH + kTabsH;
+    text(h, x0 + 16, y0 + 10, "AUTOMATION  |  clic: anadir punto  |  arrastrar: mover  |  Supr: borrar lane", P().accent, g_fontBold);
+    int ly = y0 + 34;
+    int maxL = std::max(1, (H - kStatusH - ly - 20) / 26);
+    for (size_t i = 0; i < g_autoLanes.size() && i < static_cast<size_t>(maxL); ++i) {
+        const auto& l = g_autoLanes[i];
+        bool sel = static_cast<int>(i) == g_autoSelLane;
+        roundBox(h, x0 + 12, ly + static_cast<int>(i) * 26, 300, 22, 4, sel ? blend(P().accent, P().panel, 0.8) : P().panel2, sel ? P().accent : P().line);
+        std::string lb = sOf(l.find("target"), "?") + "  t" + std::to_string(iOf(l.find("trackId")));
+        text(h, x0 + 20, ly + static_cast<int>(i) * 26 + 4, lb.substr(0, 36), sel ? P().accent : P().text, g_fontMono);
+    }
+    if (g_autoLanes.empty()) text(h, x0 + 16, ly + 8, "Sin lanes: usa +Master / +Gain para crear", P().dim, g_fontMono);
+    roundBox(h, x0 + 330, ly, 90, 24, 4, P().panel2, P().line);
+    text(h, x0 + 338, ly + 5, "+Master", P().text, g_fontMono);
+    roundBox(h, x0 + 426, ly, 80, 24, 4, P().panel2, P().line);
+    text(h, x0 + 434, ly + 5, "+Gain", P().text, g_fontMono);
+    // lienzo de la lane seleccionada
+    if (g_autoSelLane >= 0 && g_autoSelLane < static_cast<int>(g_autoLanes.size())) {
+        const auto& l = g_autoLanes[static_cast<size_t>(g_autoSelLane)];
+        int gx = x0 + 330, gw = W - gx - 20, gy = ly + 34, gh = H - kStatusH - gy - 12;
+        roundBox(h, gx, gy, gw, gh, 6, P().bg, P().line);
+        if (l.find("points") && l.find("points")->isArray()) {
+            for (const auto& pt : l.find("points")->asArray()) {
+                int px = gx + 8 + static_cast<int>(iOf(pt.find("tick")) / 64) % std::max(1, gw - 16);
+                int py = gy + gh - 10 - static_cast<int>((dOf(pt.find("value")) + 60) / 84.0 * (gh - 20));
+                py = std::max(gy + 4, std::min(gy + gh - 4, py));
+                fill(h, px - 3, py - 3, 7, 7, P().sel);
+            }
+        }
+    }
+}
+static void drawLibrary(HDC h, int W, int H) {
+    int x0 = kSideW, y0 = kTopH + kTabsH;
+    text(h, x0 + 16, y0 + 10, "SAMPLE LIBRARY  |  doble clic: cargar en pista  |  Enter: preview", P().accent, g_fontBold);
+    roundBox(h, x0 + 16, y0 + 34, 170, 24, 4, P().panel2, P().line);
+    text(h, x0 + 24, y0 + 39, "+ Registrar carpeta", P().text, g_fontMono);
+    int y = y0 + 66;
+    text(h, x0 + 16, y, "BIBLIOTECAS (" + std::to_string(g_libraries.size()) + ")", P().dim, g_fontMono);
+    y += 18;
+    for (size_t i = 0; i < g_libraries.size() && y < H - kStatusH - 120; ++i) {
+        std::string nm = sOf(g_libraries[i].find("name"), "?");
+        text(h, x0 + 24, y, nm.substr(0, 60), P().text, g_fontMono);
+        y += 16;
+    }
+    y += 6;
+    text(h, x0 + 16, y, "COLECCIONES (" + std::to_string(g_collections.size()) + ")", P().dim, g_fontMono);
+    y += 18;
+    for (size_t i = 0; i < g_collections.size() && y < H - kStatusH - 60; ++i) {
+        std::string nm = sOf(g_collections[i].find("name"), "?");
+        text(h, x0 + 24, y, nm.substr(0, 60), P().text, g_fontMono);
+        y += 16;
+    }
+    text(h, x0 + 16, H - kStatusH - 44, "Usa el Browser lateral para buscar/insertar; aqui ves el registro persistente.", P().dim, g_fontMono);
+}
+static void drawAI(HDC h, int W, int H) {
+    int x0 = kSideW, y0 = kTopH + kTabsH;
+    text(h, x0 + 16, y0 + 10, "AI PRODUCER  |  ejecuta comandos reales y registra cada decision", P().accent, g_fontBold);
+    int logH = H - kStatusH - y0 - 130;
+    roundBox(h, x0 + 12, y0 + 34, W - x0 - 24, logH, 6, P().bg, P().line);
+    int yy = y0 + 42 + logH - 20;
+    int n = static_cast<int>(g_aiLog.size());
+    for (int i = n - 1; i >= 0 && yy > y0 + 44; --i) {
+        text(h, x0 + 22, yy, g_aiLog[static_cast<size_t>(i)].substr(0, 130), P().dim, g_fontMono);
+        yy -= 16;
+    }
+    if (g_aiLog.empty()) text(h, x0 + 22, y0 + 50, "Sin acciones todavia. Prueba: Evaluar | Dembow | Groove | Master.", P().dim, g_fontMono);
+    int by = H - kStatusH - 84;
+    const char* btns[] = {"Evaluar", "Dembow", "Groove", "Master"};
+    for (int i = 0; i < 4; ++i) {
+        int bx = x0 + 12 + i * 110;
+        roundBox(h, bx, by, 100, 26, 4, P().panel2, g_hover == std::string("ai:") + btns[i] ? P().sel : P().line);
+        text(h, bx, by + 5, btns[i], P().text, g_fontMono, true, 100);
+    }
+    roundBox(h, x0 + 12, by + 32, W - x0 - 24, 26, 4, P().bg, g_aiFocus ? P().accent : P().line);
+    text(h, x0 + 20, by + 38, g_aiInput.empty() ? "nota para el informe (Enter: guardar)" : g_aiInput.substr(0, 100), g_aiInput.empty() ? P().dim : P().text, g_fontMono);
+}
+static void drawSettings(HDC h, int W, int H) {
+    int w = 460, ht = 300, x = (W - w) / 2, y = (H - ht) / 2;
+    fill(h, 0, 0, W, H, RGB(0, 0, 0));
+    roundBox(h, x, y, w, ht, 6, P().panel, P().accent);
+    text(h, x + 16, y + 12, "AJUSTES", P().accent, g_fontBold);
+    text(h, x + 16, y + 40, "Dispositivo de salida:", P().dim, g_fontMono);
+    for (size_t i = 0; i < g_devices.size() && i < 6; ++i) {
+        int yy = y + 60 + static_cast<int>(i) * 24;
+        bool sel = static_cast<int>(i) == g_deviceIdx;
+        roundBox(h, x + 16, yy, w - 32, 20, 4, sel ? blend(P().accent, P().panel, 0.8) : P().panel2, sel ? P().accent : P().line);
+        text(h, x + 24, yy + 3, g_devices[i].substr(0, 52), sel ? P().accent : P().text, g_fontMono);
+    }
+    roundBox(h, x + 16, y + ht - 70, 200, 26, 4, P().panel2, P().line);
+    text(h, x + 16, y + ht - 65, g_themeDark ? "Tema: oscuro" : "Tema: claro", P().text, g_fontMono, true, 200);
+    roundBox(h, x + 228, y + ht - 70, 100, 26, 4, P().accent, P().accent);
+    text(h, x + 228, y + ht - 65, "Cerrar", P().bg, g_fontBold, true, 100);
+    text(h, x + 16, y + ht - 36, "El cambio de dispositivo reinicia el motor.", P().dim, g_fontMono);
+}
 static void drawLearn(HDC h, int W, int H) {
     int x0 = kSideW, y0 = kTopH + kTabsH;
     text(h, x0 + 24, y0 + 20, "LEARNING SYSTEM - lecciones reales sobre el proyecto", P().accent, g_fontBold);
@@ -655,8 +983,11 @@ static void drawLearn(HDC h, int W, int H) {
         int y = y0 + 60 + static_cast<int>(i) * 30;
         if (y > H - kStatusH - 20) break;
         std::string lb = sOf(g_lessons[i].find("title"), sOf(g_lessons[i].find("name"), "Leccion").c_str());
+        std::string lv = sOf(g_lessons[i].find("level"), "");
+        char idx[8]; std::snprintf(idx, sizeof(idx), "%zu.", i + 1);
         roundBox(h, x0 + 24, y, W - x0 - 48, 26, 4, P().panel, P().line);
-        text(h, x0 + 32, y + 5, lb.substr(0, 90), P().text, g_fontMono);
+        text(h, x0 + 32, y + 5, idx, P().accent, g_fontMono);
+        text(h, x0 + 60, y + 5, (lb + (lv.empty() ? "" : "  [" + lv + "]")).substr(0, 100), P().text, g_fontMono);
     }
     if (g_lessons.empty()) text(h, x0 + 24, y0 + 60, "sin lecciones disponibles", P().dim, g_fontMono);
 }
@@ -818,6 +1149,9 @@ static void loadProject() {
     if (g_engine) { std::string e; g_engine->publish(g_d.project(), ".", e); }
     g_selClip = 0; g_selNote = 0;
     refreshAll();
+    for (const auto& c : g_clips) if (!c.audio) { g_selClip = c.id; refreshNotes(); break; }
+    if (!g_selTrack && !g_tracks.empty()) { g_selTrack = g_tracks[0].id; refreshFx(); }
+    { RECT rc; GetClientRect(g_main, &rc); zoomFit(rc.right); }
     setStatus("Proyecto cargado: " + std::string(path));
 }
 static void attachHooks() {
@@ -893,9 +1227,11 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEWHEEL) {
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
         if (x > kSideW && y > kTopH + kTabsH && g_view == 1)
-            g_zoom = std::max(0.08, std::min(4.0, g_zoom * (delta > 0 ? 1.15 : 0.87)));
-        else if (g_view == 2)
-            g_rollScrollTick = std::max<int64_t>(0, g_rollScrollTick + (delta > 0 ? -960 : 960));
+            g_zoom = std::max(0.05, std::min(200.0, g_zoom * (delta > 0 ? 0.87 : 1.15)));
+        else if (g_view == 2) {
+            if (wp & MK_CONTROL) g_keyH = std::max(8, std::min(22, g_keyH + (delta > 0 ? 2 : -2)));
+            else g_rollScrollTick = std::max<int64_t>(0, g_rollScrollTick + (delta > 0 ? -960 : 960));
+        }
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
@@ -957,7 +1293,33 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         // barra superior
         if (y < kTopH) {
-            int ids[] = {0,1,2,3,4,5,6,7,8,9};
+            if (g_showSettings) {
+                RECT cr{0,0,0,0};
+                int w = 460, ht = 300;
+                int sx = (W - w) / 2, sy = (H - ht) / 2;
+                if (x >= sx + 228 && x < sx + 328 && y >= sy + ht - 70 && y < sy + ht - 44) { g_showSettings = false; InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+                if (x >= sx + 16 && x < sx + 216 && y >= sy + ht - 70 && y < sy + ht - 44) { g_themeDark = !g_themeDark; InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+                for (size_t i = 0; i < g_devices.size() && i < 6; ++i) {
+                    int yy = sy + 60 + static_cast<int>(i) * 24;
+                    if (x >= sx + 16 && x < sx + w - 16 && y >= yy && y < yy + 20) {
+                        g_deviceIdx = static_cast<int>(i);
+                        if (g_engine) {
+                            g_engine->stop();
+                            std::string e;
+                            if (g_engine->start(g_deviceIdx, e)) {
+                                g_deviceName = g_engine->deviceName();
+                                std::string pe;
+                                g_engine->publish(g_d.project(), ".", pe);
+                                setStatusToast("Dispositivo: " + g_deviceName, true);
+                            } else setStatusToast("No se pudo abrir: " + e, false);
+                        }
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                        return 0;
+                    }
+                }
+                return 0;
+            }
+            int ids[] = {0,1,2,3,4,5,6,7,8,9,10};
             for (int id : ids) {
                 if (!inRect(x, y, buttonRect(id))) continue;
                 if (id == 0) {
@@ -973,6 +1335,10 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 else if (id == 5) saveProject();
                 else if (id == 6) loadProject();
                 else if (id == 7) { g_themeDark = !g_themeDark; }
+                else if (id == 10) {
+                    g_devices = daw::audio::enumerateOutputDevices();
+                    g_showSettings = true;
+                }
                 else if (id == 8 || id == 9) {
                     double bpm = std::max(20.0, std::min(300.0, g_d.project().tempoBpm + (id == 9 ? 1 : -1)));
                     auto r = ex("transport.set_tempo", obj({{"bpm", json::Value::number(bpm)}}));
@@ -992,6 +1358,9 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (i == 2 && !g_selClip) {
                         for (const auto& c : g_clips) if (!c.audio) { g_selClip = c.id; refreshNotes(); break; }
                     }
+                    if (i == 5) refreshAutomation();
+                    if (i == 6) refreshLibraries();
+                    if (i == 3) refreshFx();
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 }
@@ -1065,7 +1434,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         if (found) {
                             g_selClip = found->id;
                             if (g_view == 2) refreshNotes();
-                            setStatus("Clip seleccionado: " + found->name);
+                            setStatusToast("Clip seleccionado: " + found->name, true);
                         } else if (dbl && t.kind == "midi") {
                             auto p = json::Value::object();
                             p.set("trackId", json::Value::integer(t.id));
@@ -1096,27 +1465,61 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (g_view == 2) {
             int sx = kSideW + 58, sy = kTopH + kTabsH + 24;
+            int velTop = H - kStatusH - 64;
+            if (x > sx && y >= velTop && y < H - kStatusH) {
+                int step = (x - sx) / 16;
+                Nt* cand = nullptr;
+                int bestD = 1000000;
+                for (auto& n : g_notes) {
+                    int nx = static_cast<int>((n.start - g_rollScrollTick) / 240.0 * 16);
+                    int d = std::abs(nx - step * 16);
+                    if (d < bestD) { bestD = d; cand = &n; }
+                }
+                if (cand && bestD < 24) {
+                    int64_t tid = 0;
+                    for (const auto& c : g_clips) if (c.id == g_selClip) { tid = c.trackId; break; }
+                    if (tid) {
+                        int vel = std::max(1, std::min(127, (velTop + 58 - y) * 127 / 52));
+                        auto p = obj(); p.set("trackId", json::Value::integer(tid));
+                        p.set("clipId", json::Value::integer(g_selClip));
+                        p.set("noteId", json::Value::integer(cand->id));
+                        p.set("velocity", json::Value::integer(vel));
+                        auto r = ex("midi.update_note", p);
+                        if (r.ok) { cand->vel = vel; setStatusToast("Velocity " + std::to_string(vel), true); }
+                        else setStatusToast(std::string("Error: ") + r.error.code, false);
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                        return 0;
+                    }
+                }
+                return 0;
+            }
+            if (x > kSideW + 64 && x < kSideW + 154 && y > sy - 20 && y < sy + 2) {
+                g_pianoTool = 1 - g_pianoTool;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (x > sx && y > sy) {
                 int step = (x - sx) / 16;
-                int pitch = 36 + (H - kStatusH - 12 - y) / 12;
+                int pitch = 36 + (H - kStatusH - 12 - y) / g_keyH;
                 if (step >= 0 && pitch >= 36 && pitch <= 71) {
                     // borrar si hay nota bajo el cursor
                     Nt* hit = nullptr;
                     for (auto& n : g_notes) {
                         int nx = static_cast<int>((n.start - g_rollScrollTick) / 240.0 * 16);
-                        int ny = H - kStatusH - 12 - (n.pitch - 36) * 12;
-                        if (std::abs(nx - step * 16) < 12 && std::abs(ny - y) < 7) { hit = &n; break; }
+                        int ny = H - kStatusH - 12 - (n.pitch - 36) * g_keyH;
+                        if (std::abs(nx - step * 16) < 12 && std::abs(ny - y) < std::max(7, g_keyH / 2)) { hit = &n; break; }
                     }
+                    bool erase = (g_pianoTool == 1) || (wp & MK_RBUTTON);
                     int64_t tid = 0;
                     for (const auto& c : g_clips) if (c.id == g_selClip) { tid = c.trackId; break; }
-                    if (hit && tid) {
+                    if (hit && tid && erase) {
                         auto p = json::Value::object();
                         p.set("trackId", json::Value::integer(tid));
                         p.set("clipId", json::Value::integer(g_selClip));
                         p.set("noteId", json::Value::integer(hit->id));
                         auto r = ex("midi.delete_note", p);
                         setStatus(r.ok ? "Nota eliminada" : std::string("Error: ") + r.error.code);
-                    } else if (tid) {
+                    } else if (tid && !erase && !hit) {
                         auto p = json::Value::object();
                         p.set("trackId", json::Value::integer(tid));
                         p.set("clipId", json::Value::integer(g_selClip));
@@ -1126,7 +1529,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         p.set("velocity", json::Value::integer(100));
                         auto r = ex("midi.add_note", p);
                         setStatus(r.ok ? "Nota creada" : std::string("Error: ") + r.error.code + " " + r.error.message);
-                    }
+                    } else if (hit && !erase) { g_selNote = hit->id; }
                     refreshNotes();
                     InvalidateRect(hwnd, nullptr, FALSE);
                 }
@@ -1155,15 +1558,221 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 }
             }
+            // panel FX: toggle / remove / add
+            {
+                int sw2 = 116;
+                int fx = kSideW + 10 + static_cast<int>(g_tracks.size()) * sw2 + sw2;
+                if (x >= fx && x < fx + 200 && g_selTrack) {
+                    int fy2 = kTopH + kTabsH + 12 + 46;
+                    for (size_t i = 0; i < g_fxList.size(); ++i) {
+                        if (y >= fy2 + static_cast<int>(i) * 24 && y < fy2 + static_cast<int>(i) * 24 + 20) {
+                            int64_t eid = iOf(g_fxList[i].find("id"));
+                            if (x >= fx + 146 && x < fx + 164) {
+                                auto p = obj(); p.set("trackId", json::Value::integer(g_selTrack)); p.set("effectId", json::Value::integer(eid));
+                                auto r = ex("effects.remove", p);
+                                setStatusToast(r.ok ? "Efecto eliminado" : std::string("Error: ") + r.error.code, r.ok);
+                            } else {
+                                auto p = obj(); p.set("trackId", json::Value::integer(g_selTrack)); p.set("effectId", json::Value::integer(eid));
+                                p.set("enabled", json::Value::boolean(!bOf(g_fxList[i].find("enabled"), true)));
+                                auto r = ex("effects.update", p);
+                                setStatusToast(r.ok ? "FX bypass" : std::string("Error: ") + r.error.code, r.ok);
+                            }
+                            refreshFx(); refreshAll(); return 0;
+                        }
+                    }
+                    const char* kinds[] = {"eq", "compressor", "reverb"};
+                    for (int i = 0; i < 3; ++i) {
+                        int bx = fx + 10 + i * 62;
+                        if (x >= bx && x < bx + 56 && y >= H - kStatusH - 66 && y < H - kStatusH - 44) {
+                            auto p = obj(); p.set("trackId", json::Value::integer(g_selTrack)); p.set("kind", json::Value::str(kinds[i]));
+                            auto r = ex("effects.add", p);
+                            setStatusToast(r.ok ? "Efecto anadido" : std::string("Error: ") + r.error.code, r.ok);
+                            refreshFx(); refreshAll(); return 0;
+                        }
+                    }
+                }
+            }
         }
         if (g_view == 4) {
+            int y0 = kTopH + kTabsH;
+            int row = (y - y0 - 36) / 30;
+            std::vector<Tr*> mids;
+            for (auto& t : g_tracks) if (t.kind == "midi") mids.push_back(&t);
+            if (row >= 0 && row < static_cast<int>(mids.size())) {
+                Tr* t = mids[static_cast<size_t>(row)];
+                int64_t cid = 0;
+                for (const auto& c : g_clips) if (c.trackId == t->id && !c.audio) { cid = c.id; break; }
+                if (!cid) {
+                    auto p = obj(); p.set("trackId", json::Value::integer(t->id));
+                    p.set("lengthTicks", json::Value::integer(3840));
+                    auto r = ex("midi.create_clip", p);
+                    if (r.ok) { cid = iOf(r.result.find("id")); refreshAll(); }
+                }
+                if (cid && x >= kSideW + 170) {
+                    int s = (x - kSideW - 170) / 30;
+                    if (s >= 0 && s < g_rackSteps) {
+                        int pitch = 60;
+                        if (t->name.find("Kick") != std::string::npos) pitch = 36;
+                        else if (t->name.find("Snare") != std::string::npos) pitch = 38;
+                        auto g = obj(); g.set("trackId", json::Value::integer(t->id)); g.set("clipId", json::Value::integer(cid));
+                        auto gr = ex("midi.get_clip", g);
+                        int64_t hitId = 0;
+                        if (gr.ok && gr.result.find("notes"))
+                            for (const auto& n : gr.result.find("notes")->asArray())
+                                if (static_cast<int>(iOf(n.find("startTick")) / 240) == s) { hitId = iOf(n.find("id")); break; }
+                        if (!hitId) {
+                            auto p = obj(); p.set("trackId", json::Value::integer(t->id));
+                            p.set("clipId", json::Value::integer(cid));
+                            p.set("pitch", json::Value::integer(pitch));
+                            p.set("startTick", json::Value::integer(s * 240));
+                            p.set("lengthTicks", json::Value::integer(220));
+                            p.set("velocity", json::Value::integer(100));
+                            auto r = ex("midi.add_note", p);
+                            setStatusToast(r.ok ? "Paso activado" : std::string("Error: ") + r.error.code, r.ok);
+                        } else {
+                            auto d = obj(); d.set("trackId", json::Value::integer(t->id));
+                            d.set("clipId", json::Value::integer(cid));
+                            d.set("noteId", json::Value::integer(hitId));
+                            auto rr = ex("midi.delete_note", d);
+                            setStatusToast(rr.ok ? "Paso desactivado" : std::string("Error: ") + rr.error.code, rr.ok);
+                        }
+                        refreshAll();
+                        return 0;
+                    }
+                }
+            }
+            return 0;
+        }
+        if (g_view == 5) {
+            int y0 = kTopH + kTabsH, ly = y0 + 34;
+            for (size_t i = 0; i < g_autoLanes.size(); ++i) {
+                if (y >= ly + static_cast<int>(i) * 26 && y < ly + static_cast<int>(i) * 26 + 22 && x >= kSideW + 12 && x < kSideW + 312) {
+                    g_autoSelLane = static_cast<int>(i);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+            }
+            if (y >= ly && y < ly + 24 && x >= kSideW + 330 && x < kSideW + 420) {
+                auto p = obj(); p.set("trackId", json::Value::integer(0)); p.set("target", json::Value::str("masterGainDb"));
+                auto r = ex("automation.create", p);
+                setStatusToast(r.ok ? "Lane master creada" : std::string("Error: ") + r.error.code, r.ok);
+                refreshAutomation(); return 0;
+            }
+            if (y >= ly && y < ly + 24 && x >= kSideW + 426 && x < kSideW + 506) {
+                if (!g_selTrack) { setStatusToast("Selecciona una pista", false); return 0; }
+                auto p = obj(); p.set("trackId", json::Value::integer(g_selTrack)); p.set("target", json::Value::str("gainDb"));
+                auto r = ex("automation.create", p);
+                setStatusToast(r.ok ? "Lane creada" : std::string("Error: ") + r.error.code, r.ok);
+                refreshAutomation(); return 0;
+            }
+            if (g_autoSelLane >= 0 && x > kSideW + 330) {
+                int gx = kSideW + 330, gw = W - gx - 20, gy = ly + 34, gh = H - kStatusH - gy - 12;
+                if (x >= gx && x < gx + gw && y >= gy && y < gy + gh && gw > 40 && gh > 40) {
+                    double frac = 1.0 - static_cast<double>(y - gy - 8) / (gh - 16);
+                    double val = -60.0 + frac * 84.0;
+                    int64_t tick = static_cast<int64_t>(x - gx - 8) * 64;
+                    auto p = obj(); p.set("laneId", json::Value::integer(iOf(g_autoLanes[static_cast<size_t>(g_autoSelLane)].find("id"))));
+                    p.set("tick", json::Value::integer(std::max<int64_t>(0, tick)));
+                    p.set("value", json::Value::number(val));
+                    auto r = ex("automation.add_point", p);
+                    setStatusToast(r.ok ? "Punto anadido" : std::string("Error: ") + r.error.code, r.ok);
+                    refreshAutomation();
+                    return 0;
+                }
+            }
+            return 0;
+        }
+        if (g_view == 6) {
+            int y0 = kTopH + kTabsH;
+            if (x >= kSideW + 16 && x < kSideW + 186 && y >= y0 + 34 && y < y0 + 58) {
+                BROWSEINFOA bi{};
+                bi.hwndOwner = hwnd;
+                bi.lpszTitle = "Carpeta de samples para la biblioteca";
+                bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+                LPITEMIDLIST pidl = SHBrowseForFolderA(&bi);
+                if (pidl) {
+                    char dir[MAX_PATH];
+                    if (SHGetPathFromIDListA(pidl, dir)) {
+                        auto p = obj(); p.set("path", json::Value::str(dir));
+                        auto r = ex("library.add", p);
+                        setStatusToast(r.ok ? "Biblioteca registrada" : std::string("Error: ") + r.error.code, r.ok);
+                        refreshLibraries();
+                    }
+                    CoTaskMemFree(pidl);
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            refreshLibraries(); InvalidateRect(hwnd, nullptr, FALSE); return 0;
+        }
+        if (g_view == 7) {
+            int by = H - kStatusH - 84;
+            const char* btns[] = {"Evaluar", "Dembow", "Groove", "Master"};
+            for (int i = 0; i < 4; ++i) {
+                int bx = kSideW + 12 + i * 110;
+                if (x >= bx && x < bx + 100 && y >= by && y < by + 26) {
+                    if (i == 0) {
+                        auto r = ex("music.evaluate");
+                        if (r.ok) {
+                            char b[128]; std::snprintf(b, sizeof(b), "Evaluacion: %lld high / %lld total", (long long)iOf(r.result.find("highIssueCount")), (long long)iOf(r.result.find("issueCount")));
+                            aiLog(b);
+                            if (r.result.find("issues"))
+                                for (const auto& is : r.result.find("issues")->asArray())
+                                    aiLog(std::string(" - ") + sOf(is.find("code")) + ": " + sOf(is.find("message")).substr(0, 100));
+                            setStatusToast(b, iOf(r.result.find("highIssueCount")) == 0);
+                        } else { aiLog(std::string("evaluate error: ") + r.error.code); setStatusToast("Error: " + r.error.code, false); }
+                    } else if (i == 1) {
+                        int64_t tid = g_selTrack;
+                        if (!tid) {
+                            auto t = ex("track.create", obj({{"kind", json::Value::str("midi")}, {"name", json::Value::str("AI Drums")}}));
+                            if (t.ok) tid = iOf(t.result.find("id"));
+                        }
+                        if (tid) {
+                            auto c = obj(); c.set("trackId", json::Value::integer(tid)); c.set("lengthTicks", json::Value::integer(15360));
+                            auto cr = ex("midi.create_clip", c);
+                            if (cr.ok) {
+                                auto g = obj(); g.set("trackId", json::Value::integer(tid)); g.set("clipId", *cr.result.find("id"));
+                                g.set("pattern", json::Value::str("basic")); g.set("bars", json::Value::integer(4));
+                                auto gr = ex("midi.generate_drums", g);
+                                aiLog(gr.ok ? "Dembow generado (basic, 4 compases)" : std::string("drums error: ") + gr.error.code);
+                                setStatusToast(gr.ok ? "Bateria generada por IA" : "Error: " + gr.error.code, gr.ok);
+                                refreshAll();
+                            }
+                        }
+                    } else if (i == 2) {
+                        int n = 0;
+                        for (const auto& c : g_clips) {
+                            if (c.audio) continue;
+                            auto p = obj(); p.set("trackId", json::Value::integer(c.trackId)); p.set("clipId", json::Value::integer(c.id));
+                            p.set("seed", json::Value::integer(7)); p.set("amount", json::Value::number(0.6));
+                            if (ex("midi.groove_humanize", p).ok) ++n;
+                        }
+                        aiLog("Groove aplicado a " + std::to_string(n) + " clips");
+                        setStatusToast("Groove aplicado", true);
+                        refreshAll();
+                    } else {
+                        auto p = obj(); p.set("outputPath", json::Value::str("build/ai_master.wav"));
+                        p.set("targetLufs", json::Value::number(-14.0)); p.set("ceilingDbTp", json::Value::number(-1.0));
+                        auto r = ex("render.master", p);
+                        if (r.ok) {
+                            char b[160]; std::snprintf(b, sizeof(b), "Master OK LUFS %.1f TP %.1f", dOf(r.result.find("lufsAfter")), dOf(r.result.find("truePeakAfterDbTp")));
+                            aiLog(b); setStatusToast(b, true);
+                        } else { aiLog(std::string("master error: ") + r.error.code); setStatusToast("Error: " + r.error.code, false); }
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+            }
+            return 0;
+        }
+        if (g_view == 8) {
             // Learn: clic en leccion -> learn.start
             for (size_t i = 0; i < g_lessons.size() && i < 12; ++i) {
                 int ly = kTopH + kTabsH + 60 + static_cast<int>(i) * 30;
                 if (y >= ly && y < ly + 26) {
                     std::string lid = sOf(g_lessons[i].find("id"));
                     auto r = ex("learn.start", obj({{"lessonId", json::Value::str(lid)}}));
-                    setStatus(r.ok ? ("Leccion iniciada: " + lid) : std::string("Error: ") + r.error.code);
+                    setStatusToast(r.ok ? ("Leccion iniciada: " + lid) : std::string("Error: ") + r.error.code, r.ok);
                 }
             }
         }
@@ -1184,7 +1793,8 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             setStatus(ok ? (g_engine->isPlaying() ? "Play" : "Stop") : ("Play: " + e));
             return 0;
         }
-        if (wp >= '1' && wp <= '9') { g_view = static_cast<int>(wp - '1'); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+        if (wp >= '1' && wp <= '9') { g_view = static_cast<int>(wp - '1'); if (g_view == 5) refreshAutomation(); if (g_view == 6) refreshLibraries(); if (g_view == 3) refreshFx(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
+        if ((wp == 'T' || wp == 't') && g_view == 2) { g_pianoTool = 1 - g_pianoTool; InvalidateRect(hwnd, nullptr, FALSE); return 0; }
         if (wp == VK_DELETE && g_selClip) {
             int64_t tid = 0;
             for (const auto& c : g_clips) if (c.id == g_selClip) { tid = c.trackId; break; }
@@ -1217,7 +1827,12 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (g_view == 1) drawArrangement(h, W, H);
         else if (g_view == 2) drawPiano(h, W, H);
         else if (g_view == 3) drawMixer(h, W, H);
+        else if (g_view == 4) drawRack(h, W, H);
+        else if (g_view == 5) drawAutomation(h, W, H);
+        else if (g_view == 6) drawLibrary(h, W, H);
+        else if (g_view == 7) drawAI(h, W, H);
         else drawLearn(h, W, H);
+        if (g_showSettings) drawSettings(h, W, H);
         drawStatus(h, W, H);
         drawToasts(h, W, H);
         db.end(scr);
@@ -1269,6 +1884,9 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR cmd, int show) {
             if (g_engine) { std::string e; g_engine->publish(g_d.project(), ".", e); }
             g_selClip = 0;
             refreshAll();
+            for (const auto& c : g_clips) if (!c.audio) { g_selClip = c.id; refreshNotes(); break; }
+            if (!g_selTrack && !g_tracks.empty()) { g_selTrack = g_tracks[0].id; refreshFx(); }
+            { RECT rc; GetClientRect(g_main, &rc); zoomFit(rc.right); }
             setStatus("Proyecto cargado: " + arg);
         } else {
             setStatus("No se pudo cargar " + arg + ": " + r.error.code);
