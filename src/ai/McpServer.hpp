@@ -28,6 +28,7 @@ private:
     daw::core::Dispatcher& dispatcher_;
     std::vector<std::string> permissions_;
     bool initialized_ = false;
+    int64_t lastNotifiedSeq_ = 0;
 };
 
 } // namespace daw::ai

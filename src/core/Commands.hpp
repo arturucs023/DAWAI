@@ -6,6 +6,9 @@
 #include "core/Project.hpp"
 #include "json/Json.hpp"
 #include <cstdint>
+#include <deque>
+#include <map>
+#include <mutex>
 #include <functional>
 #include <optional>
 #include <string>
@@ -33,6 +36,7 @@ struct CallContext {
     std::vector<std::string> permissions;
     bool confirm = false;
     bool simulate = false;
+    std::string actor = "local";
     bool hasPermission(const std::string& p) const {
         for (const auto& x : permissions) if (x == p) return true;
         return false;
@@ -74,6 +78,20 @@ struct CommandOutcome {
     Error error;
 };
 
+// Entrada de bitácora/evento (Fase 4): una sola fuente para auditoría y suscripciones.
+struct LogEntry {
+    int64_t seq = 0;
+    std::string category;
+    std::string command;
+    std::string actor;
+    bool ok = false;
+    std::string errorCode;
+    int64_t trackId = 0;
+    int64_t stateVersion = 0;
+    double durationMs = 0.0;
+    std::string paramsSummary;
+};
+
 class Dispatcher {
 public:
     Dispatcher();
@@ -100,10 +118,16 @@ public:
     const json::Value& lastPluginScan() const { return lastPluginScan_; }
     void setPluginScan(json::Value v) { lastPluginScan_ = std::move(v); hasPluginScan_ = true; }
     bool hasLibraryIndex() const { return hasLibrary_; }
+    // Bitácora / eventos (Fase 4)
+    std::vector<LogEntry> logSince(int64_t sinceSeq, size_t limit) const;
+    int64_t lastLogSeq() const;
+    void appendLog(LogEntry entry); // thread-safe (jobs)
+    json::Value logEntryToJson(const LogEntry& e) const;
     const json::Value& libraryIndex() const { return lastLibrary_; }
     void setLibraryIndex(json::Value v) { lastLibrary_ = std::move(v); hasLibrary_ = true; }
 
 private:
+    ExecResult executeInternal(const std::string& command, const json::Value& params, const CallContext& ctx);
     using Outcome = CommandOutcome;
 
     json::Value snapshot() const;
@@ -125,6 +149,15 @@ private:
     json::Value lastPluginScan_ = json::Value::null();
     bool hasLibrary_ = false;
     json::Value lastLibrary_ = json::Value::null();
+    mutable std::mutex logMutex_;
+    std::deque<LogEntry> log_;
+    int64_t logSeq_ = 0;
+    struct Subscription {
+        std::vector<std::string> categories; // vacío = todas
+        int64_t cursor = 0;
+    };
+    std::map<int64_t, Subscription> subscriptions_;
+    int64_t nextSubscriptionId_ = 1;
     // Sesión de grabación activa (Fase 2)
     std::unique_ptr<daw::audio::RecordingEngine> recorder_;
     bool recActive_ = false;

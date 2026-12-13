@@ -159,6 +159,8 @@ int runServe(const Args& args) {
             ctx.permissions.clear();
             for (const auto& pv : env.find("permissions")->asArray()) if (pv.isString()) ctx.permissions.push_back(pv.asString());
         }
+        ctx.actor = "local-api";
+        if (env.isObject() && env.has("actor") && env.find("actor")->isString()) ctx.actor = env.find("actor")->asString();
         if (env.isObject() && env.has("confirm")) ctx.confirm = env.find("confirm")->asBool();
         if (env.isObject() && env.has("simulate")) ctx.simulate = env.find("simulate")->asBool();
         ExecResult r = d.execute(command, params, ctx);

@@ -45,11 +45,12 @@ static std::vector<std::string> allPerms() { return {"read", "edit", "delete", "
 
 static ExecResult exec(Dispatcher& d, const std::string& cmd, const std::string& p,
                        bool confirm = false, bool simulate = false,
-                       std::vector<std::string> perms = {}) {
+                       std::vector<std::string> perms = {}, const std::string& actor = "local") {
     CallContext ctx;
     ctx.permissions = perms.empty() ? allPerms() : perms;
     ctx.confirm = confirm;
     ctx.simulate = simulate;
+    ctx.actor = actor;
     return d.execute(cmd, params(p), ctx);
 }
 
@@ -1673,6 +1674,48 @@ static void testVst3Integration() {
     CHECK(!ed.ok && ed.error.code == "TRANSPORT_ERROR", "open_editor sin motor -> TRANSPORT_ERROR honesto");
 }
 
+static void testActivityEvents() {
+    g_current = "bitacora/eventos";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    exec(d, "track.create", R"({"kind":"midi","name":"Bitacora"})", false, false, {}, "agente-test");
+    exec(d, "track.get", R"({"trackId":9999})", false, false, {}, "agente-test"); // fallo a proposito
+
+    auto lst = exec(d, "activity.list", R"({"actor":"agente-test"})");
+    CHECK(lst.ok && lst.result.find("entries")->asArray().size() >= 2, "activity.list filtra por actor");
+    bool sawCreate = false, sawFail = false;
+    for (const auto& e : lst.result.find("entries")->asArray()) {
+        if (e.find("command")->asString() == "track.create" && e.find("ok")->asBool()) sawCreate = true;
+        if (!e.find("ok")->asBool() && e.find("errorCode") && e.find("errorCode")->asString() == "NOT_FOUND") sawFail = true;
+    }
+    CHECK(sawCreate && sawFail, "la bitacora registra exito y error con codigo");
+
+    auto sum = exec(d, "activity.summary", "{}");
+    CHECK(sum.ok && sum.result.find("byActor")->find("agente-test") != nullptr &&
+              sum.result.find("failures")->asInt() >= 1,
+          "activity.summary cuenta por actor y fallos");
+
+    auto sub = exec(d, "events.subscribe", R"({"categories":["track"]})");
+    CHECK(sub.ok, "events.subscribe ok");
+    int64_t subId = sub.result.find("subscriptionId")->asInt();
+    exec(d, "track.create", R"({"kind":"audio","name":"Evt"})");
+    exec(d, "transport.set_tempo", R"({"bpm":99})");
+    auto poll = exec(d, "events.poll", "{\"subscriptionId\":" + std::to_string(subId) + "}");
+    CHECK(poll.ok, "events.poll ok");
+    bool sawTrack = false, sawTransport = false;
+    for (const auto& e : poll.result.find("events")->asArray()) {
+        if (e.find("command")->asString() == "track.create") sawTrack = true;
+        if (e.find("command")->asString().rfind("transport.", 0) == 0) sawTransport = true;
+    }
+    CHECK(sawTrack && !sawTransport, "la suscripcion filtra por categoria track");
+    auto poll2 = exec(d, "events.poll", "{\"subscriptionId\":" + std::to_string(subId) + "}");
+    CHECK(poll2.ok && poll2.result.find("events")->asArray().empty(), "segundo poll sin eventos nuevos");
+    auto unsub = exec(d, "events.unsubscribe", "{\"subscriptionId\":" + std::to_string(subId) + "}");
+    CHECK(unsub.ok, "events.unsubscribe ok");
+    auto poll3 = exec(d, "events.poll", "{\"subscriptionId\":" + std::to_string(subId) + "}");
+    CHECK(!poll3.ok && poll3.error.code == "NOT_FOUND", "poll tras unsubscribe -> NOT_FOUND");
+}
+
 int main() {
     g_tmp = fs::temp_directory_path() / "daw_phase1_tests";
     std::error_code ec;
@@ -1708,6 +1751,7 @@ int main() {
     testRecording();
     testVst3HostDirect();
     testVst3Integration();
+    testActivityEvents();
 
     fs::remove_all(g_tmp, ec);
     std::cout << "\nRESULTADO: " << g_pass << " ok, " << g_fail << " fallos\n";

@@ -7,6 +7,7 @@
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -239,6 +240,16 @@ std::vector<CommandSpec> buildSpecs() {
         S("history.list", "Profundidad del historial.", "read", false, false, {}),
         S("history.undo", "Deshace la última operación.", "edit", false, true, {}),
         S("history.redo", "Rehace la última operación deshecha.", "edit", false, true, {}),
+        S("activity.list", "Bitacora: entradas desde seq (filtros actor/ok).", "read", false, false,
+          {P{"sinceSeq", "integer", false, ""}, P{"limit", "integer", false, "defecto 100, max 1000"},
+           P{"actor", "string", false, ""}, P{"ok", "boolean", false, ""}}),
+        S("activity.summary", "Resumen de la bitacora por actor, categoria y fallo.", "read", false, false, {}),
+        S("events.subscribe", "Crea una suscripcion a eventos (categorias opcionales).", "read", false, false,
+          {P{"categories", "array", false, "ej. [\"track\",\"transport\",\"plugin\"]"}}),
+        S("events.poll", "Lee eventos nuevos de una suscripcion y avanza el cursor.", "read", false, false,
+          {P{"subscriptionId", "integer", true, ""}, P{"limit", "integer", false, "defecto 100"}}),
+        S("events.unsubscribe", "Cancela una suscripcion.", "read", false, false,
+          {P{"subscriptionId", "integer", true, ""}}),
         S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
           {P{"trackId", "integer", false, ""}}),
         S("automation.create", "Crea una lane (gainDb|pan|fxParam) para una pista.", "edit", false, true,
@@ -465,7 +476,75 @@ void Dispatcher::afterMutation() {
     }
 }
 
+void Dispatcher::appendLog(LogEntry entry) {
+    std::lock_guard<std::mutex> lk(logMutex_);
+    entry.seq = ++logSeq_;
+    log_.push_back(std::move(entry));
+    while (log_.size() > 8192) log_.pop_front();
+}
+
+std::vector<LogEntry> Dispatcher::logSince(int64_t sinceSeq, size_t limit) const {
+    std::lock_guard<std::mutex> lk(logMutex_);
+    std::vector<LogEntry> out;
+    for (const auto& e : log_) {
+        if (e.seq <= sinceSeq) continue;
+        out.push_back(e);
+        if (out.size() >= limit) break;
+    }
+    return out;
+}
+
+int64_t Dispatcher::lastLogSeq() const {
+    std::lock_guard<std::mutex> lk(logMutex_);
+    return logSeq_;
+}
+
+json::Value Dispatcher::logEntryToJson(const LogEntry& e) const {
+    Value j = Value::object();
+    j.set("seq", Value::integer(e.seq));
+    j.set("category", Value::str(e.category));
+    j.set("command", Value::str(e.command));
+    j.set("actor", Value::str(e.actor));
+    j.set("ok", Value::boolean(e.ok));
+    if (!e.errorCode.empty()) j.set("errorCode", Value::str(e.errorCode));
+    if (e.trackId != 0) j.set("trackId", Value::integer(e.trackId));
+    j.set("stateVersion", Value::integer(e.stateVersion));
+    j.set("durationMs", Value::number(e.durationMs));
+    if (!e.paramsSummary.empty()) j.set("paramsSummary", Value::str(e.paramsSummary));
+    return j;
+}
+
 ExecResult Dispatcher::execute(const std::string& command, const json::Value& params, const CallContext& ctx) {
+    auto t0 = std::chrono::steady_clock::now();
+    ExecResult r = executeInternal(command, params, ctx);
+    double durMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    LogEntry e;
+    size_t dot = command.find('.');
+    e.category = dot == std::string::npos ? command : command.substr(0, dot);
+    e.command = command;
+    e.actor = ctx.actor.empty() ? "local" : ctx.actor;
+    e.ok = r.ok;
+    e.errorCode = r.ok ? "" : r.error.code;
+    if (params.isObject()) {
+        if (const Value* tv = params.find("trackId"); tv && tv->type() == Value::Type::Int) e.trackId = tv->asInt();
+        std::string summary;
+        size_t shown = 0;
+        for (const auto& kv : params.asObject()) {
+            if (shown >= 8) break;
+            if (!summary.empty()) summary += ",";
+            summary += kv.first;
+            ++shown;
+        }
+        e.paramsSummary = summary;
+    }
+    if (ctx.simulate) e.paramsSummary += (e.paramsSummary.empty() ? "" : ",") + std::string("simulate");
+    e.stateVersion = stateVersion_;
+    e.durationMs = durMs;
+    appendLog(std::move(e));
+    return r;
+}
+
+ExecResult Dispatcher::executeInternal(const std::string& command, const json::Value& params, const CallContext& ctx) {
     ExecResult res;
     const CommandSpec* spec = findSpec(command);
     if (!spec) {
@@ -512,6 +591,8 @@ ExecResult Dispatcher::execute(const std::string& command, const json::Value& pa
     bool preHasRender = hasLastRender_;
     Value preRenderStats = lastRenderStats_;
     auto preAllowed = allowedDirs_;
+    auto preSubs = subscriptions_;
+    int64_t preNextSub = nextSubscriptionId_;
     std::string preFilePath = project_.filePath;
 
     Outcome out = handle(command, params, ctx);
@@ -521,6 +602,8 @@ ExecResult Dispatcher::execute(const std::string& command, const json::Value& pa
         stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
         hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
         allowedDirs_ = preAllowed;
+        subscriptions_ = preSubs;
+        nextSubscriptionId_ = preNextSub;
         project_.filePath = preFilePath;
         res.error = out.error;
         return res;
@@ -543,6 +626,8 @@ ExecResult Dispatcher::execute(const std::string& command, const json::Value& pa
         stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
         hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
         allowedDirs_ = preAllowed;
+        subscriptions_ = preSubs;
+        nextSubscriptionId_ = preNextSub;
         project_.filePath = preFilePath;
         if (out.result.isObject()) out.result.set("simulated", Value::boolean(true));
     } else if (spec->mutating) {
@@ -563,6 +648,8 @@ ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const C
     bool preHasRender = hasLastRender_;
     Value preRenderStats = lastRenderStats_;
     auto preAllowed = allowedDirs_;
+    auto preSubs = subscriptions_;
+    int64_t preNextSub = nextSubscriptionId_;
     std::string preFilePath = project_.filePath;
 
     // En simulate, cada subcomando trabaja sobre el estado simulado acumulado
@@ -579,6 +666,8 @@ ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const C
             stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
             hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
             allowedDirs_ = preAllowed;
+            subscriptions_ = preSubs;
+            nextSubscriptionId_ = preNextSub;
             project_.filePath = preFilePath;
             res.error = sub.error;
             res.failedIndex = static_cast<int>(i);
@@ -596,6 +685,8 @@ ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const C
         stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
         hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
         allowedDirs_ = preAllowed;
+        subscriptions_ = preSubs;
+        nextSubscriptionId_ = preNextSub;
         project_.filePath = preFilePath;
     } else {
         // Historial del lote = una sola entrada (el estado previo al lote).
@@ -2603,6 +2694,118 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("trackId", Value::integer(tid));
         j.set("effectId", Value::integer(effId));
         j.set("closed", Value::boolean(closed));
+        return okOut(std::move(j));
+    }
+    // ---- Fase 4 B1: bitacora y eventos
+    if (name == "activity.list") {
+        int64_t since = 0, limit = 100;
+        if (auto e = optInt(params, "sinceSeq", since)) return errOut(*e);
+        if (auto e = optInt(params, "limit", limit)) return errOut(*e);
+        if (!rangeCheckInt(limit, 1, 1000, "limit", err)) return errOut(err);
+        std::string actorFilter;
+        if (auto e = optStr(params, "actor", actorFilter)) return errOut(*e);
+        bool okFilter = false;
+        bool hasOkFilter = params.has("ok");
+        if (hasOkFilter) {
+            if (auto e = optBool(params, "ok", okFilter)) return errOut(*e);
+        }
+        Value arr = Value::array();
+        int64_t lastShown = since;
+        {
+            std::lock_guard<std::mutex> lk(logMutex_);
+            for (const auto& e : log_) {
+                if (e.seq <= since) continue;
+                if (!actorFilter.empty() && e.actor != actorFilter) continue;
+                if (hasOkFilter && e.ok != okFilter) continue;
+                arr.push(logEntryToJson(e));
+                lastShown = e.seq;
+                if (static_cast<int64_t>(arr.asArray().size()) >= limit) break;
+            }
+        }
+        Value j = Value::object();
+        j.set("entries", std::move(arr));
+        j.set("nextSeq", Value::integer(lastShown));
+        j.set("lastSeq", Value::integer(lastLogSeq()));
+        return okOut(std::move(j));
+    }
+    if (name == "activity.summary") {
+        Value byActor = Value::object();
+        Value byCategory = Value::object();
+        int64_t total = 0, failures = 0;
+        {
+            std::lock_guard<std::mutex> lk(logMutex_);
+            total = static_cast<int64_t>(log_.size());
+            for (const auto& e : log_) {
+                if (!e.ok) ++failures;
+                auto bump = [](Value& m, const std::string& k) {
+                    const Value* cur = m.find(k);
+                    m.set(k, Value::integer(cur ? cur->asInt() + 1 : 1));
+                };
+                bump(byActor, e.actor);
+                bump(byCategory, e.category);
+            }
+        }
+        Value j = Value::object();
+        j.set("total", Value::integer(total));
+        j.set("failures", Value::integer(failures));
+        j.set("byActor", std::move(byActor));
+        j.set("byCategory", std::move(byCategory));
+        j.set("lastSeq", Value::integer(lastLogSeq()));
+        return okOut(std::move(j));
+    }
+    if (name == "events.subscribe") {
+        Subscription sub;
+        sub.cursor = lastLogSeq();
+        if (const Value* cats = params.find("categories")) {
+            if (!cats->isArray()) return errOut("VALIDATION_INVALID_TYPE", "categories debe ser array de textos", "categories");
+            for (const auto& cv : cats->asArray()) {
+                if (!cv.isString()) return errOut("VALIDATION_INVALID_TYPE", "categories debe contener textos", "categories");
+                sub.categories.push_back(cv.asString());
+            }
+        }
+        int64_t id = nextSubscriptionId_++;
+        subscriptions_[id] = std::move(sub);
+        Value j = Value::object();
+        j.set("subscriptionId", Value::integer(id));
+        j.set("fromSeq", Value::integer(lastLogSeq()));
+        return okOut(std::move(j));
+    }
+    if (name == "events.poll") {
+        int64_t subId = 0;
+        if (auto e = reqInt(params, "subscriptionId", subId, *spec)) return errOut(*e);
+        auto it = subscriptions_.find(subId);
+        if (it == subscriptions_.end()) return errOut("NOT_FOUND", "suscripcion no encontrada", "subscriptionId");
+        int64_t limit = 100;
+        if (auto e = optInt(params, "limit", limit)) return errOut(*e);
+        if (!rangeCheckInt(limit, 1, 1000, "limit", err)) return errOut(err);
+        Value arr = Value::array();
+        int64_t cursor = it->second.cursor;
+        auto cats = it->second.categories;
+        int64_t lastShown = cursor;
+        {
+            std::lock_guard<std::mutex> lk(logMutex_);
+            for (const auto& e : log_) {
+                if (e.seq <= cursor) continue;
+                lastShown = e.seq;
+                if (!cats.empty() && std::find(cats.begin(), cats.end(), e.category) == cats.end()) continue;
+                arr.push(logEntryToJson(e));
+                if (static_cast<int64_t>(arr.asArray().size()) >= limit) break;
+            }
+        }
+        it->second.cursor = lastShown;
+        Value j = Value::object();
+        j.set("events", std::move(arr));
+        j.set("nextSeq", Value::integer(lastShown));
+        return okOut(std::move(j));
+    }
+    if (name == "events.unsubscribe") {
+        int64_t subId = 0;
+        if (auto e = reqInt(params, "subscriptionId", subId, *spec)) return errOut(*e);
+        auto it = subscriptions_.find(subId);
+        if (it == subscriptions_.end()) return errOut("NOT_FOUND", "suscripcion no encontrada", "subscriptionId");
+        subscriptions_.erase(it);
+        Value j = Value::object();
+        j.set("closed", Value::boolean(true));
         return okOut(std::move(j));
     }
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);

@@ -12,7 +12,13 @@ def check(name, cond, extra=""):
 def run_lines(args, lines):
     inp = "\n".join(lines) + "\n"
     p = subprocess.run([str(DAW)] + args, input=inp, capture_output=True, text=True, timeout=60, cwd=str(ROOT))
-    out = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
+    out = []
+    for l in p.stdout.splitlines():
+        if not l.strip():
+            continue
+        o = json.loads(l)
+        if isinstance(o, dict) and "id" in o:  # descartar notificaciones MCP sin id
+            out.append(o)
     return p, out
 
 # --- MCP subprocess ---

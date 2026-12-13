@@ -63,6 +63,9 @@ Value McpServer::callTool(const Value& params) {
     }
     CallContext ctx;
     ctx.permissions = permissions_;
+    ctx.actor = "mcp";
+    if (const Value* a = params.find("_actor")) { if (a->isString()) ctx.actor = a->asString(); }
+    if (const Value* a = params.find("actor")) { if (a->isString()) ctx.actor = a->asString(); }
     if (const Value* c = params.find("_confirm")) ctx.confirm = c->asBool();
     if (const Value* c = params.find("confirm")) ctx.confirm = c->asBool();
     if (const Value* s = params.find("_simulate")) ctx.simulate = s->asBool();
@@ -124,6 +127,7 @@ std::optional<Value> McpServer::handleMessage(const Value& msg) {
         info.set("version", Value::str("0.1.0-phase1"));
         result.set("serverInfo", std::move(info));
         initialized_ = true;
+        lastNotifiedSeq_ = dispatcher_.lastLogSeq();
         return resultResponse(id, std::move(result));
     }
     if (method.rfind("notifications/", 0) == 0) {
@@ -157,6 +161,21 @@ int McpServer::serveStdio() {
         }
         auto resp = handleMessage(*parsed.value);
         if (resp) std::cout << json::stringify(*resp) << "\n" << std::flush;
+        // Notificaciones de eventos nuevos (bitácora del dispatcher).
+        if (initialized_) {
+            auto entries = dispatcher_.logSince(lastNotifiedSeq_, 100);
+            for (const auto& e : entries) {
+                Value n = Value::object();
+                n.set("jsonrpc", Value::str("2.0"));
+                n.set("method", Value::str("notifications/message"));
+                Value prm = Value::object();
+                prm.set("level", Value::str("info"));
+                prm.set("data", Value::str(json::stringify(dispatcher_.logEntryToJson(e))));
+                n.set("params", std::move(prm));
+                std::cout << json::stringify(n) << "\n" << std::flush;
+                lastNotifiedSeq_ = e.seq;
+            }
+        }
     }
     return 0;
 }
