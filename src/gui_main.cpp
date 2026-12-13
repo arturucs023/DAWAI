@@ -4,6 +4,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <windowsx.h>
+#include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -17,10 +19,12 @@
 #include <string>
 #include <vector>
 #include "audio/Wasapi.hpp"
+#include "audio/Wav.hpp"
 #include "core/Commands.hpp"
 
 #pragma comment(linker, "/SUBSYSTEM:WINDOWS")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "avrt.lib")
@@ -43,6 +47,13 @@ static HWND g_mixCanvas = nullptr;
 static HWND g_autoCanvas = nullptr;
 static HWND g_autoLaneList = nullptr;
 static HWND g_browserList = nullptr;
+static HWND g_brSearch = nullptr;
+static HWND g_brInfo = nullptr;
+static HWND g_favBtn = nullptr;
+static HWND g_brCatBtns[4] = {};
+static std::vector<json::Value> g_brFavorites;
+static std::vector<json::Value> g_brRecents;
+static HWND g_learnProgress = nullptr;
 static HWND g_learnList = nullptr;
 static HWND g_learnStep = nullptr;
 static HWND g_tutorQ = nullptr;
@@ -340,19 +351,36 @@ static void refreshClipsCache() {
 
 static void refreshAutomation() {
     g_autoLanes = json::Value::array();
-    if (g_selTrack != 0) {
-        auto p = obj();
-        p.set("trackId", json::Value::integer(g_selTrack));
-        auto r = exec("automation.list", p);
-        if (r.ok) g_autoLanes = r.result;
+    {
+        auto r = exec("automation.list", obj()); // sin filtro: todas (se filtra aqui)
+        if (r.ok) {
+            for (const auto& l : r.result.asArray()) {
+                int64_t ltid = l.find("trackId")->asInt();
+                std::string target = l.find("target")->asString();
+                bool own = g_selTrack != 0 && ltid == g_selTrack;
+                bool isMaster = target == "masterGainDb";
+                bool isSend = target == "sendDb" && ltid == g_selTrack;
+                if (own || isMaster || isSend) g_autoLanes.push(l);
+            }
+        }
     }
+    if (g_selLaneIdx >= static_cast<int>(g_autoLanes.asArray().size())) g_selLaneIdx = -1;
     if (g_autoLaneList) {
         SendMessageA(g_autoLaneList, LB_RESETCONTENT, 0, 0);
         int idx = 0;
         for (const auto& l : g_autoLanes.asArray()) {
-            std::string label = l.find("target")->asString();
-            if (label == "fxParam")
-                label += " fx" + std::to_string(l.find("effectId")->asInt()) + " p" + std::to_string(l.find("paramId")->asInt());
+            std::string target = l.find("target")->asString();
+            std::string label;
+            if (target == "gainDb") label = "Volumen";
+            else if (target == "pan") label = "Paneo";
+            else if (target == "masterGainDb") label = "Master ganancia";
+            else if (target == "sendDb") {
+                const TrackInfo* bus = nullptr;
+                for (const auto& t2 : g_tracks) if (t2.id == l.find("effectId")->asInt()) bus = &t2;
+                label = "Envio -> " + (bus ? bus->name : std::string("?"));
+            } else if (target == "fxParam")
+                label = "FxP fx" + std::to_string(l.find("effectId")->asInt()) + " p" + std::to_string(l.find("paramId")->asInt());
+            else label = target;
             label += " (" + std::to_string(l.find("points")->asArray().size()) + " pts)";
             int w = static_cast<int>(SendMessageA(g_autoLaneList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
             SendMessageA(g_autoLaneList, LB_SETITEMDATA, w, static_cast<LPARAM>(l.find("id")->asInt()));
@@ -368,6 +396,159 @@ static void refreshAutomation() {
 }
 
 static void setWorkspace(int idx); // definida mas abajo (seccion de IDs/main)
+
+// ---------------- Browser (sidebar profesional) ----------------
+static int g_brCat = 0; // 0 plugins, 1 samples, 2 favoritos, 3 recientes
+static std::vector<json::Value> g_brPlugins;
+static std::vector<json::Value> g_brSamples;
+static std::vector<json::Value> g_brItems;
+static std::string brLower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+static bool brItemIsSample(const json::Value& it) {
+    if (it.find("kind") && it.find("kind")->isString()) {
+        std::string k = it.find("kind")->asString();
+        if (k == "sample") return true;
+        if (k == "plugin") return false;
+    }
+    return it.find("durationSeconds") != nullptr;
+}
+static std::string brItemId(const json::Value& it) {
+    std::string path = it.find("path") ? it.find("path")->asString() : "";
+    if (brItemIsSample(it)) return "s|" + path;
+    std::string cid = it.find("classId") ? it.find("classId")->asString() : "";
+    return "p|" + path + "#" + cid;
+}
+static json::Value brNormalizePlugin(const json::Value& e) {
+    json::Value j = json::Value::object();
+    j.set("kind", json::Value::str("plugin"));
+    j.set("label", json::Value::str(e.find("name") && e.find("name")->isString() && !e.find("name")->asString().empty()
+                                       ? e.find("name")->asString()
+                                       : std::string("(sin nombre)")));
+    j.set("path", json::Value::str(e.find("path") ? e.find("path")->asString() : ""));
+    j.set("format", json::Value::str(e.find("format") ? e.find("format")->asString() : "?"));
+    j.set("classId", json::Value::str(e.find("classId") ? e.find("classId")->asString() : ""));
+    j.set("loadable", json::Value::boolean(e.find("loadable") ? e.find("loadable")->asBool() : false));
+    if (e.find("latencySamples")) j.set("latencySamples", *e.find("latencySamples"));
+    return j;
+}
+static json::Value brNormalizeSample(const json::Value& e) {
+    json::Value j = json::Value::object();
+    j.set("kind", json::Value::str("sample"));
+    j.set("label", json::Value::str(e.find("name") ? e.find("name")->asString() : "?"));
+    j.set("path", json::Value::str(e.find("path") ? e.find("path")->asString() : ""));
+    if (e.find("durationSeconds")) j.set("durationSeconds", *e.find("durationSeconds"));
+    if (e.find("sampleRate")) j.set("sampleRate", *e.find("sampleRate"));
+    if (e.find("channels")) j.set("channels", *e.find("channels"));
+    if (e.find("readable")) j.set("readable", *e.find("readable"));
+    return j;
+}
+static bool brIsFavorite(const std::string& id) {
+    for (const auto& f : g_brFavorites)
+        if (brItemId(f) == id) return true;
+    return false;
+}
+static void brTouchRecent(const json::Value& item) {
+    std::string id = brItemId(item);
+    g_brRecents.erase(std::remove_if(g_brRecents.begin(), g_brRecents.end(),
+                                     [&](const json::Value& v) { return brItemId(v) == id; }),
+                      g_brRecents.end());
+    g_brRecents.insert(g_brRecents.begin(), item);
+    if (g_brRecents.size() > 10) g_brRecents.resize(10);
+}
+static void updateBrowserInfo(int idx) {
+    if (!g_brInfo) return;
+    if (idx < 0 || idx >= static_cast<int>(g_brItems.size())) {
+        SetWindowTextA(g_brInfo, "(selecciona un elemento del Browser)");
+        return;
+    }
+    const json::Value& it = g_brItems[static_cast<size_t>(idx)];
+    std::string path = it.find("path") ? it.find("path")->asString() : "";
+    std::string tail = fs::path(path).filename().string();
+    std::string label = it.find("label") ? it.find("label")->asString() : "?";
+    std::string txt;
+    if (brItemIsSample(it)) {
+        char buf[512];
+        double dur = it.find("durationSeconds") ? it.find("durationSeconds")->asDouble() : 0.0;
+        int64_t sr = it.find("sampleRate") ? it.find("sampleRate")->asInt() : 0;
+        int64_t ch = it.find("channels") ? it.find("channels")->asInt() : 0;
+        std::snprintf(buf, sizeof(buf), "%s\r\n%.1f s | %lld Hz | %lld ch\r\n%s", label.c_str(), dur,
+                      static_cast<long long>(sr), static_cast<long long>(ch), tail.c_str());
+        txt = buf;
+    } else {
+        std::string fmt = it.find("format") ? it.find("format")->asString() : "?";
+        bool loadable = it.find("loadable") ? it.find("loadable")->asBool() : false;
+        std::string lat = it.find("latencySamples") ? (" · lat " + std::to_string(it.find("latencySamples")->asInt())) : "";
+        txt = label + "\r\n[" + fmt + "]" + (loadable ? "" : " (no cargable)") + lat + "\r\n" + tail;
+    }
+    SetWindowTextA(g_brInfo, txt.c_str());
+    if (g_favBtn)
+        SendMessageA(g_favBtn, BM_SETCHECK, brIsFavorite(brItemId(it)) ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+static void refreshBrowserList() {
+    g_brItems.clear();
+    std::string q;
+    if (g_brSearch) {
+        char buf[256] = {};
+        GetWindowTextA(g_brSearch, buf, sizeof(buf));
+        q = brLower(buf);
+    }
+    auto matches = [&](const std::string& hay) { return q.empty() || brLower(hay).find(q) != std::string::npos; };
+    if (g_brCat == 0) {
+        for (const auto& e : g_brPlugins) {
+            json::Value n = brNormalizePlugin(e);
+            if (matches(n.find("label")->asString() + " " + n.find("path")->asString())) g_brItems.push_back(n);
+        }
+    } else if (g_brCat == 1) {
+        for (const auto& e : g_brSamples) {
+            json::Value n = brNormalizeSample(e);
+            if (matches(n.find("label")->asString() + " " + n.find("path")->asString())) g_brItems.push_back(n);
+        }
+    } else if (g_brCat == 2) {
+        for (const auto& e : g_brFavorites)
+            if (matches(e.find("label")->asString() + " " + e.find("path")->asString())) g_brItems.push_back(e);
+    } else {
+        for (const auto& e : g_brRecents)
+            if (matches(e.find("label")->asString() + " " + e.find("path")->asString())) g_brItems.push_back(e);
+    }
+    if (g_browserList) {
+        SendMessageA(g_browserList, LB_RESETCONTENT, 0, 0);
+        for (size_t i = 0; i < g_brItems.size(); ++i) {
+            const auto& it = g_brItems[i];
+            std::string label;
+            if (brItemIsSample(it)) {
+                label = it.find("label")->asString();
+                if (it.find("durationSeconds")) {
+                    char db[32];
+                    std::snprintf(db, sizeof(db), " %.1fs", it.find("durationSeconds")->asDouble());
+                    label += db;
+                }
+            } else {
+                label = it.find("label")->asString();
+                std::string fmt = it.find("format") ? it.find("format")->asString() : "?";
+                bool loadable = it.find("loadable") ? it.find("loadable")->asBool() : false;
+                label += " [" + fmt + "]" + (loadable ? "" : " (no cargable)");
+                if (it.find("latencySamples")) label += " lat=" + std::to_string(it.find("latencySamples")->asInt());
+            }
+            int w = static_cast<int>(SendMessageA(g_browserList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
+            SendMessageA(g_browserList, LB_SETITEMDATA, w, static_cast<LPARAM>(i));
+        }
+        if (!g_brItems.empty()) SendMessageA(g_browserList, LB_SETCURSEL, 0, 0);
+    }
+    updateBrowserInfo(g_brItems.empty() ? -1 : 0);
+}
+static void setBrowserCategory(int cat) {
+    g_brCat = cat;
+    for (int i = 0; i < 4; ++i) {
+        HWND b = g_brCatBtns[i];
+        if (b) {
+            SendMessageA(b, BM_SETCHECK, i == cat ? BST_CHECKED : BST_UNCHECKED, 0);
+            InvalidateRect(b, nullptr, FALSE);
+        }
+    }
+    refreshBrowserList();
+}
 
 // ---------------- Piano Roll (editor MIDI) ----------------
 static const int kRollKeysW = 56;
@@ -1181,6 +1362,12 @@ static void saveClipColors() {
     for (const auto& kv : g_clipColorOverride)
         cols.set(std::to_string(kv.first), json::Value::integer(kv.second));
     root.set("clipColors", std::move(cols));
+    json::Value favs = json::Value::array();
+    for (const auto& f : g_brFavorites) favs.push(f);
+    root.set("browserFavorites", std::move(favs));
+    json::Value recs = json::Value::array();
+    for (const auto& f : g_brRecents) recs.push(f);
+    root.set("browserRecents", std::move(recs));
     std::ofstream out(clipColorPrefsPath(), std::ios::binary | std::ios::trunc);
     if (out) out << json::stringify(root);
 }
@@ -1198,6 +1385,10 @@ static void loadClipColors() {
         } catch (...) {
         }
     }
+    if (parsed.value->find("browserFavorites") && parsed.value->find("browserFavorites")->isArray())
+        for (const auto& v : parsed.value->find("browserFavorites")->asArray()) g_brFavorites.push_back(v);
+    if (parsed.value->find("browserRecents") && parsed.value->find("browserRecents")->isArray())
+        for (const auto& v : parsed.value->find("browserRecents")->asArray()) g_brRecents.push_back(v);
 }
 static void refreshMarkers() {
     g_markersCache.clear();
@@ -2079,6 +2270,82 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
+// ---------------- Browser: arrastrar samples a la Playlist ----------------
+static HWND g_brDragPopup = nullptr;
+static bool g_brDragging = false;
+static int g_brDragItem = -1;
+static POINT g_brDragStart{};
+static LRESULT CALLBACK brDragSubclassProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_LBUTTONDOWN) {
+        g_brDragStart = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        g_brDragging = false;
+        g_brDragItem = static_cast<int>(SendMessageA(h, LB_GETCURSEL, 0, 0));
+    } else if (msg == WM_MOUSEMOVE && (wp & MK_LBUTTON) && g_brDragItem >= 0 &&
+               g_brDragItem < static_cast<int>(g_brItems.size())) {
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (!g_brDragging && std::abs(pt.x - g_brDragStart.x) + std::abs(pt.y - g_brDragStart.y) > 10 &&
+            brItemIsSample(g_brItems[static_cast<size_t>(g_brDragItem)])) {
+            g_brDragging = true;
+            SetCapture(h);
+            std::string label = g_brItems[static_cast<size_t>(g_brDragItem)].find("label")->asString();
+            g_brDragPopup = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TRANSPARENT, "STATIC", label.c_str(),
+                                            WS_POPUP | WS_BORDER, 0, 0, 180, 20, nullptr, nullptr, nullptr, nullptr);
+            if (g_brDragPopup) ShowWindow(g_brDragPopup, SW_SHOWNOACTIVATE);
+        }
+        if (g_brDragging && g_brDragPopup) {
+            POINT scr{};
+            GetCursorPos(&scr);
+            SetWindowPos(g_brDragPopup, HWND_TOPMOST, scr.x + 14, scr.y + 10, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    } else if (msg == WM_LBUTTONUP && g_brDragging) {
+        g_brDragging = false;
+        if (g_brDragPopup) { DestroyWindow(g_brDragPopup); g_brDragPopup = nullptr; }
+        ReleaseCapture();
+        POINT scr{};
+        GetCursorPos(&scr);
+        POINT cpt = scr;
+        bool dropped = false;
+        if (g_arrCanvas) {
+            ScreenToClient(g_arrCanvas, &cpt);
+            RECT crc{};
+            GetClientRect(g_arrCanvas, &crc);
+            if (PtInRect(&crc, cpt)) {
+                if (g_wsActive != 0) setWorkspace(0);
+                ScreenToClient(g_arrCanvas, &cpt);
+                int row = (cpt.y - kArrRulerH) / g_arrRowH + g_arrScrollRow;
+                if (row >= 0 && row < static_cast<int>(g_tracks.size())) {
+                    const auto& tr = g_tracks[static_cast<size_t>(row)];
+                    const auto& item = g_brItems[static_cast<size_t>(g_brDragItem)];
+                    std::string path = item.find("path") ? item.find("path")->asString() : "";
+                    if (tr.kind != "audio") {
+                        setStatus("Suelta el sample sobre una pista de audio (la fila destino es " + tr.name + ")");
+                    } else {
+                        int64_t tick = arrXToTick(cpt.x, crc);
+                        int64_t snap = kArrSnaps[g_arrSnapIdx];
+                        tick = (tick / snap) * snap;
+                        auto p = obj();
+                        p.set("trackId", json::Value::integer(tr.id));
+                        p.set("sourcePath", json::Value::str(path));
+                        p.set("startTick", json::Value::integer(std::max<int64_t>(0, tick)));
+                        auto r = exec("audio.create_clip", p);
+                        setStatus(r.ok ? ("Sample insertado en " + tr.name + " (tick " + std::to_string(tick) + ")")
+                                       : std::string("Error: ") + r.error.code + " " + r.error.message);
+                        if (r.ok) {
+                            g_selTrack = tr.id;
+                            refreshClipsCache();
+                        }
+                    }
+                    dropped = true;
+                }
+            }
+        }
+        if (!dropped) setStatus("Suelta el sample sobre la Playlist (pista de audio)");
+        g_brDragItem = -1;
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 // ---------------- Mixer ----------------
 static std::vector<float> g_peakHoldDb;
 struct MixFxInfo { int64_t id = 0; std::string label; bool enabled = true; };
@@ -2912,6 +3179,7 @@ static void autoRangeFor(const json::Value& lane, double& lo, double& hi) {
     double absLo = -60, absHi = 6;
     if (target == "pan") { absLo = -1; absHi = 1; }
     else if (target == "fxParam") { absLo = 0; absHi = 1; }
+    else if (target == "masterGainDb" || target == "sendDb") { absLo = -60; absHi = 12; }
     lo = absLo;
     hi = absHi;
     if (!lane.find("points") || lane.find("points")->asArray().empty()) return;
@@ -2930,6 +3198,11 @@ static void autoRangeFor(const json::Value& lane, double& lo, double& hi) {
         if (hi - lo < full * 0.06) { lo = std::max(absLo, lo - full * 0.03); hi = std::min(absHi, hi + full * 0.03); }
     }
 }
+static bool g_autoSnapOn = true;
+struct AutoPointSnap { int64_t id = 0, tick = 0; double value = 0; std::string curve = "linear"; };
+static std::set<int64_t> g_selAutoPoints;
+static std::vector<AutoPointSnap> g_autoDragSet;
+static std::vector<AutoPointSnap> g_autoClipboard;
 static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT) {
@@ -2986,9 +3259,29 @@ static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         for (const auto& pt : lane.find("points")->asArray()) {
             int x = tx(pt.find("tick")->asInt());
             int y = vy(pt.find("value")->asDouble());
-            HBRUSH br = CreateSolidBrush(pal().sel);
+            int64_t pid = pt.find("id")->asInt();
+            bool psel = g_selAutoPoints.count(pid) != 0 || pid == g_autoDragPoint;
+            HBRUSH br = CreateSolidBrush(psel ? pal().accent : pal().panel);
+            HPEN pp3 = CreatePen(PS_SOLID, 1, psel ? RGB(255, 255, 255) : pal().accent);
+            HBRUSH obr = static_cast<HBRUSH>(SelectObject(hdc, br));
+            HPEN opr = static_cast<HPEN>(SelectObject(hdc, pp3));
             Ellipse(hdc, x - 6, y - 6, x + 6, y + 6);
+            SelectObject(hdc, obr);
+            SelectObject(hdc, opr);
             DeleteObject(br);
+            DeleteObject(pp3);
+        }
+        // Playhead sincronizado con el transporte
+        {
+            int px2 = tx(g_posTick);
+            if (px2 >= 20 && px2 <= rc.right - 20) {
+                HPEN ph2 = CreatePen(PS_SOLID, 2, pal().danger);
+                HPEN oph2 = static_cast<HPEN>(SelectObject(hdc, ph2));
+                MoveToEx(hdc, px2, 20, nullptr);
+                LineTo(hdc, px2, rc.bottom - 20);
+                SelectObject(hdc, oph2);
+                DeleteObject(ph2);
+            }
         }
         char label[128];
         std::snprintf(label, sizeof(label), "lane %s (tick 0..%lld)", target.c_str(), static_cast<long long>(maxTick));
@@ -3024,8 +3317,33 @@ static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     setStatus(r.ok ? "Punto eliminado" : std::string("Error: ") + r.error.code);
                     refreshAutomation();
                 } else {
-                    g_autoDragPoint = pt.find("id")->asInt();
+                    int64_t pid = pt.find("id")->asInt();
+                    if (GetKeyState(VK_CONTROL) & 0x8000) {
+                        if (g_selAutoPoints.count(pid)) g_selAutoPoints.erase(pid);
+                        else g_selAutoPoints.insert(pid);
+                        g_autoDragPoint = pid;
+                        InvalidateRect(hwnd, nullptr, TRUE);
+                        return 0;
+                    }
+                    if (!g_selAutoPoints.count(pid)) {
+                        g_selAutoPoints.clear();
+                        g_selAutoPoints.insert(pid);
+                    }
+                    g_autoDragPoint = pid;
                     g_autoDragging = true;
+                    g_autoDragSet.clear();
+                    for (const auto& q : lane.find("points")->asArray()) {
+                        int64_t qid = q.find("id")->asInt();
+                        if (g_selAutoPoints.count(qid))
+                            g_autoDragSet.push_back({qid, q.find("tick")->asInt(), q.find("value")->asDouble(),
+                                                     q.find("curve") ? q.find("curve")->asString() : std::string("linear")});
+                    }
+                    {
+                        char pbuf[96];
+                        std::snprintf(pbuf, sizeof(pbuf), "Punto tick %lld valor %.3f", static_cast<long long>(pt.find("tick")->asInt()),
+                                      pt.find("value")->asDouble());
+                        setStatus(pbuf);
+                    }
                     SetCapture(hwnd);
                 }
                 return 0;
@@ -3034,7 +3352,7 @@ static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == WM_RBUTTONDOWN) return 0;
         // Crear punto
         int64_t tick = static_cast<int64_t>(static_cast<double>(mx - 20) / std::max(1, static_cast<int>(rc.right - 40)) * static_cast<double>(maxTick));
-        tick = std::max<int64_t>(0, (tick / 120) * 120);
+        tick = std::max<int64_t>(0, g_autoSnapOn ? (tick / 480) * 480 : tick);
         double v = hi - (static_cast<double>(my - 20) / std::max(1, static_cast<int>(rc.bottom - 40))) * (hi - lo);
         v = std::max(lo, std::min(hi, v));
         auto p = obj();
@@ -3047,6 +3365,24 @@ static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_MOUSEMOVE && g_autoDragging) { InvalidateRect(hwnd, nullptr, TRUE); return 0; }
+    if (msg == WM_KEYDOWN && wp == VK_DELETE) {
+        std::set<int64_t> targets = g_selAutoPoints;
+        if (targets.empty() && g_autoDragPoint != 0) targets.insert(g_autoDragPoint);
+        if (g_selLaneIdx >= 0 && g_selLaneIdx < static_cast<int>(g_autoLanes.asArray().size())) {
+            const auto& lane = g_autoLanes.asArray()[static_cast<size_t>(g_selLaneIdx)];
+            int deleted = 0;
+            for (int64_t pid : targets) {
+                auto p = obj();
+                p.set("laneId", json::Value::integer(lane.find("id")->asInt()));
+                p.set("pointId", json::Value::integer(pid));
+                if (exec("automation.delete_point", p).ok) ++deleted;
+            }
+            g_selAutoPoints.clear();
+            setStatus("Puntos eliminados: " + std::to_string(deleted));
+            refreshAutomation();
+        }
+        return 0;
+    }
     if (msg == WM_LBUTTONUP && g_autoDragging) {
         g_autoDragging = false;
         ReleaseCapture();
@@ -3063,16 +3399,32 @@ static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         for (const auto& pt : lane.find("points")->asArray())
             maxTick = std::max(maxTick, pt.find("tick")->asInt());
         int64_t tick = static_cast<int64_t>(static_cast<double>(mx - 20) / std::max(1, static_cast<int>(rc.right - 40)) * static_cast<double>(maxTick));
-        tick = std::max<int64_t>(0, (tick / 120) * 120);
+        tick = std::max<int64_t>(0, g_autoSnapOn ? (tick / 480) * 480 : tick);
         double v = hi - (static_cast<double>(my - 20) / std::max(1, static_cast<int>(rc.bottom - 40))) * (hi - lo);
         v = std::max(lo, std::min(hi, v));
-        auto p = obj();
-        p.set("laneId", json::Value::integer(lane.find("id")->asInt()));
-        p.set("pointId", json::Value::integer(g_autoDragPoint));
-        p.set("tick", json::Value::integer(tick));
-        p.set("value", json::Value::number(v));
-        auto r = exec("automation.update_point", p);
-        setStatus(r.ok ? "Punto movido" : std::string("Error: ") + r.error.code);
+        const AutoPointSnap* primary = nullptr;
+        for (const auto& ref : g_autoDragSet)
+            if (ref.id == g_autoDragPoint) primary = &ref;
+        int moved = 0;
+        if (primary) {
+            int64_t dTick = tick - primary->tick;
+            double dVal = v - primary->value;
+            for (const auto& ref : g_autoDragSet) {
+                int64_t nt = std::max<int64_t>(0, ref.tick + dTick);
+                if (g_autoSnapOn) nt = (nt / 480) * 480;
+                double nv = std::max(lo, std::min(hi, ref.value + dVal));
+                auto p = obj();
+                p.set("laneId", json::Value::integer(lane.find("id")->asInt()));
+                p.set("pointId", json::Value::integer(ref.id));
+                p.set("tick", json::Value::integer(nt));
+                p.set("value", json::Value::number(nv));
+                if (exec("automation.update_point", p).ok) ++moved;
+            }
+            char pbuf[128];
+            std::snprintf(pbuf, sizeof(pbuf), "%d puntos movidos (tick %lld valor %.3f)", moved,
+                          static_cast<long long>(tick), v);
+            setStatus(pbuf);
+        }
         refreshAutomation();
         return 0;
     }
@@ -3094,6 +3446,10 @@ enum {
     IDC_TOOL_DRAW, IDC_TOOL_SELECT, IDC_TOOL_ERASE, IDC_QUANTIZE, IDC_SCALE, IDC_ROLLSNAP,
     IDC_DUPNOTE, IDC_UNDO, IDC_REDO, IDC_RZOOMIN, IDC_RZOOMOUT, IDC_RVDN, IDC_RVUP,
     IDC_RACKRES, IDC_RACKPAT, IDC_RACKSWING, IDC_RACKVAR, IDC_RACKDUP,
+    IDC_BRCAT_PLUGINS, IDC_BRCAT_SAMPLES, IDC_BRCAT_FAVS, IDC_BRCAT_RECENT,
+    IDC_BRSEARCH, IDC_PREVIEW, IDC_FAVBR, IDC_BRINFO,
+    IDC_NEWMASTERLANE, IDC_NEWSENDLANE, IDC_AUTOSNAP, IDC_AUTOCURVE, IDC_AUTODUP,
+    IDC_AUTOCOPY, IDC_AUTOPASTE, IDC_AUNDO, IDC_AREDO,
     IDC_LEARNSTEP
 };
 
@@ -3115,10 +3471,12 @@ static BOOL CALLBACK wsEnumProc(HWND hwnd, LPARAM lp) {
              id == IDC_RZOOMIN || id == IDC_RZOOMOUT || id == IDC_RVDN || id == IDC_RVUP ||
              hwnd == g_roll) wsOfControl = 2;
     else if (hwnd == g_mixCanvas) wsOfControl = 3;
-    else if (id == IDC_AUTOLANES || id == IDC_NEWLANE || hwnd == g_autoCanvas) wsOfControl = 4;
+    else if (id == IDC_AUTOLANES || id == IDC_NEWLANE || hwnd == g_autoCanvas ||
+             id == IDC_NEWMASTERLANE || id == IDC_NEWSENDLANE || id == IDC_AUTOSNAP || id == IDC_AUTOCURVE ||
+             id == IDC_AUTODUP || id == IDC_AUTOCOPY || id == IDC_AUTOPASTE || id == IDC_AUNDO || id == IDC_AREDO) wsOfControl = 4;
     else if (id == IDC_LEARNLIST || id == IDC_LEARNSTART || id == IDC_LEARNCHECK || id == IDC_LEARNPAUSE ||
              id == IDC_LEARNSKIP || id == IDC_LEARNRESET || id == IDC_TUTORQ || id == IDC_TUTORASK ||
-             id == IDC_TUTORAPPLY || id == IDC_TUTORA || hwnd == g_learnStep || hwnd == g_tutorLbl) wsOfControl = 5;
+             id == IDC_TUTORAPPLY || id == IDC_TUTORA || hwnd == g_learnStep || hwnd == g_tutorLbl || hwnd == g_learnProgress) wsOfControl = 5;
     if (wsOfControl >= 0) ShowWindow(hwnd, wsOfControl == ctx->active ? SW_SHOW : SW_HIDE);
     return TRUE;
 }
@@ -3191,6 +3549,11 @@ static LRESULT CALLBACK welcomeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CreateWindowA("BUTTON", "Empezar tutorial", WS_CHILD | WS_VISIBLE, 16, 104, 140, 30, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(4001)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Omitir", WS_CHILD | WS_VISIBLE, 166, 104, 100, 30, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(4002)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Mas tarde", WS_CHILD | WS_VISIBLE, 276, 104, 100, 30, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(4003)), nullptr, nullptr);
+        {
+            std::string dev = g_d.transport.deviceName ? g_d.transport.deviceName() : std::string();
+            std::string txt = dev.empty() ? "Audio: sin dispositivo (modo silencioso)" : ("Audio: " + dev);
+            CreateWindowA("STATIC", txt.c_str(), WS_CHILD | WS_VISIBLE, 16, 142, 430, 18, hwnd, nullptr, nullptr, nullptr);
+        }
         return 0;
     }
     if (msg == WM_COMMAND) {
@@ -3352,18 +3715,26 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         for (int i = 0; i < 7; ++i) {
             g_ws[i] = CreateWindowA("STATIC", "", WS_CHILD, 0, 78, 1260, 620, hwnd, nullptr, nullptr, nullptr);
         }
-        // Sidebar global: Browser + listas de pista/clip (siempre visible)
+        // Sidebar global: Browser profesional + listas de pista/clip (siempre visible)
         g_sidebar = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE | WS_BORDER, 8, 78, 208, 600, hwnd, nullptr, nullptr, nullptr);
         g_lblBrowser = CreateWindowA("STATIC", "BROWSER", WS_CHILD | WS_VISIBLE, 16, 86, 192, 18, hwnd, nullptr, nullptr, nullptr);
-        CreateWindowA("BUTTON", "Escanear plugins", WS_CHILD | WS_VISIBLE, 16, 106, 192, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SCANPLUGINS)), nullptr, nullptr);
-        CreateWindowA("BUTTON", "Insertar instrumento", WS_CHILD | WS_VISIBLE, 16, 134, 192, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_INSINST)), nullptr, nullptr);
-        CreateWindowA("BUTTON", "Insertar efecto", WS_CHILD | WS_VISIBLE, 16, 162, 192, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_INSFx)), nullptr, nullptr);
-        CreateWindowA("BUTTON", "Indexar samples", WS_CHILD | WS_VISIBLE, 16, 190, 192, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SAMPLES)), nullptr, nullptr);
-        g_browserList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 16, 218, 192, 170, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BROWSERLIST)), nullptr, nullptr);
-        g_lblTrack = CreateWindowA("STATIC", "PISTA", WS_CHILD | WS_VISIBLE, 16, 394, 192, 18, hwnd, nullptr, nullptr, nullptr);
-        g_trackList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 16, 414, 192, 110, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TRACKS)), nullptr, nullptr);
-        g_lblClip = CreateWindowA("STATIC", "CLIP", WS_CHILD | WS_VISIBLE, 16, 530, 192, 18, hwnd, nullptr, nullptr, nullptr);
-        g_clipList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 16, 550, 192, 110, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_CLIPS)), nullptr, nullptr);
+        g_brCatBtns[0] = CreateWindowA("BUTTON", "Plugins", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE, 16, 106, 45, 22, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BRCAT_PLUGINS)), nullptr, nullptr);
+        g_brCatBtns[1] = CreateWindowA("BUTTON", "Samples", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE, 64, 106, 45, 22, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BRCAT_SAMPLES)), nullptr, nullptr);
+        g_brCatBtns[2] = CreateWindowA("BUTTON", "Favs", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE, 112, 106, 45, 22, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BRCAT_FAVS)), nullptr, nullptr);
+        g_brCatBtns[3] = CreateWindowA("BUTTON", "Recent", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE, 160, 106, 45, 22, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BRCAT_RECENT)), nullptr, nullptr);
+        g_brSearch = CreateWindowA("EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER, 16, 132, 192, 22, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BRSEARCH)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Escanear", WS_CHILD | WS_VISIBLE, 16, 158, 94, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SCANPLUGINS)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Indexar", WS_CHILD | WS_VISIBLE, 114, 158, 94, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SAMPLES)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Insertar instr.", WS_CHILD | WS_VISIBLE, 16, 186, 94, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_INSINST)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Insertar efecto", WS_CHILD | WS_VISIBLE, 114, 186, 94, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_INSFx)), nullptr, nullptr);
+        g_browserList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 16, 214, 192, 170, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BROWSERLIST)), nullptr, nullptr);
+        g_brInfo = CreateWindowA("EDIT", "(selecciona un elemento del Browser)", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_READONLY, 16, 390, 192, 32, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BRINFO)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Previsualizar", WS_CHILD | WS_VISIBLE, 16, 426, 94, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_PREVIEW)), nullptr, nullptr);
+        g_favBtn = CreateWindowA("BUTTON", "Favorito", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE, 114, 426, 94, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_FAVBR)), nullptr, nullptr);
+        g_lblTrack = CreateWindowA("STATIC", "PISTA", WS_CHILD | WS_VISIBLE, 16, 456, 192, 16, hwnd, nullptr, nullptr, nullptr);
+        g_trackList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 16, 474, 192, 84, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TRACKS)), nullptr, nullptr);
+        g_lblClip = CreateWindowA("STATIC", "CLIP", WS_CHILD | WS_VISIBLE, 16, 562, 192, 16, hwnd, nullptr, nullptr, nullptr);
+        g_clipList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 16, 580, 192, 74, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_CLIPS)), nullptr, nullptr);
         // Playlist: barra de zoom/snap + lienzo
         CreateWindowA("BUTTON", "-", WS_CHILD | WS_VISIBLE, kContentX, 76, 28, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_ZOOMOUT)), nullptr, nullptr);
         CreateWindowA("BUTTON", "+", WS_CHILD | WS_VISIBLE, kContentX + 32, 76, 28, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_ZOOMIN)), nullptr, nullptr);
@@ -3396,6 +3767,16 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CreateWindowA("BUTTON", "+", WS_CHILD | WS_VISIBLE, kContentX + 756, 76, 28, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RZOOMIN)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Filas -", WS_CHILD | WS_VISIBLE, kContentX + 788, 76, 52, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RVDN)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Filas +", WS_CHILD | WS_VISIBLE, kContentX + 844, 76, 52, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RVUP)), nullptr, nullptr);
+        // Barra de herramientas de Automation (ws 4)
+        CreateWindowA("BUTTON", "Lane master", WS_CHILD | WS_VISIBLE, kContentX, 76, 96, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_NEWMASTERLANE)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Lane envio", WS_CHILD | WS_VISIBLE, kContentX + 100, 76, 88, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_NEWSENDLANE)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Snap: si", WS_CHILD | WS_VISIBLE, kContentX + 192, 76, 72, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUTOSNAP)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Curva: lineal", WS_CHILD | WS_VISIBLE, kContentX + 268, 76, 108, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUTOCURVE)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Duplicar pts", WS_CHILD | WS_VISIBLE, kContentX + 380, 76, 92, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUTODUP)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Copiar", WS_CHILD | WS_VISIBLE, kContentX + 476, 76, 64, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUTOCOPY)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Pegar", WS_CHILD | WS_VISIBLE, kContentX + 544, 76, 64, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUTOPASTE)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Deshacer", WS_CHILD | WS_VISIBLE, kContentX + 612, 76, 72, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUNDO)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Rehacer", WS_CHILD | WS_VISIBLE, kContentX + 688, 76, 64, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AREDO)), nullptr, nullptr);
         // Channel Rack
         g_rackCanvas = CreateWindowA("DawChannelRack", "", WS_CHILD | WS_BORDER, kContentX, 104, 1020, 520, hwnd, nullptr, nullptr, nullptr);
         // Piano Roll
@@ -3403,9 +3784,9 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // Mixer
         g_mixCanvas = CreateWindowA("DawMixer", "", WS_CHILD | WS_BORDER, kContentX, 88, 1020, 520, hwnd, nullptr, nullptr, nullptr);
         // Automation
-        g_autoLaneList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, kContentX, 88, 230, 200, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUTOLANES)), nullptr, nullptr);
-        CreateWindowA("BUTTON", "Nueva lane gainDb", WS_CHILD, kContentX, 296, 230, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_NEWLANE)), nullptr, nullptr);
-        g_autoCanvas = CreateWindowA("DawAutomation", "", WS_CHILD | WS_BORDER, kContentX + 242, 88, 780, 520, hwnd, nullptr, nullptr, nullptr);
+        g_autoLaneList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, kContentX, 104, 230, 200, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_AUTOLANES)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Nueva lane gainDb", WS_CHILD, kContentX, 310, 230, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_NEWLANE)), nullptr, nullptr);
+        g_autoCanvas = CreateWindowA("DawAutomation", "", WS_CHILD | WS_BORDER, kContentX + 242, 104, 780, 520, hwnd, nullptr, nullptr, nullptr);
         // Learn + Tutor
         g_learnList = CreateWindowA("LISTBOX", "", WS_CHILD | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, kContentX, 88, 300, 150, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LEARNLIST)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Empezar", WS_CHILD, kContentX, 246, 90, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LEARNSTART)), nullptr, nullptr);
@@ -3413,7 +3794,8 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CreateWindowA("BUTTON", "Pausar", WS_CHILD, kContentX + 226, 246, 80, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LEARNPAUSE)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Omitir", WS_CHILD, kContentX, 282, 90, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LEARNSKIP)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Reiniciar", WS_CHILD, kContentX + 98, 282, 100, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LEARNRESET)), nullptr, nullptr);
-        g_learnStep = CreateWindowA("EDIT", "(sin leccion activa)", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_READONLY, kContentX + 322, 92, 700, 66, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LEARNSTEP)), nullptr, nullptr);
+        g_learnStep = CreateWindowA("EDIT", "(sin leccion activa)", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_READONLY, kContentX + 322, 92, 700, 60, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LEARNSTEP)), nullptr, nullptr);
+        g_learnProgress = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE, kContentX + 322, 156, 700, 16, hwnd, nullptr, nullptr, nullptr);
         g_tutorLbl = CreateWindowA("STATIC", "Tutor IA - pregunta:", WS_CHILD | WS_VISIBLE, kContentX + 322, 176, 220, 20, hwnd, nullptr, nullptr, nullptr);
         g_tutorQ = CreateWindowA("EDIT", "", WS_CHILD | WS_BORDER, kContentX + 322, 200, 560, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TUTORQ)), nullptr, nullptr);
         g_tutorAskBtn = CreateWindowA("BUTTON", "Preguntar", WS_CHILD, kContentX + 890, 200, 110, 26, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TUTORASK)), nullptr, nullptr);
@@ -3422,6 +3804,12 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         EnumChildWindows(hwnd, styleControlsProc, 0);
         if (HWND tb0 = GetDlgItem(hwnd, IDC_TOOL_DRAW)) SendMessageA(tb0, BM_SETCHECK, BST_CHECKED, 0);
+        SetWindowSubclass(g_browserList, brDragSubclassProc, 1, 0);
+        setBrowserCategory(0);
+        if (g_fontTiny) {
+            if (HWND ib = GetDlgItem(hwnd, IDC_INSINST)) SendMessageA(ib, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontTiny), TRUE);
+            if (HWND ib2 = GetDlgItem(hwnd, IDC_INSFx)) SendMessageA(ib2, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontTiny), TRUE);
+        }
         if (g_logo && g_fontLogo) SendMessageA(g_logo, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontLogo), TRUE);
         if (g_lblBrowser && g_fontBold) SendMessageA(g_lblBrowser, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontBold), TRUE);
         if (g_lblTrack && g_fontBold) SendMessageA(g_lblTrack, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontBold), TRUE);
@@ -3499,7 +3887,8 @@ HDC origDc = dis->hDC;
             COLORREF base = tabActive ? pal().accent : pal().panel;
             if (id == IDC_RECORD && g_recording) base = pal().danger;
             if (id == IDC_PLAY) base = blendColor(base, RGB(60, 205, 95), 0.35);
-            if ((id == IDC_TOOL_DRAW || id == IDC_TOOL_SELECT || id == IDC_TOOL_ERASE) &&
+            if ((id == IDC_TOOL_DRAW || id == IDC_TOOL_SELECT || id == IDC_TOOL_ERASE ||
+                 (id >= IDC_BRCAT_PLUGINS && id <= IDC_BRCAT_RECENT) || id == IDC_FAVBR) &&
                 SendMessageA(dis->hwndItem, BM_GETCHECK, 0, 0) == BST_CHECKED)
                 base = pal().accent;
             if (selected) base = RGB(GetRValue(base) * 3 / 4, GetGValue(base) * 3 / 4, GetBValue(base) * 3 / 4);
@@ -3696,13 +4085,20 @@ wmDrawDone:
                     SendMessageA(g_learnList, LB_RESETCONTENT, 0, 0);
                     g_lessonIds.clear();
                     int idx = 0;
+                    int doneCount = 0;
                     for (const auto& l : lst.result.asArray()) {
-                        std::string label = l.find("title")->asString();
-                        if (l.find("completed")->asBool()) label += " [completada]";
+                        std::string label = l.find("level") ? ("[" + l.find("level")->asString() + "] ") : "";
+                        label += l.find("title")->asString();
+                        if (l.find("completed")->asBool()) { label += " [completada]"; ++doneCount; }
                         int w = static_cast<int>(SendMessageA(g_learnList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
                         SendMessageA(g_learnList, LB_SETITEMDATA, w, idx);
                         g_lessonIds.push_back(l.find("id")->asString());
                         ++idx;
+                    }
+                    if (g_learnProgress) {
+                        char pb2[96];
+                        std::snprintf(pb2, sizeof(pb2), "Progreso: %d de %d lecciones completadas", doneCount, idx);
+                        SetWindowTextA(g_learnProgress, pb2);
                     }
                 }
                 auto st = exec("learn.state", obj());
@@ -3767,8 +4163,8 @@ wmDrawDone:
                 refreshClipsCache();
                 if (g_roll) InvalidateRect(g_roll, nullptr, TRUE);
             }
-        } else if (id == IDC_UNDO || id == IDC_REDO) {
-            auto r = exec(id == IDC_UNDO ? "history.undo" : "history.redo", obj());
+        } else if (id == IDC_UNDO || id == IDC_REDO || id == IDC_AUNDO || id == IDC_AREDO) {
+            auto r = exec((id == IDC_UNDO || id == IDC_AUNDO) ? "history.undo" : "history.redo", obj());
             if (r.ok) {
                 refreshTracks();
                 refreshClipsCache();
@@ -3777,7 +4173,7 @@ wmDrawDone:
                 refreshRackCache();
                 if (g_roll) InvalidateRect(g_roll, nullptr, TRUE);
                 if (g_arrCanvas) InvalidateRect(g_arrCanvas, nullptr, TRUE);
-                setStatus(id == IDC_UNDO ? "Deshecho" : "Rehecho");
+                setStatus((id == IDC_UNDO || id == IDC_AUNDO) ? "Deshecho" : "Rehecho");
             } else setStatus(std::string("Error: ") + r.error.code + " " + r.error.message);
         } else if (id == IDC_RZOOMIN || id == IDC_RZOOMOUT) {
             int64_t view = rollWinTicks();
@@ -3881,6 +4277,49 @@ wmDrawDone:
                 refreshClipsCache();
                 refreshRackCache();
                 if (g_rackCanvas) InvalidateRect(g_rackCanvas, nullptr, TRUE);
+            }
+        } else if (id >= IDC_BRCAT_PLUGINS && id <= IDC_BRCAT_RECENT) {
+            setBrowserCategory(id - IDC_BRCAT_PLUGINS);
+        } else if (id == IDC_BRSEARCH && HIWORD(wp) == EN_CHANGE) {
+            refreshBrowserList();
+        } else if (id == IDC_PREVIEW) {
+            int idx = g_browserList ? static_cast<int>(SendMessageA(g_browserList, LB_GETCURSEL, 0, 0)) : -1;
+            if (idx < 0 || idx >= static_cast<int>(g_brItems.size())) {
+                setStatus("Selecciona primero un elemento del Browser");
+            } else {
+                const auto& item = g_brItems[static_cast<size_t>(idx)];
+                if (!brItemIsSample(item)) {
+                    setStatus("La previsualizacion es solo para samples de audio");
+                } else {
+                    std::string path = item.find("path")->asString();
+                    auto p = obj();
+                    p.set("path", json::Value::str(path));
+                    auto r = exec("audio.preview", p);
+                    setStatus(r.ok ? ("Preview: " + item.find("label")->asString()) : std::string("Preview error: ") + r.error.code + " " + r.error.message);
+                    if (r.ok) {
+                        brTouchRecent(item);
+                        saveClipColors();
+                    }
+                }
+            }
+        } else if (id == IDC_FAVBR) {
+            int idx = g_browserList ? static_cast<int>(SendMessageA(g_browserList, LB_GETCURSEL, 0, 0)) : -1;
+            if (idx < 0 || idx >= static_cast<int>(g_brItems.size())) {
+                setStatus("Selecciona primero un elemento del Browser");
+            } else {
+                const auto& item = g_brItems[static_cast<size_t>(idx)];
+                std::string idStr = brItemId(item);
+                bool was = brIsFavorite(idStr);
+                if (was) {
+                    g_brFavorites.erase(std::remove_if(g_brFavorites.begin(), g_brFavorites.end(),
+                                                       [&](const json::Value& v) { return brItemId(v) == idStr; }),
+                                        g_brFavorites.end());
+                } else {
+                    g_brFavorites.push_back(item);
+                }
+                saveClipColors();
+                setBrowserCategory(g_brCat);
+                setStatus(was ? "Quitado de favoritos" : "Anadido a favoritos");
             }
         } else if (id == IDC_DUPCLIP || id == IDC_DELCLIP) {
             if (g_selClips.empty()) {
@@ -4081,47 +4520,63 @@ wmDrawDone:
         } else if (id == IDC_SCANPLUGINS) {
             setStatus("Escaneando plugins (workers aislados)...");
             auto r = exec("plugin.scan", obj());
-            g_browserItems.clear();
-            if (g_browserList) SendMessageA(g_browserList, LB_RESETCONTENT, 0, 0);
+            g_brPlugins.clear();
             if (r.ok) {
-                for (const auto& e : r.result.find("plugins")->asArray()) {
-                    std::string label = e.find("name") && e.find("name")->isString() && !e.find("name")->asString().empty()
-                                            ? e.find("name")->asString()
-                                            : std::string("(sin nombre)");
-                    std::string fmt = e.find("format") ? e.find("format")->asString() : "?";
-                    bool loadable = e.find("loadable") && e.find("loadable")->asBool();
-                    label += " [" + fmt + "]" + (loadable ? "" : " (no cargable)") ;
-                    if (e.find("latencySamples")) label += " lat=" + std::to_string(e.find("latencySamples")->asInt());
-                    if (g_browserList) {
-                        int w = static_cast<int>(SendMessageA(g_browserList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
-                        SendMessageA(g_browserList, LB_SETITEMDATA, w, static_cast<LPARAM>(g_browserItems.size()));
-                    }
-                    g_browserItems.push_back(e);
-                }
-                setStatus("Escaneo completo: " + std::to_string(g_browserItems.size()) + " clases");
+                for (const auto& e : r.result.find("plugins")->asArray()) g_brPlugins.push_back(e);
+                if (g_brCat == 0) refreshBrowserList();
+                setStatus("Escaneo completo: " + std::to_string(g_brPlugins.size()) + " clases");
             } else setStatus(std::string("Error de escaneo: ") + r.error.code);
         } else if (id == IDC_INSINST || id == IDC_INSFx) {
             int idx = g_browserList ? static_cast<int>(SendMessageA(g_browserList, LB_GETCURSEL, 0, 0)) : -1;
-            if (idx < 0 || idx >= static_cast<int>(g_browserItems.size())) {
-                setStatus("Selecciona un plugin del Browser primero");
-            } else if (g_selTrack == 0) {
-                setStatus("Selecciona una pista primero");
+            if (idx < 0 || idx >= static_cast<int>(g_brItems.size())) {
+                setStatus("Selecciona primero un elemento del Browser");
             } else {
-                const auto& item = g_browserItems[static_cast<size_t>(idx)];
-                std::string fmt = item.find("format")->asString();
-                std::string path = item.find("path")->asString();
-                std::string classId = item.find("classId") ? item.find("classId")->asString() : "";
-                json::Value p = obj();
-                p.set("trackId", json::Value::integer(g_selTrack));
-                p.set("path", json::Value::str(path));
-                if (!classId.empty()) p.set("classId", json::Value::str(classId));
-                auto r = (id == IDC_INSINST) ? exec(fmt == "clap" ? "instrument.set_clap" : "instrument.set_vst3", p)
-                                            : exec("effects.add_plugin", [&] {
-                                                  auto q = p;
-                                                  q.set("format", json::Value::str(fmt));
-                                                  return q;
-                                              }());
-                setStatus(r.ok ? "Insertado en la pista" : std::string("Error: ") + r.error.code + " " + r.error.message);
+                const auto& item = g_brItems[static_cast<size_t>(idx)];
+                if (brItemIsSample(item)) {
+                    int64_t at = 0;
+                    const TrackInfo* selT = trackInfoById(g_selTrack);
+                    if (selT && selT->kind == "audio") at = g_selTrack;
+                    else {
+                        for (const auto& tt : g_tracks)
+                            if (tt.kind == "audio") { at = tt.id; break; }
+                    }
+                    if (!at) setStatus("Sin pista de audio: crea una pista de audio (track.create kind=audio)");
+                    else {
+                        auto p = obj();
+                        p.set("trackId", json::Value::integer(at));
+                        p.set("sourcePath", json::Value::str(item.find("path")->asString()));
+                        p.set("startTick", json::Value::integer(g_posTick));
+                        auto r = exec("audio.create_clip", p);
+                        setStatus(r.ok ? "Sample insertado como clip en el playhead" : std::string("Error: ") + r.error.code + " " + r.error.message);
+                        if (r.ok) {
+                            g_selTrack = at;
+                            brTouchRecent(item);
+                            saveClipColors();
+                            refreshClipsCache();
+                        }
+                    }
+                } else if (g_selTrack == 0) {
+                    setStatus("Selecciona una pista primero");
+                } else {
+                    std::string fmt = item.find("format") ? item.find("format")->asString() : "vst3";
+                    std::string path = item.find("path") ? item.find("path")->asString() : "";
+                    std::string classId = item.find("classId") ? item.find("classId")->asString() : "";
+                    json::Value p = obj();
+                    p.set("trackId", json::Value::integer(g_selTrack));
+                    p.set("path", json::Value::str(path));
+                    if (!classId.empty()) p.set("classId", json::Value::str(classId));
+                    auto r = (id == IDC_INSINST) ? exec(fmt == "clap" ? "instrument.set_clap" : "instrument.set_vst3", p)
+                                                : exec("effects.add_plugin", [&] {
+                                                      auto q = p;
+                                                      q.set("format", json::Value::str(fmt));
+                                                      return q;
+                                                  }());
+                    setStatus(r.ok ? "Insertado en la pista" : std::string("Error: ") + r.error.code + " " + r.error.message);
+                    if (r.ok) {
+                        brTouchRecent(item);
+                        saveClipColors();
+                    }
+                }
             }
         } else if (id == IDC_SAMPLES) {
             char exeBuf[MAX_PATH] = {};
@@ -4132,8 +4587,115 @@ wmDrawDone:
             dirs.push(json::Value::str(exeDir));
             p.set("directories", std::move(dirs));
             auto r = exec("library.index", p);
-            setStatus(r.ok ? ("Samples indexados: " + std::to_string(r.result.find("count")->asInt()))
-                           : std::string("Error: ") + r.error.code);
+            if (r.ok) {
+                g_brSamples.clear();
+                if (r.result.find("entries"))
+                    for (const auto& e : r.result.find("entries")->asArray()) g_brSamples.push_back(e);
+                setBrowserCategory(1);
+                setStatus("Samples indexados: " + std::to_string(r.result.find("count")->asInt()));
+            } else setStatus("Error: " + r.error.code);
+        } else if (id == IDC_NEWMASTERLANE) {
+            auto p = obj();
+            p.set("trackId", json::Value::integer(0));
+            p.set("target", json::Value::str("masterGainDb"));
+            auto r = exec("automation.create", p);
+            setStatus(r.ok ? "Lane master creada" : std::string("Error: ") + r.error.code + " " + r.error.message);
+            refreshAutomation();
+        } else if (id == IDC_NEWSENDLANE) {
+            if (g_selTrack == 0) setStatus("Selecciona una pista primero");
+            else {
+                const TrackInfo* bus = nullptr;
+                for (const auto& tt : g_tracks) if (tt.kind == "bus") { bus = &tt; break; }
+                if (!bus) setStatus("Sin bus: crea una pista bus (track.create kind=bus) primero");
+                else {
+                    auto p = obj();
+                    p.set("trackId", json::Value::integer(g_selTrack));
+                    p.set("target", json::Value::str("sendDb"));
+                    p.set("effectId", json::Value::integer(bus->id));
+                    auto r = exec("automation.create", p);
+                    setStatus(r.ok ? ("Lane de envio a " + bus->name + " creada") : std::string("Error: ") + r.error.code + " " + r.error.message);
+                    refreshAutomation();
+                }
+            }
+        } else if (id == IDC_AUTOSNAP) {
+            g_autoSnapOn = !g_autoSnapOn;
+            if (HWND sb = GetDlgItem(hwnd, IDC_AUTOSNAP)) SetWindowTextA(sb, g_autoSnapOn ? "Snap: si" : "Snap: no");
+            setStatus(g_autoSnapOn ? "Snap de puntos: activado (rejilla 480)" : "Snap de puntos: desactivado");
+        } else if (id == IDC_AUTOCURVE) {
+            if (g_selLaneIdx < 0 || g_selLaneIdx >= static_cast<int>(g_autoLanes.asArray().size())) {
+                setStatus("Selecciona una lane primero");
+            } else {
+                const auto& lane = g_autoLanes.asArray()[static_cast<size_t>(g_selLaneIdx)];
+                std::set<int64_t> targets = g_selAutoPoints;
+                if (targets.empty() && g_autoDragPoint != 0) targets.insert(g_autoDragPoint);
+                std::string cur = "linear";
+                for (const auto& pt : lane.find("points")->asArray())
+                    if (targets.count(pt.find("id")->asInt())) { cur = pt.find("curve") ? pt.find("curve")->asString() : std::string("linear"); break; }
+                std::string nxt = cur == "linear" ? "smooth" : (cur == "smooth" ? "step" : "linear");
+                if (HWND cb = GetDlgItem(hwnd, IDC_AUTOCURVE))
+                    SetWindowTextA(cb, nxt == "linear" ? "Curva: lineal" : (nxt == "smooth" ? "Curva: suave" : "Curva: escalonada"));
+                int changed = 0;
+                for (int64_t pid : targets) {
+                    auto p = obj();
+                    p.set("laneId", json::Value::integer(lane.find("id")->asInt()));
+                    p.set("pointId", json::Value::integer(pid));
+                    p.set("curve", json::Value::str(nxt));
+                    if (exec("automation.update_point", p).ok) ++changed;
+                }
+                setStatus("Curva: " + nxt + " (" + std::to_string(changed) + " puntos)");
+                refreshAutomation();
+            }
+        } else if (id == IDC_AUTODUP) {
+            if (g_selLaneIdx < 0 || g_selLaneIdx >= static_cast<int>(g_autoLanes.asArray().size())) {
+                setStatus("Selecciona una lane primero");
+            } else {
+                const auto& lane = g_autoLanes.asArray()[static_cast<size_t>(g_selLaneIdx)];
+                int made = 0;
+                for (const auto& pt : lane.find("points")->asArray()) {
+                    int64_t pid = pt.find("id")->asInt();
+                    if (!g_selAutoPoints.empty() && !g_selAutoPoints.count(pid)) continue;
+                    auto p = obj();
+                    p.set("laneId", json::Value::integer(lane.find("id")->asInt()));
+                    p.set("tick", json::Value::integer(pt.find("tick")->asInt() + 1920));
+                    p.set("value", json::Value::number(pt.find("value")->asDouble()));
+                    if (pt.find("curve")) p.set("curve", *pt.find("curve"));
+                    if (exec("automation.add_point", p).ok) ++made;
+                }
+                setStatus("Puntos duplicados (+1920 ticks): " + std::to_string(made));
+                refreshAutomation();
+            }
+        } else if (id == IDC_AUTOCOPY) {
+            if (g_selLaneIdx < 0 || g_selLaneIdx >= static_cast<int>(g_autoLanes.asArray().size())) {
+                setStatus("Selecciona una lane primero");
+            } else {
+                const auto& lane = g_autoLanes.asArray()[static_cast<size_t>(g_selLaneIdx)];
+                g_autoClipboard.clear();
+                for (const auto& pt : lane.find("points")->asArray()) {
+                    int64_t pid = pt.find("id")->asInt();
+                    if (!g_selAutoPoints.empty() && !g_selAutoPoints.count(pid)) continue;
+                    g_autoClipboard.push_back({pid, pt.find("tick")->asInt(), pt.find("value")->asDouble(),
+                                               pt.find("curve") ? pt.find("curve")->asString() : std::string("linear")});
+                }
+                setStatus("Copiados " + std::to_string(g_autoClipboard.size()) + " puntos");
+            }
+        } else if (id == IDC_AUTOPASTE) {
+            if (g_autoClipboard.empty()) setStatus("Nada que pegar (copia puntos primero)");
+            else if (g_selLaneIdx < 0 || g_selLaneIdx >= static_cast<int>(g_autoLanes.asArray().size())) setStatus("Selecciona una lane destino");
+            else {
+                const auto& lane = g_autoLanes.asArray()[static_cast<size_t>(g_selLaneIdx)];
+                int64_t delta = g_posTick - g_autoClipboard[0].tick;
+                int made = 0;
+                for (const auto& cp : g_autoClipboard) {
+                    auto p = obj();
+                    p.set("laneId", json::Value::integer(lane.find("id")->asInt()));
+                    p.set("tick", json::Value::integer(std::max<int64_t>(0, cp.tick + delta)));
+                    p.set("value", json::Value::number(cp.value));
+                    p.set("curve", json::Value::str(cp.curve));
+                    if (exec("automation.add_point", p).ok) ++made;
+                }
+                setStatus("Puntos pegados en el playhead: " + std::to_string(made));
+                refreshAutomation();
+            }
         } else if (id == IDC_NEWLANE) {
             if (g_selTrack == 0) { setStatus("Selecciona una pista primero"); return 0; }
             auto p = obj();
@@ -4142,6 +4704,22 @@ wmDrawDone:
             auto r = exec("automation.create", p);
             setStatus(r.ok ? "Lane creada" : std::string("Error: ") + r.error.code + " " + r.error.message);
             refreshAutomation();
+        } else if (id == IDC_BROWSERLIST && HIWORD(wp) == LBN_SELCHANGE) {
+            int idx = g_browserList ? static_cast<int>(SendMessageA(g_browserList, LB_GETCURSEL, 0, 0)) : -1;
+            updateBrowserInfo(idx);
+        } else if (id == IDC_BROWSERLIST && HIWORD(wp) == LBN_DBLCLK) {
+            int idx = g_browserList ? static_cast<int>(SendMessageA(g_browserList, LB_GETCURSEL, 0, 0)) : -1;
+            if (idx >= 0 && idx < static_cast<int>(g_brItems.size())) {
+                const auto& item = g_brItems[static_cast<size_t>(idx)];
+                if (brItemIsSample(item)) {
+                    auto p = obj();
+                    p.set("path", json::Value::str(item.find("path")->asString()));
+                    auto r = exec("audio.preview", p);
+                    setStatus(r.ok ? ("Preview: " + item.find("label")->asString()) : std::string("Preview error: ") + r.error.code);
+                } else if (HWND ib = GetDlgItem(hwnd, IDC_INSINST)) {
+                    PostMessageA(ib, BM_CLICK, 0, 0);
+                }
+            }
         } else if (id == IDC_AUTOLANES && HIWORD(wp) == LBN_SELCHANGE) {
             int idx = static_cast<int>(SendMessageA(g_autoLaneList, LB_GETCURSEL, 0, 0));
             g_selLaneIdx = idx;
@@ -4195,6 +4773,8 @@ wmDrawDone:
             if (g_tutorQ) GetWindowTextA(g_tutorQ, buf, sizeof(buf));
             auto p = obj();
             p.set("question", json::Value::str(buf));
+            const char* moduleNames[6] = {"playlist", "rack", "piano", "mixer", "automation", "learn"};
+            p.set("module", json::Value::str(moduleNames[std::max(0, std::min(5, g_wsActive))]));
             auto r = std::move(exec("tutor.ask", p));
             if (r.ok) {
                 g_tutorProposals = r.result.find("proposals") ? *r.result.find("proposals") : json::Value::array();
@@ -4232,17 +4812,20 @@ wmDrawDone:
         // Sidebar: browser arriba, listas abajo (se estiran con la altura)
         int sbBottom = std::max(300, h - 38);
         if (g_sidebar) MoveWindow(g_sidebar, 8, 78, 208, sbBottom - 78, TRUE);
-        if (g_clipList) MoveWindow(g_clipList, 16, sbBottom - 128, 192, 110, TRUE);
-        if (g_lblClip) MoveWindow(g_lblClip, 16, sbBottom - 146, 192, 18, TRUE);
-        if (g_trackList) MoveWindow(g_trackList, 16, sbBottom - 286, 192, 110, TRUE);
-        if (g_lblTrack) MoveWindow(g_lblTrack, 16, sbBottom - 304, 192, 18, TRUE);
-        if (g_browserList) MoveWindow(g_browserList, 16, 218, 192, std::max(60, sbBottom - 304 - 218 - 8), TRUE);
+        if (g_clipList) MoveWindow(g_clipList, 16, sbBottom - 122, 192, 104, TRUE);
+        if (g_lblClip) MoveWindow(g_lblClip, 16, sbBottom - 140, 192, 16, TRUE);
+        if (g_trackList) MoveWindow(g_trackList, 16, sbBottom - 240, 192, 84, TRUE);
+        if (g_lblTrack) MoveWindow(g_lblTrack, 16, sbBottom - 258, 192, 16, TRUE);
+        if (HWND pvb = GetDlgItem(hwnd, IDC_PREVIEW)) MoveWindow(pvb, 16, sbBottom - 286, 94, 24, TRUE);
+        if (HWND fvb = GetDlgItem(hwnd, IDC_FAVBR)) MoveWindow(fvb, 114, sbBottom - 286, 94, 24, TRUE);
+        if (g_brInfo) MoveWindow(g_brInfo, 16, sbBottom - 322, 192, 32, TRUE);
+        if (g_browserList) MoveWindow(g_browserList, 16, 214, 192, std::max(50, sbBottom - 322 - 6 - 214), TRUE);
         // Lienzos de workspace
         if (g_arrCanvas) MoveWindow(g_arrCanvas, kContentX, 104, contentW, std::max(120, h - 134), TRUE);
         if (g_roll) MoveWindow(g_roll, kContentX, 104, contentW, std::max(120, h - 134), TRUE);
         if (g_rackCanvas) MoveWindow(g_rackCanvas, kContentX, 104, contentW, std::max(120, h - 134), TRUE);
         if (g_mixCanvas) MoveWindow(g_mixCanvas, kContentX, 88, contentW, contentH, TRUE);
-        if (g_autoCanvas) MoveWindow(g_autoCanvas, kContentX + 242, 88, std::max(200, contentW - 242), contentH, TRUE);
+        if (g_autoCanvas) MoveWindow(g_autoCanvas, kContentX + 242, 104, std::max(200, contentW - 242), std::max(120, h - 134), TRUE);
         if (g_tutorA) MoveWindow(g_tutorA, kContentX + 322, 234, std::max(200, w - kContentX - 340), std::max(120, h - 270), TRUE);
         if (g_tutorQ) MoveWindow(g_tutorQ, kContentX + 322, 200, std::max(180, w - kContentX - 460), 26, TRUE);
         if (g_tutorAskBtn) MoveWindow(g_tutorAskBtn, std::max(kContentX + 322, w - 128), 200, 110, 26, TRUE);
@@ -4257,6 +4840,7 @@ wmDrawDone:
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
+static std::unique_ptr<daw::audio::WasapiEngine> g_previewEngine;
 static void attachAudioHooks() {
     g_engine = std::make_unique<daw::audio::WasapiEngine>();
     daw::audio::WasapiEngine* eng = g_engine.get();
@@ -4289,6 +4873,35 @@ static void attachAudioHooks() {
     g_d.transport.closeEditor = [eng](int64_t trackId, int64_t effectId) { return eng->closeEditorFor(trackId, effectId); };
     g_d.transport.capturePluginState = [eng](int64_t trackId, int64_t effectId, std::string& out, std::string& e) {
         return eng->capturePluginStateFor(trackId, effectId, out, e);
+    };
+    // Preview de audio: instancia WASAPI separada (no interrumpe el transporte principal).
+    g_d.transport.previewPlay = [](const std::string& path) -> std::optional<std::string> {
+        daw::audio::WavData wav;
+        std::string werr;
+        if (!daw::audio::readWav(path, wav, werr)) return werr;
+        if (!g_previewEngine) g_previewEngine = std::make_unique<daw::audio::WasapiEngine>();
+        Project pr;
+        pr.sampleRate = wav.sampleRate > 0 ? wav.sampleRate : 48000;
+        Track t;
+        t.kind = TrackKind::Audio;
+        t.name = "Preview";
+        AudioClip c;
+        c.id = 1000000;
+        c.name = fs::path(path).filename().string();
+        c.sourcePath = path;
+        c.lengthTicks = std::max<int64_t>(1, pr.secondsToTicks(wav.durationSeconds()));
+        t.audioClips.push_back(c);
+        pr.tracks.push_back(std::move(t));
+        std::string err;
+        if (!g_previewEngine->publish(pr, ".", err)) return err;
+        if (!g_previewEngine->play(err)) return err;
+        return std::nullopt;
+    };
+    g_d.transport.previewStop = []() {
+        if (g_previewEngine) g_previewEngine->stopPlayback();
+    };
+    g_d.transport.previewIsPlaying = []() {
+        return g_previewEngine && g_previewEngine->isPlaying();
     };
     g_d.transport.deviceName = [eng]() { return eng->deviceName(); };
     g_d.transport.sampleRate = [eng]() { return eng->sampleRate(); };
