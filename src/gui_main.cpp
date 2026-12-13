@@ -162,6 +162,8 @@ struct TrackInfo {
     double gainDb = 0, pan = 0;
     bool mute = false, solo = false;
     std::string instrument; // texto visible: preset (sintetizador) o plugin
+    std::string instrumentKind;   // kind real (builtin.synth, dawai.*, vst3:/clap:)
+    std::string instrumentPreset; // preset actual si aplica
 };
 static std::vector<TrackInfo> g_tracks;
 struct ClipInfo {
@@ -256,7 +258,10 @@ static void refreshTracks(bool keepSelection = true) {
                 const json::Value* ins = t.find("instrument");
                 std::string ik = ins->find("kind") ? ins->find("kind")->asString() : "";
                 std::string pr = ins->find("preset") ? ins->find("preset")->asString() : "";
+                ti.instrumentKind = ik;
+                ti.instrumentPreset = pr;
                 if (ik == "builtin.synth") ti.instrument = pr.empty() ? "Synth" : pr;
+                else if (ik.rfind("dawai.", 0) == 0 && !pr.empty()) ti.instrument = pr;
                 else if (!ik.empty()) {
                     size_t colon = ik.find(':');
                     std::string tail = colon == std::string::npos ? ik : ik.substr(colon + 1);
@@ -400,6 +405,7 @@ static void setWorkspace(int idx); // definida mas abajo (seccion de IDs/main)
 // ---------------- Browser (sidebar profesional) ----------------
 static int g_brCat = 0; // 0 plugins, 1 samples, 2 favoritos, 3 recientes
 static std::vector<json::Value> g_brPlugins;
+static std::vector<json::Value> g_brNatives; // catalogo instruments.list (crudo)
 static std::vector<json::Value> g_brSamples;
 static std::vector<json::Value> g_brItems;
 static std::string brLower(std::string s) {
@@ -416,6 +422,8 @@ static bool brItemIsSample(const json::Value& it) {
 }
 static std::string brItemId(const json::Value& it) {
     std::string path = it.find("path") ? it.find("path")->asString() : "";
+    if (it.find("kind") && it.find("kind")->isString() && it.find("kind")->asString() == "native")
+        return "n|" + (it.find("nativeId") ? it.find("nativeId")->asString() : std::string("?"));
     if (brItemIsSample(it)) return "s|" + path;
     std::string cid = it.find("classId") ? it.find("classId")->asString() : "";
     return "p|" + path + "#" + cid;
@@ -442,7 +450,68 @@ static json::Value brNormalizeSample(const json::Value& e) {
     if (e.find("sampleRate")) j.set("sampleRate", *e.find("sampleRate"));
     if (e.find("channels")) j.set("channels", *e.find("channels"));
     if (e.find("readable")) j.set("readable", *e.find("readable"));
+    // Campos de biblioteca registrada (cuando vienen de library.search).
+    if (e.find("format")) j.set("format", *e.find("format"));
+    if (e.find("libraryId")) j.set("libraryId", *e.find("libraryId"));
+    if (e.find("bpm")) j.set("bpm", *e.find("bpm"));
+    if (e.find("bpmEstimated")) j.set("bpmEstimated", *e.find("bpmEstimated"));
+    if (e.find("key")) j.set("key", *e.find("key"));
+    if (e.find("keyEstimated")) j.set("keyEstimated", *e.find("keyEstimated"));
+    if (e.find("tags")) j.set("tags", *e.find("tags"));
+    if (e.find("favorite")) j.set("favorite", *e.find("favorite"));
+    if (e.find("bitDepth")) j.set("bitDepth", *e.find("bitDepth"));
     return j;
+}
+static json::Value brNormalizeNative(const json::Value& e) {
+    json::Value j = json::Value::object();
+    j.set("kind", json::Value::str("native"));
+    std::string idStr = e.find("id") ? e.find("id")->asString() : "";
+    std::string nm = e.find("name") && e.find("name")->isString() && !e.find("name")->asString().empty()
+                         ? e.find("name")->asString()
+                         : idStr;
+    j.set("label", json::Value::str(nm));
+    j.set("path", json::Value::str(""));
+    j.set("format", json::Value::str("native"));
+    j.set("classId", json::Value::str(idStr));
+    j.set("nativeId", json::Value::str(idStr));
+    j.set("category", json::Value::str(e.find("category") ? e.find("category")->asString() : ""));
+    j.set("loadable", json::Value::boolean(true));
+    if (e.find("presets")) j.set("presets", *e.find("presets"));
+    return j;
+}
+static bool ensureNativeCatalog() {
+    if (!g_brNatives.empty()) return true;
+    auto r = exec("instruments.list", obj());
+    if (!r.ok) return false;
+    if (r.result.isArray()) {
+        for (const auto& e : r.result.asArray()) g_brNatives.push_back(e);
+    } else if (r.result.find("instruments") && r.result.find("instruments")->isArray()) {
+        for (const auto& e : r.result.find("instruments")->asArray()) g_brNatives.push_back(e);
+    } else {
+        return false;
+    }
+    return !g_brNatives.empty();
+}
+static const json::Value* findNativeDef(const std::string& idStr) {
+    if (!ensureNativeCatalog()) return nullptr;
+    for (const auto& e : g_brNatives)
+        if (e.find("id") && e.find("id")->asString() == idStr) return &e;
+    return nullptr;
+}
+// Inserta un sample del Browser en una pista de audio: via library.load_sample
+// si procede de una biblioteca registrada, o audio.create_clip si es indexado ad-hoc.
+static ExecResult insertSampleToTrack(const json::Value& item, int64_t trackId, int64_t startTick) {
+    std::string path = item.find("path") ? item.find("path")->asString() : "";
+    auto p = obj();
+    p.set("trackId", json::Value::integer(trackId));
+    p.set("startTick", json::Value::integer(startTick));
+    if (item.find("libraryId")) {
+        p.set("path", json::Value::str(path));
+        p.set("target", json::Value::str("playlist"));
+        return exec("library.load_sample", p);
+    }
+    p.set("sourcePath", json::Value::str(path));
+    return exec("audio.create_clip", p);
 }
 static bool brIsFavorite(const std::string& id) {
     for (const auto& f : g_brFavorites)
@@ -476,11 +545,32 @@ static void updateBrowserInfo(int idx) {
         std::snprintf(buf, sizeof(buf), "%s\r\n%.1f s | %lld Hz | %lld ch\r\n%s", label.c_str(), dur,
                       static_cast<long long>(sr), static_cast<long long>(ch), tail.c_str());
         txt = buf;
+        std::string fmt = it.find("format") ? it.find("format")->asString() : "";
+        if (!fmt.empty()) txt += "\r\nFormato: " + fmt;
+        if (it.find("bpm") && it.find("bpm")->asDouble() > 0.0) {
+            char bb[96];
+            bool est = it.find("bpmEstimated") && it.find("bpmEstimated")->asBool();
+            std::snprintf(bb, sizeof(bb), "\r\nBPM %.0f%s", it.find("bpm")->asDouble(), est ? " (estimado)" : "");
+            txt += bb;
+        }
+        if (it.find("key") && !it.find("key")->asString().empty()) {
+            bool est = it.find("keyEstimated") && it.find("keyEstimated")->asBool();
+            txt += "\r\nTonalidad: " + it.find("key")->asString() + (est ? " (estimada)" : "");
+        }
+        if (it.find("tags") && it.find("tags")->isArray()) {
+            txt += "\r\nEtiquetas:";
+            for (const auto& tv : it.find("tags")->asArray()) txt += " " + tv.asString();
+        }
+        if (it.find("readable") && !it.find("readable")->asBool())
+            txt += "\r\n(sin decodificacion en este motor: solo metadatos)";
     } else {
         std::string fmt = it.find("format") ? it.find("format")->asString() : "?";
         bool loadable = it.find("loadable") ? it.find("loadable")->asBool() : false;
         std::string lat = it.find("latencySamples") ? (" · lat " + std::to_string(it.find("latencySamples")->asInt())) : "";
-        txt = label + "\r\n[" + fmt + "]" + (loadable ? "" : " (no cargable)") + lat + "\r\n" + tail;
+        txt = label + "\r\n[" + fmt + "]" + (loadable ? "" : " (no cargable)") + lat;
+        if (it.find("category") && !it.find("category")->asString().empty())
+            txt += "\r\nCategoria: " + it.find("category")->asString();
+        if (!tail.empty()) txt += "\r\n" + tail;
     }
     SetWindowTextA(g_brInfo, txt.c_str());
     if (g_favBtn)
@@ -499,6 +589,16 @@ static void refreshBrowserList() {
         for (const auto& e : g_brPlugins) {
             json::Value n = brNormalizePlugin(e);
             if (matches(n.find("label")->asString() + " " + n.find("path")->asString())) g_brItems.push_back(n);
+        }
+        // Instrumentos nativos DAWAI (mismo dispatcher: instrument.set_native).
+        ensureNativeCatalog();
+        for (const auto& e : g_brNatives) {
+            std::string nid = e.find("id") ? e.find("id")->asString() : "";
+            if (nid == "dawai.sampler") continue; // el sampler se carga con un sample (load_sample)
+            json::Value n = brNormalizeNative(e);
+            std::string hay = n.find("label")->asString() + " " + nid + " " +
+                              (n.find("category") ? n.find("category")->asString() : "");
+            if (matches(hay)) g_brItems.push_back(n);
         }
     } else if (g_brCat == 1) {
         for (const auto& e : g_brSamples) {
@@ -2323,11 +2423,7 @@ static LRESULT CALLBACK brDragSubclassProc(HWND h, UINT msg, WPARAM wp, LPARAM l
                         int64_t tick = arrXToTick(cpt.x, crc);
                         int64_t snap = kArrSnaps[g_arrSnapIdx];
                         tick = (tick / snap) * snap;
-                        auto p = obj();
-                        p.set("trackId", json::Value::integer(tr.id));
-                        p.set("sourcePath", json::Value::str(path));
-                        p.set("startTick", json::Value::integer(std::max<int64_t>(0, tick)));
-                        auto r = exec("audio.create_clip", p);
+                        auto r = insertSampleToTrack(item, tr.id, std::max<int64_t>(0, tick));
                         setStatus(r.ok ? ("Sample insertado en " + tr.name + " (tick " + std::to_string(tick) + ")")
                                        : std::string("Error: ") + r.error.code + " " + r.error.message);
                         if (r.ok) {
@@ -2759,12 +2855,44 @@ static LRESULT CALLBACK mixWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (mx >= x0 + 6 && mx <= x0 + stripW - 14 && my >= slotsTop + 2 && my < rc.bottom - 12) {
                 int ry = slotsTop + 4;
                 if (my >= ry && my < ry + 16) {
-                    // Instrumento: ciclar preset (sintetizador) o abrir editor (plugin)
-                    static const char* presets[3] = {"sine", "saw", "square"};
+                    // Instrumento: ciclar preset (nativo DAWAI o builtin.synth) o abrir editor (plugin)
                     const TrackInfo* ti2 = trackInfoById(t.id);
                     std::string cur = ti2 ? ti2->instrument : "";
+                    std::string kindNow = ti2 ? ti2->instrumentKind : "";
+                    std::string presetNow = ti2 ? ti2->instrumentPreset : "";
+                    bool handledNative = false;
+                    if (kindNow.rfind("dawai.", 0) == 0) {
+                        // Instrumento nativo: siguiente preset via instrument.set_native.
+                        std::string baseId = kindNow, srcPath;
+                        size_t cpos = kindNow.find(':');
+                        if (cpos != std::string::npos) {
+                            baseId = kindNow.substr(0, cpos);
+                            srcPath = kindNow.substr(cpos + 1);
+                        }
+                        std::string nextPreset;
+                        const json::Value* defV = findNativeDef(baseId);
+                        if (defV && defV->find("presets") && defV->find("presets")->isArray() &&
+                            !defV->find("presets")->asArray().empty()) {
+                            const auto& parr = defV->find("presets")->asArray();
+                            size_t curIdx = 0;
+                            for (size_t pi2 = 0; pi2 < parr.size(); ++pi2)
+                                if (parr[pi2].asString() == presetNow) curIdx = pi2;
+                            nextPreset = parr[(curIdx + 1) % parr.size()].asString();
+                        }
+                        auto p = obj();
+                        p.set("trackId", json::Value::integer(t.id));
+                        p.set("instrumentId", json::Value::str(baseId));
+                        if (!nextPreset.empty()) p.set("preset", json::Value::str(nextPreset));
+                        if (!srcPath.empty()) p.set("sourcePath", json::Value::str(srcPath));
+                        auto r = exec("instrument.set_native", p);
+                        setStatus(r.ok ? ("Preset nativo: " + (nextPreset.empty() ? baseId : nextPreset))
+                                       : std::string("Error: ") + r.error.code + " " + r.error.message);
+                        handledNative = true;
+                    }
                     bool isSynth = (cur == "sine" || cur == "saw" || cur == "square");
-                    if (isSynth) {
+                    if (handledNative) {
+                        // ya gestionado arriba
+                    } else if (isSynth) {
                         std::string nxt = (cur == "sine") ? "saw" : (cur == "saw" ? "square" : "sine");
                         auto p = obj();
                         p.set("trackId", json::Value::integer(t.id));
@@ -4318,6 +4446,13 @@ wmDrawDone:
                     g_brFavorites.push_back(item);
                 }
                 saveClipColors();
+                // Sincronizar favorito con la biblioteca registrada si el sample lo es.
+                if (brItemIsSample(item) && item.find("path")) {
+                    auto fp = obj();
+                    fp.set("path", json::Value::str(item.find("path")->asString()));
+                    fp.set("favorite", json::Value::boolean(!was));
+                    exec("library.set_favorite", fp); // best-effort: NOT_FOUND si no esta registrado
+                }
                 setBrowserCategory(g_brCat);
                 setStatus(was ? "Quitado de favoritos" : "Anadido a favoritos");
             }
@@ -4542,11 +4677,7 @@ wmDrawDone:
                     }
                     if (!at) setStatus("Sin pista de audio: crea una pista de audio (track.create kind=audio)");
                     else {
-                        auto p = obj();
-                        p.set("trackId", json::Value::integer(at));
-                        p.set("sourcePath", json::Value::str(item.find("path")->asString()));
-                        p.set("startTick", json::Value::integer(g_posTick));
-                        auto r = exec("audio.create_clip", p);
+                        auto r = insertSampleToTrack(item, at, g_posTick);
                         setStatus(r.ok ? "Sample insertado como clip en el playhead" : std::string("Error: ") + r.error.code + " " + r.error.message);
                         if (r.ok) {
                             g_selTrack = at;
@@ -4557,6 +4688,22 @@ wmDrawDone:
                     }
                 } else if (g_selTrack == 0) {
                     setStatus("Selecciona una pista primero");
+                } else if (item.find("kind") && item.find("kind")->isString() && item.find("kind")->asString() == "native") {
+                    if (id == IDC_INSFx) {
+                        setStatus("Un instrumento nativo no es un efecto: usa Insertar instrumento");
+                    } else {
+                        std::string nid = item.find("nativeId") ? item.find("nativeId")->asString() : "";
+                        auto p = obj();
+                        p.set("trackId", json::Value::integer(g_selTrack));
+                        p.set("instrumentId", json::Value::str(nid));
+                        auto r = exec("instrument.set_native", p);
+                        setStatus(r.ok ? ("Instrumento nativo insertado: " + nid) : std::string("Error: ") + r.error.code + " " + r.error.message);
+                        if (r.ok) {
+                            brTouchRecent(item);
+                            saveClipColors();
+                            refreshTracks();
+                        }
+                    }
                 } else {
                     std::string fmt = item.find("format") ? item.find("format")->asString() : "vst3";
                     std::string path = item.find("path") ? item.find("path")->asString() : "";
@@ -4591,8 +4738,27 @@ wmDrawDone:
                 g_brSamples.clear();
                 if (r.result.find("entries"))
                     for (const auto& e : r.result.find("entries")->asArray()) g_brSamples.push_back(e);
+                int64_t adHocCount = r.result.find("count") ? r.result.find("count")->asInt() : 0;
+                // Fusionar bibliotecas registradas (persistentes) si las hay.
+                int64_t libCount = 0;
+                auto sp = obj();
+                sp.set("limit", json::Value::integer(5000));
+                auto srch = exec("library.search", sp);
+                if (srch.ok && srch.result.isArray()) {
+                    for (const auto& e : srch.result.asArray()) {
+                        std::string ep = e.find("path") ? e.find("path")->asString() : "";
+                        bool dup = false;
+                        for (const auto& cur : g_brSamples)
+                            if (cur.find("path") && cur.find("path")->asString() == ep) dup = true;
+                        if (!dup && e.find("libraryId")) {
+                            g_brSamples.push_back(e);
+                            ++libCount;
+                        }
+                    }
+                }
                 setBrowserCategory(1);
-                setStatus("Samples indexados: " + std::to_string(r.result.find("count")->asInt()));
+                setStatus("Samples: " + std::to_string(adHocCount) + " ad-hoc, " +
+                          std::to_string(libCount) + " de bibliotecas registradas");
             } else setStatus("Error: " + r.error.code);
         } else if (id == IDC_NEWMASTERLANE) {
             auto p = obj();
