@@ -4818,8 +4818,8 @@ wmDrawDone:
         if (g_lblTrack) MoveWindow(g_lblTrack, 16, sbBottom - 258, 192, 16, TRUE);
         if (HWND pvb = GetDlgItem(hwnd, IDC_PREVIEW)) MoveWindow(pvb, 16, sbBottom - 286, 94, 24, TRUE);
         if (HWND fvb = GetDlgItem(hwnd, IDC_FAVBR)) MoveWindow(fvb, 114, sbBottom - 286, 94, 24, TRUE);
-        if (g_brInfo) MoveWindow(g_brInfo, 16, sbBottom - 322, 192, 32, TRUE);
-        if (g_browserList) MoveWindow(g_browserList, 16, 214, 192, std::max(50, sbBottom - 322 - 6 - 214), TRUE);
+        if (g_brInfo) MoveWindow(g_brInfo, 16, sbBottom - 332, 192, 44, TRUE);
+        if (g_browserList) MoveWindow(g_browserList, 16, 214, 192, std::max(50, sbBottom - 332 - 6 - 214), TRUE);
         // Lienzos de workspace
         if (g_arrCanvas) MoveWindow(g_arrCanvas, kContentX, 104, contentW, std::max(120, h - 134), TRUE);
         if (g_roll) MoveWindow(g_roll, kContentX, 104, contentW, std::max(120, h - 134), TRUE);

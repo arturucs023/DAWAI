@@ -58,3 +58,34 @@ proyecto transaccional pensada para agentes: las posiciones cambian al
 reordenar y no hay ids estables ni lotes atómicos con rollback. Nuestro
 contrato cubre ese hueco; el scripting embebido objetivo reutiliza el
 mismo dispatcher para no duplicar lógica.
+
+## 6. Fase 5 (Browser/Automation/Learn) — operaciones añadidas
+
+Verificadas por GUI+API+MCP (`docs/redesign3/validate_remaining.py`, informe
+`PHASE_5_REMAINING_MODULES_REPORT.md`):
+
+- **Browser**: `library.index {directories}` (recursivo, metadatos WAV:
+  path/name/readable/sampleRate/channels/duration) y `library.search
+  {query}` sobre el último índice. Plugins: `plugin.scan` (workers
+  aislados) + `plugin.list`. Sin motor de audio en el proceso,
+  `audio.preview` devuelve `TRANSPORT_ERROR` (nunca éxito fingido).
+- **Preview**: `audio.preview {path}` / `audio.preview_stop` /
+  `audio.preview_status` — motor WASAPI separado del transporte principal
+  (hook `TransportHooks.previewPlay/Stop/IsPlaying`, instalado por la GUI;
+  en `serve --no-audio` no hay hook y el error es honesto).
+- **Automatización**: targets `gainDb|pan|fxParam|masterGainDb|sendDb`.
+  `masterGainDb` usa `trackId=0`; `sendDb` usa `effectId=busTrackId` y
+  exige un envío previo (`mixer.create_send`). Curvas
+  `linear|smooth|step`. El motor evalúa gain/pan/fxParam por bloque,
+  master por bloque y sends por bloque (verificado por render con ratios
+  de pico). `mixer.set_master_gain {gainDb}` persiste en el formato v6
+  (`masterGainDb`, ausente en v≤5 = 0 dB).
+- **MIDI**: `midi.duplicate_notes`, `midi.swing_notes` (ver §2).
+- **Learn/Tutor**: `learn.list` incluye `level` (Principiante/Intermedio,
+  6 lecciones); `tutor.ask {question, module?}` devuelve `mode`
+  (explicar/recomendar), `context` (tamaño del proyecto, módulo, último
+  pico/render, master) y `problems` (deteo real de clipping/canales
+  calientes/mutes); `tutor.apply` ejecuta propuestas con los permisos
+  del llamante y actor `tutor` en bitácora.
+
+Total de tools MCP expuestas: 130 en la build validada.

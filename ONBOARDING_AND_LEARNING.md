@@ -72,3 +72,35 @@ Usuario sin experiencia completa «Primera producción» sin ayuda externa;
 el motor no avanza sin la postcondición; saltar/posponer funciona en
 primera apertura; el progreso sobrevive al reinicio; el Tutor no puede
 modificar sin confirmación ni usar herramientas fuera del registro.
+
+## 7. Estado implementado (Fase 5 restante)
+
+Implementado y verificado (GUI + API + MCP, ver
+`PHASE_5_REMAINING_MODULES_REPORT.md`):
+
+- **Asistente de primera configuración**: diálogo de bienvenida solo en la
+  primera ejecución (sin progreso guardado), con Empezar/Omitir/Más tarde
+  y línea de dispositivo de audio. Omisión registrada como tal.
+- **Lecciones por niveles** (`learn.list` expone `level`):
+  Principiante — `first_production`, `mixer_basics`, `automation_intro`,
+  `piano_roll_basics`; Intermedio — `effects_and_master`,
+  `automation_master`. Cada paso se verifica con postcondiciones reales
+  sobre el proyecto o la bitácora (`learn.check`), con pausa, salto,
+  reinicio y reanudación por sesión persistida en
+  `learn-progress.json` (`DAWAI_LEARN_PROGRESS` o `%LOCALAPPDATA%\DAWAI`).
+- **Progreso visible**: la pestaña Learn muestra nivel por lección,
+  marca de completada y «Progreso: X de N lecciones completadas».
+- **Tutor IA contextual**: `tutor.ask {question, module}` analiza el
+  proyecto real (pistas, notas, efectos, envíos, lanes, master, último
+  render) y detecta problemas (clipping en el último render, canales con
+  ganancia > +6 dB, MIDIs con clips todos en mute, master muy bajo).
+  Modos: **explicar** (sin tocar nada), **recomendar** (propuestas con
+  comando+parámetros, no ejecutadas) y **ejecutar** (`tutor.apply`, con
+  los permisos del llamante, actor `tutor` en bitácora y validación de
+  comando registrado). Nada se modifica en silencio.
+- **Ayuda por módulo**: la GUI adjunta el módulo activo (playlist, rack,
+  piano, mixer, automation, learn) al preguntar.
+
+Limitación conocida: las lecciones verifican sobre el proyecto actual
+(no cargan proyectos de ejemplo propios); el proyecto de validación
+reutilizado en las capturas actúa como material de práctica.

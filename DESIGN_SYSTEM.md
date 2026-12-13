@@ -92,3 +92,29 @@ la UI (limitación conocida).
   Duplicar patrón) → filas canal (nombre, preset) × pasos agrupados de 4.
 - **Automation/Browser/Learn**: sin cambios de sistema en esta fase
   (Automation con auto-rango ya presente; Browser en la sidebar global).
+
+## Ampliación Fase 5 restante (Browser/Automation/Learn)
+
+Componentes nuevos, misma paleta/reglas (sin parpadeo, sin decorativos):
+
+- **Browser** (sidebar): fila de categorías con botones de chequeo
+  (Plugins/Samples/Favs/Recent, activo = naranja), buscador EDIT con filtro
+  instantáneo (EN_CHANGE), botones Escanear/Indexar e Insertar
+  instrumento/efecto (fuente tiny en 94 px), lista owner-drawn con
+  metadatos (duración/latencia), panel de info contextual (3 líneas:
+  nombre, formato/duración, ruta), botones Previsualizar (solo samples,
+  motor separado) y Favorito (chequeable). Favoritos/recientes y colores
+  de clip comparten `gui-prefs.json`.
+- **Arrastrar samples**: subclass sobre la lista del Browser; al superar el
+  umbral aparece una etiqueta flotante (WS_EX_TOPMOST, sin robar foco) que
+  sigue al cursor; al soltar sobre el lienzo de Playlist se crea el clip en
+  la fila destino con el snap vigente.
+- **Automation**: toolbar propia (Lane master, Lane envío, Snap,
+  Curva lineal/suave/escalonada, Duplicar pts, Copiar, Pegar, Deshacer/
+  Rehacer). Puntos seleccionables (Ctrl+clic), selección múltiple con
+  arrastre en conjunto, playhead sincronizado, targets legibles en la
+  lista (Volumen, Paneo, Master ganancia, Envío -> Bus, FxP).
+- **Learn**: lista con nivel entre corchetes y marca de completada;
+  línea «Progreso: X de N lecciones completadas»; tutor con campo
+  `module` (el módulo activo se adjunta al preguntar) y sección de
+  problemas detectados; bienvenida con línea de dispositivo de audio.
