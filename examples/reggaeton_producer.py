@@ -333,6 +333,181 @@ def build_arrangement(seed, base_variant, variant_mix, hat_density, bass_mode, s
     return notes, total_bars
 
 
+# ------------------------------------------------- base de conocimiento
+try:
+    import mido
+except Exception:
+    mido = None
+
+KB_SECTIONS = [("Intro", 2, 0.8), ("Verso", 4, 0.95), ("Coro", 4, 1.0),
+               ("Break", 2, 0.8), ("Coro", 4, 1.0), ("Outro", 2, 0.9)]  # plantilla M7 del corpus + Outro
+GM_ROLE = {36: "kick", 38: "snare", 39: "clap", 42: "chat", 46: "ohat", 44: "shaker",
+           56: "perc", 63: "perc", 64: "perc", 50: "perc", 52: "palitos"}
+
+
+class KnowledgeBase:
+    """Patrones del corpus reggaeton_classic_knowledge (CC0, DATA/patterns.json)."""
+
+    def __init__(self, root):
+        self.root = pathlib.Path(root)
+        pats = json.loads((self.root / "DATA" / "patterns.json").read_text(encoding="utf-8"))
+        self.catalog = {p["id"]: p for p in pats.get("patterns", [])}
+        self.cache = {}
+
+    def notes(self, pid):
+        """track_nombre -> [(tick960, pitch, dur960, vel)], n_compases. Escala 480->960."""
+        if pid in self.cache:
+            return self.cache[pid]
+        info = self.catalog[pid]
+        mid = mido.MidiFile(str(self.root / info["file"]))
+        scale = 960 / mid.ticks_per_beat
+        out = {}
+        max_tick = 0
+        for tr in mid.tracks:
+            name = next((mm.name for mm in tr if mm.type == "track_name"), "")
+            if not name or name == "Conductor":
+                continue
+            tick, active, lst = 0, {}, []
+            for msg in tr:
+                tick += msg.time
+                if msg.type == "note_on" and msg.velocity > 0:
+                    active.setdefault((msg.channel, msg.note), []).append((tick, msg.velocity))
+                elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
+                    k = (msg.channel, msg.note)
+                    if k in active and active[k]:
+                        st, vel = active[k].pop(0)
+                        lst.append((int(st * scale), msg.note, int((tick - st) * scale), vel))
+                        max_tick = max(max_tick, int(tick * scale))
+            out[name] = lst
+        bars = max(1, int(round(max_tick / PBAR))) if max_tick else 1
+        res = (out, bars)
+        self.cache[pid] = res
+        return res
+
+
+def tile_notes(notes, start, end, pat_len):
+    out = []
+    if pat_len <= 0:
+        return out
+    t = start
+    while t < end:
+        for (tick, pitch, dur, vel) in notes:
+            nt = t + tick
+            if nt >= end:
+                continue
+            out.append((nt, pitch, min(dur, end - nt), vel))
+        t += pat_len
+    return out
+
+
+def kb_arrangement(kb, state):
+    """Arreglo completo armado con patrones del corpus por seccion."""
+    notes = {r: [] for r in ("kick", "snare", "clap", "chat", "ohat", "shaker",
+                             "perc", "palitos", "crash", "bass", "chords", "lead")}
+    choices = {}
+    rot = state.get("kb_rot", 0)
+    swing = state.get("swing", 18)
+    rng = random.Random(state.get("seed", 7))
+    dembow_verso = ["DEM-01", "DEM-04", "DEM-03"]
+    dembow_coro = ["DEM-03", "DEM-05", "DEM-01"]
+    verso_seen = coro_seen = 0
+    bar_cursor = 0
+    for sec_name, n_bars, inten in KB_SECTIONS:
+        start = bar_cursor * PBAR
+        end = start + n_bars * PBAR
+        if sec_name == "Intro":
+            choices["Intro"] = "SEC-01"
+            notes["crash"].append((start, 49, 3840, 100))
+            tracks, pbars = kb.notes("SEC-01")
+            pat_len = pbars * PBAR
+            for tname, role in (("Bass", "bass"), ("Chords", "chords")):
+                if tname in tracks:
+                    notes[role] += tile_notes(tracks[tname], start, end, pat_len)
+            if "Drums" in tracks:
+                for (tick, pitch, dur, vel) in tile_notes(tracks["Drums"], start, end, pat_len):
+                    r = GM_ROLE.get(pitch)
+                    if r:
+                        notes[r].append((tick, pitch, dur, int(round(vel * inten))))
+        else:
+            if sec_name == "Verso":
+                dem_id = dembow_verso[(verso_seen + rot) % 3]; verso_seen += 1
+            elif sec_name == "Coro":
+                dem_id = dembow_coro[(coro_seen + rot) % 3]; coro_seen += 1
+            elif sec_name == "Break":
+                dem_id = "DEM-02"
+            else:
+                dem_id = "DEM-01"
+            choices[f"{sec_name}@{bar_cursor}"] = dem_id
+            tracks, pbars = kb.notes(dem_id)
+            pat_len = pbars * PBAR
+            drum_notes = []
+            for _tname, lst in tracks.items():
+                for (tick, pitch, dur, vel) in tile_notes(lst, start, end, pat_len):
+                    r = GM_ROLE.get(pitch)
+                    if not r:
+                        continue
+                    if sec_name == "Outro" and r == "clap":
+                        continue
+                    if r == "chat" and ((tick - start) // STEP) % 2 == 1:
+                        if state.get("hat_density", 1.0) < 0.99 and rng.random() > state["hat_density"]:
+                            continue
+                        tick += swing
+                    drum_notes.append((r, tick, pitch, dur, int(round(vel * inten))))
+            if n_bars >= 4 and sec_name in ("Verso", "Coro"):
+                fill_start = end - PBAR
+                drum_notes = [d for d in drum_notes
+                              if not (fill_start <= d[1] < end and d[0] in ("kick", "snare", "clap", "chat"))]
+                ftracks, _fb = kb.notes("DEM-06")
+                for _tn, lst in ftracks.items():
+                    for (tick, pitch, dur, vel) in lst:
+                        if tick < PBAR:
+                            continue
+                        r = GM_ROLE.get(pitch)
+                        if r:
+                            drum_notes.append((r, fill_start + (tick - PBAR), pitch, dur, int(round(vel * inten))))
+                choices["fill"] = "DEM-06/bar2"
+            for (r, tick, pitch, dur, vel) in drum_notes:
+                notes[r].append((tick, pitch, dur, vel))
+            bass_id = "BAS-02" if sec_name == "Coro" else "BAS-01"
+            if state.get("bass_mode") == "offset" and sec_name == "Break":
+                bass_id = "BAS-05"
+                choices["bass_break"] = bass_id
+            btracks, bbars = kb.notes(bass_id)
+            choices.setdefault("bass", bass_id)
+            btrans = 2 if bass_id == "BAS-05" else 0  # Gm -> Am
+            for tname, lst in btracks.items():
+                if tname == "Bass":
+                    for (tick, pitch, dur, vel) in tile_notes(lst, start, end, bbars * PBAR):
+                        notes["bass"].append((tick, pitch + btrans, dur, vel))
+            ctracks, cbars = kb.notes("CHO-01")
+            choices.setdefault("chords", "CHO-01")
+            for tname, lst in ctracks.items():
+                if tname == "Chords":
+                    notes["chords"] += tile_notes(lst, start, end, cbars * PBAR)
+            lead_id = {"Verso": "MEL-01", "Coro": "MEL-06", "Break": "MEL-04"}.get(sec_name)
+            if lead_id:
+                choices.setdefault("lead_" + sec_name, lead_id)
+                ltracks, lbars = kb.notes(lead_id)
+                transpose = 5 if lead_id == "MEL-04" else 0  # Em -> Am
+                for tname, lst in ltracks.items():
+                    if tname == "Lead":
+                        for (tick, pitch, dur, vel) in tile_notes(lst, start, end, lbars * PBAR):
+                            notes["lead"].append((tick, pitch + transpose, dur, vel))
+            if sec_name in ("Coro",):
+                notes["crash"].append((start, 49, 3840, 100))  # frontera de sección
+            if sec_name in ("Verso", "Coro"):
+                ptracks, pbars2 = kb.notes("DRU-05")
+                choices.setdefault("percussion", "DRU-05")
+                for _tn, lst in ptracks.items():
+                    for (tick, pitch, dur, vel) in tile_notes(lst, start, end, pbars2 * PBAR):
+                        if pitch >= 56:
+                            notes["perc"].append((tick, pitch, dur, vel))
+        bar_cursor += n_bars
+    for k in notes:
+        notes[k] = sorted(notes[k])
+    return notes, bar_cursor, choices
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=str(ROOT / "build" / "daw.exe"))
@@ -341,10 +516,18 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--bpm", type=int, default=92)
     ap.add_argument("--iterations", type=int, default=3)
+    ap.add_argument("--knowledge", default=r"C:\Users\artur\Documents\projects\teoriaMusical\reggaeton_classic_knowledge",
+                    help="base de conocimiento reggaeton_classic_knowledge (patrones CC0)")
     args = ap.parse_args()
 
     out = pathlib.Path(args.out); out.mkdir(parents=True, exist_ok=True)
     lib = pathlib.Path(args.library)
+    kb = None
+    if mido is not None and pathlib.Path(args.knowledge).exists():
+        kb = KnowledgeBase(args.knowledge)
+        print(f"[productor] base de conocimiento: {len(kb.catalog)} patrones ({args.knowledge})")
+    else:
+        print("[productor] sin base de conocimiento: motor fallback interno")
     m = McpClient(pathlib.Path(args.exe), lib.parent if lib.exists() else ROOT,
                   env_extra={"DAWAI_LIBRARY_DB": str(out / "library-db.json")})
     report = {"sampleChoices": {}, "iterations": []}
@@ -418,11 +601,19 @@ def main():
             role_track[role] = tid
 
         state = {"variant": "clasico", "mix": ["clasico", "bote", "oscuro", "tresillo"],
-                 "hat_density": 1.0, "bass_mode": "staccato", "master_db": 0.0}
+                 "hat_density": 1.0, "bass_mode": "staccato", "master_db": 0.0,
+                 "kb_rot": 0, "seed": args.seed, "swing": 18}
+
+        def build_current():
+            if kb is not None:
+                notes, tbars, choices = kb_arrangement(kb, state)
+                report["kbChoices"] = choices
+                return notes, tbars
+            return build_arrangement(args.seed, state["variant"], state["mix"],
+                                     state["hat_density"], state["bass_mode"])
 
         def write_patterns():
-            notes, total_bars = build_arrangement(args.seed, state["variant"], state["mix"],
-                                                  state["hat_density"], state["bass_mode"])
+            notes, total_bars = build_current()
             total = total_bars * PBAR
             for role, tid in role_track.items():
                 if role not in clips:
@@ -479,10 +670,11 @@ def main():
                 m.call("mixer.set_master_gain", {"gainDb": state["master_db"]}, actor="mastering")
                 fixes.append(f"CLIPPING_RISK (peak {peak}): master {state['master_db']:.1f} dB")
             if "REPETITION_EXCESSIVE" in issue_codes and it < args.iterations:
-                # Rotar mezcla de variantes y semilla: reescribir drums
+                # Rotar mezcla de variantes del corpus y reescribir drums
                 state["mix"] = state["mix"][1:] + state["mix"][:1]
                 state["variant"] = state["mix"][0]
-                fixes.append(f"repeticion excesiva: nueva mezcla de variantes {state['mix']}")
+                state["kb_rot"] += 1
+                fixes.append(f"repeticion excesiva: rotacion KB kb_rot={state['kb_rot']}")
             if "DENSITY_HIGH" in issue_codes and it < args.iterations:
                 state["hat_density"] = max(0.3, state["hat_density"] * 0.6)
                 fixes.append(f"densidad alta: hat_density -> {state['hat_density']:.2f}")
@@ -494,8 +686,7 @@ def main():
             print(f"[analista] iter {it}: issues={[i['code'] for i in ev.get('issues', [])]} peak={peak}")
             if fixes and it < args.iterations:
                 # Reescribir solo lo afectado recreando patrones (clear_clip con confirmacion)
-                notes, _tb = build_arrangement(args.seed + it + 1, state["variant"], state["mix"],
-                                               state["hat_density"], state["bass_mode"])
+                notes, _tb = build_current()
                 redo = []
                 if any("repeticion" in f for f in fixes):
                     redo = ["kick", "snare", "clap", "chat", "ohat", "shaker", "perc", "palitos", "crash"]

@@ -31,7 +31,7 @@ Nada de esto sustituye al dispatcher: todo se ejecuta como comandos reales y per
 Comando nuevo de solo lectura, disponible idéntico en GUI/API/MCP/SDK. Analiza el **MIDI real del proyecto** (no el audio) y, si existe, el último render:
 
 - Métricas por pista MIDI: notas, notas/compás, compases vacíos, **ratio de repetición** (firma rítmica por compás: onsets relativos + clases de altura; fracción de compases adyacentes idénticos), variedad de clases de altura.
-- **Coordinación kick–bajo:** pistas identificadas por nombre/instrumento (kick/bom*, bajo/bass/sub*); cuenta onsets de **bajo largo** (>480 ticks) simultáneos al kick (|Δt| ≤ 60) — enmascaramiento de graves. El bombo+sub corto alineado es intencional en el estilo y no cuenta.
+- **Coordinación kick–bajo:** pistas identificadas por nombre/instrumento (kick/bom*, bajo/bass/sub*); cuenta onsets de **bajo sostenido sin hueco** (>800 ticks) simultáneos al kick (|Δt| ≤ 60) — enmascaramiento de graves. El bombo+sub corto alineado es intencional en el estilo y no cuenta.
 - **Riesgo de clipping** si el último render superó 0 dBFS.
 - Emite `issues[]` con código estable, severidad (`high`/`warning`) y pista afectada:
   `REPETITION_EXCESSIVE` (ratio > 0,8 con ≥4 compases), `DENSITY_HIGH`

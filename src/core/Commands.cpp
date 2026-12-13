@@ -2030,11 +2030,12 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 addIssue("MONOTONE_PITCH", "warning",
                          "solo " + std::to_string(pitchClasses.size()) + " clases de altura en " + t.name, t.id);
         }
-        // Solape kick-bajo: bajo LARGO sostenido sobre el kick enmascara el grave.
-        // (Bombo+sub cortos alineados son intencionales en reggaeton y no cuentan.)
+        // Solape kick-bajo: bajo sostenido SIN hueco sobre el kick enmascara el grave.
+        // (Bombo+sub alineados con hueco >= 1 semicorchea son la coordinacion
+        // canonica del corpus clasico y no cuentan: duracion > ~85% del tiempo.)
         int64_t overlaps = 0;
         for (const auto& bo : bassOnsets) {
-            if (bo.second <= 480) continue;
+            if (bo.second <= 800) continue;
             for (int64_t ko : kickOnsets) {
                 if (std::llabs(bo.first - ko) <= 60) { ++overlaps; break; }
             }

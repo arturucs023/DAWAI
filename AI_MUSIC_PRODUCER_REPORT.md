@@ -50,7 +50,29 @@ Samples elegidos (con justificación medida, p. ej. kick: ratio grave 0,78, cent
 
 Las pruebas automáticas verifican propiedades musicales concretas (repetición, densidad, solape, arco de energía, convergencia del bucle). **No garantizan calidad artística**: la evaluación auditiva se apoya en análisis del render (RMS por sección, onsets), porque el agente no escucha — limitación declarada, no disimulada.
 
-## 5. Limitaciones pendientes (fuera de esta entrega)
+## 5. Base de conocimiento incorporada (`reggaeton_classic_knowledge`, CC0)
+
+Tras la primera entrega se incorporó el corpus del usuario en `C:\Users\artur\Documents\projects\teoriaMusical\reggaeton_classic_knowledge` (33 patrones MIDI originales CC0-1.0 con sidecars, `DATA/patterns.json`+`theory.json`, curso de teoría en 8 módulos y research). El productor ahora lo usa como fuente primaria (`--knowledge`, `--allow-dir` no necesario: se leen los `.mid` con mido y se trasplantan escalando 480→960 ppq):
+
+- **Dembow por patrón del corpus según sección** (plantilla M7 del corpus: Intro2 Verso4 Coro4 Break2 Coro4 + Outro2): Intro `SEC-01`, Verso `DEM-01` (kick 1,5,9,13; snare tresillo 4,7,12,15; hats en corcheas), Coro `DEM-03` (clap) / `DEM-05` (hats densos), Break `DEM-02` (escaso), fills `DEM-06` (2º compás) al cierre de Verso/Coro, percusión `DRU-05` (cowbell/conga).
+- **Bajo del corpus:** `BAS-01` (sub raíz en unísono con hueco anti-enmascaramiento) y `BAS-02` (tresillo sincopado) en coros; `BAS-05` transpuesto Gm→Am en el break si el bucle lo pide.
+- **Acordes/melodía del corpus:** `CHO-01` (Am–F–C–G) y motivos `MEL-01` (verso), `MEL-06` (arpegio, coro), `MEL-04` transpuesto Em→Am (break).
+- La selección de **samples** sigue siendo por rasgos medidos sobre la biblioteca del usuario; el crash de frontera de sección se coloca en Intro/Coros (el corpus no trae crash en los dembows).
+
+Producción KB ejecutada (salida `build/validation/reggaeton_kb_out/`): **705 notas, 18 compases, iteración 0 sin issues y sin correcciones** (peak 0,96 ya dentro de rango; el motor propio anterior necesitó 3 iteraciones). Master: **−14,07 LUFS, TP −0,71 dBTP**. Comparativa con el mismo `music.evaluate`:
+
+| | Fijo (a mano) | Motor propio (sin KB) | **Con KB** |
+|---|---|---|---|
+| Compases / notas | 8 / 291 | 22 / 1.030 | **18 / 705** |
+| Repetición kick / bass / lead | 0,00 / — / — | 0,62 / 0,00 / 0,57 | **0,44 / 0,18 / 0,00** |
+| Hats por compás | 15,5 | 14,3 | **7,1** (patrones del corpus en corcheas) |
+| Clap/Perc/Palitos repetición | 1,00 / 1,00 / 1,00 | 0,88 / 1,00 / 1,00 | 0,50 / percusión del corpus con rep 0,00 |
+| Fuente de patrones | Hardcode en el script | Variantes propias en Python | **Patrones CC0 del corpus, por sección** |
+| Energía (RMS por sección) | Plana | 0,122→0,179→0,134 | 0,117→0,194→0,195→(Break 0,174)→0,182 |
+
+Nota de ajuste derivada del corpus: la coordinación canónica kick–bajo lleva **hueco de 1 semicorchea** antes del siguiente tiempo (`BAS-01`), así que el umbral de `KICK_BASS_OVERLAP` se fijó en bajo sostenido sin hueco (>800 ticks), no en la mera coincidencia de onsets.
+
+## 6. Limitaciones pendientes (fuera de esta entrega)
 
 - El motor de patrones vive en el agente Python (escribe MIDI real y persistente vía dispatcher); aún no existe un comando C++ `midi.generate_dembow` — candidato natural a futuro, no requerido para operar.
 - La clasificación de samples por rol usa carpeta/nombre + rasgos; una biblioteca sin carpetas descriptivas dependería más de los rasgos (el score seguiría funcionando, con más candidatos).
