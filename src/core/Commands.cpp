@@ -569,6 +569,9 @@ std::vector<CommandSpec> buildSpecs() {
         S("midi.scale_velocity", "Escala velocidades (%).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"factorPercent", "integer", true, "1..400"}}),
         S("clip.list", "Lista clips (MIDI y audio) de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
+        S("clip.resize", "Cambia la longitud de un clip (recorte no destructivo).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "midi|audio"},
+           P{"newLengthTicks", "integer", true, ">=240"}}),
         S("clip.waveform", "Picos por bucket de un clip de audio (para previsualizar la forma de onda).", "read", false, false,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"buckets", "integer", false, "8..2048 defecto 160"}}),
         S("clip.move", "Mueve un clip a un nuevo startTick absoluto.", "edit", false, true,
@@ -1973,7 +1976,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         return okOut(std::move(j));
     }
     if (name == "clip.list" || name == "clip.move" || name == "clip.duplicate" ||
-        name == "clip.split" || name == "clip.delete" || name == "clip.waveform") {
+        name == "clip.split" || name == "clip.delete" || name == "clip.waveform" || name == "clip.resize") {
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         Track* t = nullptr;
@@ -2081,6 +2084,13 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 c->startTick = ns;
                 Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
             }
+            if (name == "clip.resize") {
+                int64_t nl = 0;
+                if (auto e = reqInt(params, "newLengthTicks", nl, *spec)) return errOut(*e);
+                if (nl < 240) return errOut("VALIDATION_OUT_OF_RANGE", "newLengthTicks debe ser >= 240", "newLengthTicks");
+                c->lengthTicks = nl;
+                Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("lengthTicks", Value::integer(nl)); return okOut(std::move(j));
+            }
             if (name == "clip.duplicate") {
                 int64_t ns = c->endTick();
                 if (auto e = optInt(params, "newStartTick", ns)) return errOut(*e);
@@ -2134,6 +2144,13 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 if (ns < 0) return errOut("VALIDATION_OUT_OF_RANGE", "newStartTick negativo", "newStartTick");
                 c->startTick = ns;
                 Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("startTick", Value::integer(ns)); return okOut(std::move(j));
+            }
+            if (name == "clip.resize") {
+                int64_t nl = 0;
+                if (auto e = reqInt(params, "newLengthTicks", nl, *spec)) return errOut(*e);
+                if (nl < 240) return errOut("VALIDATION_OUT_OF_RANGE", "newLengthTicks debe ser >= 240", "newLengthTicks");
+                c->lengthTicks = nl;
+                Value j = Value::object(); j.set("id", Value::integer(c->id)); j.set("lengthTicks", Value::integer(nl)); return okOut(std::move(j));
             }
             if (name == "clip.duplicate") {
                 int64_t ns = c->endTick();

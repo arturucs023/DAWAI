@@ -10,8 +10,10 @@
 #include <filesystem>
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 #include "audio/Wasapi.hpp"
@@ -101,6 +103,7 @@ static HWND g_snapBtn = nullptr;
 static HWND g_arrHint = nullptr;
 // Comps (PPQ 960): cache de la firma temporal para rejas/reglas.
 static int g_timeNum = 4, g_timeDen = 4;
+static double g_tempoBpm = 120.0;
 static int64_t barTicks() { return 960LL * g_timeNum * 4 / std::max(1, g_timeDen); }
 static int64_t beatTicks() { return 3840LL / g_timeDen; }
 static bool g_darkTheme = true;
@@ -119,7 +122,8 @@ struct ClipInfo {
     std::string name;
     int64_t start = 0, len = 0;
     // Previews reales para la Playlist: notas (midi) y picos (audio).
-    std::vector<std::pair<int64_t, int>> miniNotes; // (startTickRel, pitch)
+    struct MiniNote { int64_t start = 0; int pitch = 0; int64_t len = 0; };
+    std::vector<MiniNote> miniNotes;
     std::vector<float> peaks;
 };
 static std::map<int64_t, std::vector<float>> g_waveCache;
@@ -155,6 +159,7 @@ static void refreshTransportLabel() {
     auto r = exec("transport.get", obj());
     if (!r.ok) return;
     g_posTick = r.result.find("positionTick")->asInt();
+    if (r.result.find("tempoBpm")) g_tempoBpm = r.result.find("tempoBpm")->asDouble();
     char buf[384];
     std::snprintf(buf, sizeof(buf), "stateVersion=%lld  posicion=%lld ticks  tempo=%.1f  %s%s",
                   static_cast<long long>(g_d.stateVersion()),
@@ -235,8 +240,11 @@ static void refreshClipsCache() {
                     const auto& notes = gr.result.find("notes")->asArray();
                     size_t stride = notes.size() > 300 ? (notes.size() / 300 + 1) : 1;
                     for (size_t ni = 0; ni < notes.size(); ni += stride) {
-                        ci.miniNotes.push_back({notes[ni].find("startTick")->asInt(),
-                                                static_cast<int>(notes[ni].find("pitch")->asInt())});
+                        ClipInfo::MiniNote mn;
+                        mn.start = notes[ni].find("startTick")->asInt();
+                        mn.pitch = static_cast<int>(notes[ni].find("pitch")->asInt());
+                        mn.len = notes[ni].find("lengthTicks")->asInt();
+                        ci.miniNotes.push_back(mn);
                     }
                 }
             } else {
@@ -245,7 +253,7 @@ static void refreshClipsCache() {
                     auto gp = obj();
                     gp.set("trackId", json::Value::integer(t.id));
                     gp.set("clipId", json::Value::integer(ci.id));
-                    gp.set("buckets", json::Value::integer(140));
+                    gp.set("buckets", json::Value::integer(512));
                     auto gr = exec("clip.waveform", gp);
                     if (gr.ok) {
                         std::vector<float> pk;
@@ -746,25 +754,89 @@ static LRESULT CALLBACK rollWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
+static void setWorkspace(int idx); // definida mas abajo (seccion de IDs/main)
+
 // ---------------- Arrangement (Playlist) ----------------
 static const int kArrHeaderW = 190;
 static const int kArrRulerH = 24;
 static const int kArrScrollH = 14;
+static int g_arrRowH = 42;
 static int64_t g_arrViewTicks = 0; // 0 = ajustar a todo el proyecto
 static int64_t g_arrStartTick = 0;
 static int g_arrScrollRow = 0;
 static const int64_t kArrSnaps[4] = {240, 480, 960, 1920};
 static const char* kArrSnapNames[4] = {"Snap 1/16", "Snap 1/8", "Snap 1/4", "Snap 1/2"};
 static int g_arrSnapIdx = 2;
-static bool g_arrDrag = false;
-static int64_t g_arrDragClip = 0;
-static int64_t g_arrDragStart = 0;
+// Multi-seleccion de clips (trackId, clipId), armado de grabacion (estado GUI) y marcadores.
+static std::set<std::pair<int64_t, int64_t>> g_selClips;
+static int64_t g_armedTrack = 0;
+static int64_t g_recTrackId = 0;
+static std::vector<json::Value> g_markersCache;
+static std::map<int64_t, int> g_clipColorOverride; // clipId -> indice de paleta (vista GUI)
+static const COLORREF kClipPalette[12] = {
+    RGB(255, 122, 26), RGB(0, 180, 180), RGB(150, 100, 220), RGB(90, 200, 110),
+    RGB(80, 140, 255), RGB(235, 110, 160), RGB(240, 200, 70), RGB(100, 220, 200),
+    RGB(255, 90, 90), RGB(170, 220, 80), RGB(120, 200, 255), RGB(210, 160, 255),
+};
+static std::string clipColorPrefsPath() {
+    char buf[MAX_PATH] = {};
+    const char* env = std::getenv("DAWAI_GUI_PREFS");
+    if (env && *env) return env;
+    if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, buf))) {
+        std::string dir = std::string(buf) + "\\DAWAI";
+        CreateDirectoryA(dir.c_str(), nullptr);
+        return dir + "\\gui-prefs.json";
+    }
+    GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    return (fs::path(buf).parent_path() / "gui-prefs.json").string();
+}
+static void saveClipColors() {
+    json::Value root = json::Value::object();
+    json::Value cols = json::Value::object();
+    for (const auto& kv : g_clipColorOverride)
+        cols.set(std::to_string(kv.first), json::Value::integer(kv.second));
+    root.set("clipColors", std::move(cols));
+    std::ofstream out(clipColorPrefsPath(), std::ios::binary | std::ios::trunc);
+    if (out) out << json::stringify(root);
+}
+static void loadClipColors() {
+    std::ifstream in(clipColorPrefsPath(), std::ios::binary);
+    if (!in) return;
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto parsed = json::parse(content);
+    if (!parsed.value || !parsed.value->find("clipColors")) return;
+    for (const auto& kv : parsed.value->find("clipColors")->asObject()) {
+        try {
+            int64_t id = std::stoll(kv.first);
+            int idx = static_cast<int>(kv.second.asInt());
+            if (idx >= 0 && idx < 12) g_clipColorOverride[id] = idx;
+        } catch (...) {
+        }
+    }
+}
+static void refreshMarkers() {
+    g_markersCache.clear();
+    auto r = exec("marker.list", obj());
+    if (r.ok)
+        for (const auto& m : r.result.asArray()) g_markersCache.push_back(m);
+}
+enum ArrDragMode { ADM_NONE, ADM_CLIP, ADM_RESIZE, ADM_GAIN, ADM_PAN, ADM_HSCROLL, ADM_VSCROLL };
+static int g_arrDragMode = ADM_NONE;
+struct ArrClipRef {
+    int64_t trackId = 0, clipId = 0, start = 0, len = 0;
+    bool audio = false;
+};
+static std::vector<ArrClipRef> g_arrDragSet;
 static int g_arrDragX = 0;
-static bool g_arrHScrollDrag = false;
-static bool g_arrVScrollDrag = false;
+static int64_t g_arrResizePreviewLen = 0;
+static int64_t g_gainDragTrack = 0;
+static double g_lastGainApplied = 1e9;
+static int64_t g_panDragTrack = 0;
+static double g_lastPanApplied = 1e9;
 static int64_t arrMaxTick() {
     int64_t m = 3840;
     for (const auto& c : g_clips) m = std::max(m, c.start + c.len);
+    for (const auto& mk : g_markersCache) m = std::max(m, mk.find("tick")->asInt());
     return m;
 }
 static int64_t arrFitTicks() {
@@ -774,8 +846,7 @@ static int64_t arrFitTicks() {
 }
 static int64_t arrViewTicks() { return g_arrViewTicks > 0 ? g_arrViewTicks : arrFitTicks(); }
 static int arrMaxScrollRow(const RECT& rc) {
-    int rowH = 42;
-    int visible = std::max(1, (static_cast<int>(rc.bottom) - kArrRulerH - kArrScrollH) / rowH);
+    int visible = std::max(1, (static_cast<int>(rc.bottom) - kArrRulerH - kArrScrollH) / g_arrRowH);
     return std::max(0, static_cast<int>(g_tracks.size()) - visible);
 }
 static void arrClampScroll(const RECT& rc) {
@@ -795,8 +866,50 @@ static int64_t arrXToTick(int x, const RECT& rc) {
     double f = static_cast<double>(x - kArrHeaderW) / std::max(1, static_cast<int>(rc.right) - kArrHeaderW - 4);
     return g_arrStartTick + static_cast<int64_t>(f * static_cast<double>(view));
 }
+static const ClipInfo* arrClipAt(int64_t trackId, int64_t clipId) {
+    for (const auto& c : g_clips)
+        if (c.trackId == trackId && c.id == clipId) return &c;
+    return nullptr;
+}
+static bool arrClipSelected(int64_t trackId, int64_t clipId) {
+    if (g_selClips.count({trackId, clipId})) return true;
+    return trackId == g_selTrack && clipId == g_selClip;
+}
+static COLORREF arrClipColor(const ClipInfo& c, size_t trackIdx) {
+    auto it = g_clipColorOverride.find(c.id);
+    if (it != g_clipColorOverride.end()) return kClipPalette[it->second];
+    return trackColor(trackIdx);
+}
+static void applyGainDrag(int mx) {
+    if (g_arrDragMode != ADM_GAIN || g_gainDragTrack == 0) return;
+    double frac = std::max(0.0, std::min(1.0, static_cast<double>(mx - 16) / 102.0));
+    double db = -60.0 + frac * 66.0;
+    if (std::fabs(db - g_lastGainApplied) < 0.2) return;
+    g_lastGainApplied = db;
+    auto p = obj();
+    p.set("trackId", json::Value::integer(g_gainDragTrack));
+    p.set("gainDb", json::Value::number(db));
+    exec("mixer.set_gain_db", p);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "Volumen: %.1f dB", db);
+    setStatus(buf);
+}
+static void applyPanDrag(int mx) {
+    if (g_arrDragMode != ADM_PAN || g_panDragTrack == 0) return;
+    double v = static_cast<double>(mx - 126) / 32.0 * 2.0 - 1.0;
+    v = std::max(-1.0, std::min(1.0, v));
+    if (std::fabs(v - g_lastPanApplied) < 0.02) return;
+    g_lastPanApplied = v;
+    auto p = obj();
+    p.set("trackId", json::Value::integer(g_panDragTrack));
+    p.set("pan", json::Value::number(v));
+    exec("mixer.set_pan", p);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "Pan: %+.2f", v);
+    setStatus(buf);
+}
 static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    const int rowH = 42;
+    const int rowH = g_arrRowH;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
@@ -811,8 +924,12 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, pal().text);
         int laneBottom = static_cast<int>(rc.bottom) - kArrScrollH;
-        // Regla de compases
+        // Regla: esquina + compases numerados + subdivisiones + marcadores
         {
+            RECT corner{0, 0, kArrHeaderW, kArrRulerH};
+            HBRUSH cb = CreateSolidBrush(blendColor(pal().panel, RGB(0, 0, 0), 0.25));
+            FillRect(hdc, &corner, cb);
+            DeleteObject(cb);
             RECT rr{kArrHeaderW, 0, rc.right, kArrRulerH};
             HBRUSH rb = CreateSolidBrush(pal().panel);
             FillRect(hdc, &rr, rb);
@@ -822,37 +939,73 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetTextColor(hdc, pal().text);
             int64_t bT = std::max<int64_t>(1, barTicks());
             int64_t beatT = std::max<int64_t>(1, beatTicks());
-            HPEN gp = CreatePen(PS_SOLID, 1, pal().grid);
-            HPEN og = static_cast<HPEN>(SelectObject(hdc, gp));
-            for (int64_t t = (g_arrStartTick / bT) * bT; t <= g_arrStartTick + view; t += bT) {
-                int x = arrTickToX(t, rc);
-                if (x < kArrHeaderW) continue;
-                char nb[16];
-                std::snprintf(nb, sizeof(nb), "%lld", static_cast<long long>(t / bT + 1));
-                TextOutA(hdc, x + 3, 3, nb, static_cast<int>(std::strlen(nb)));
-                MoveToEx(hdc, x, kArrRulerH, nullptr);
+            int64_t eighthT = std::max<int64_t>(1, beatT / 2);
+            // Subdivisiones tenues (corcheas) si hay espacio
+            int beatPx = arrTickToX(g_arrStartTick + beatT, rc) - arrTickToX(g_arrStartTick, rc);
+            if (beatPx > 48) {
+                HPEN ep = CreatePen(PS_SOLID, 1, blendColor(pal().grid, pal().bg, 0.72));
+                HPEN oe = static_cast<HPEN>(SelectObject(hdc, ep));
+                for (int64_t t = (g_arrStartTick / eighthT) * eighthT; t <= g_arrStartTick + view; t += eighthT) {
+                    int x = arrTickToX(t, rc);
+                    if (x < kArrHeaderW || x > rc.right) continue;
+                    MoveToEx(hdc, x, kArrRulerH, nullptr);
+                    LineTo(hdc, x, laneBottom);
+                }
+                SelectObject(hdc, oe);
+                DeleteObject(ep);
+            }
+            // Beats
+            {
+                HPEN bp2 = CreatePen(PS_SOLID, 1, blendColor(pal().grid, pal().bg, 0.45));
+                HPEN ob2 = static_cast<HPEN>(SelectObject(hdc, bp2));
+                for (int64_t t = (g_arrStartTick / beatT) * beatT; t <= g_arrStartTick + view; t += beatT) {
+                    int x = arrTickToX(t, rc);
+                    if (x < kArrHeaderW || x > rc.right) continue;
+                    MoveToEx(hdc, x, kArrRulerH, nullptr);
+                    LineTo(hdc, x, laneBottom);
+                    MoveToEx(hdc, x, kArrRulerH - 5, nullptr);
+                    LineTo(hdc, x, kArrRulerH);
+                }
+                SelectObject(hdc, ob2);
+                DeleteObject(bp2);
+            }
+            // Compases (lineas fuertes + numeros)
+            {
+                HPEN gp = CreatePen(PS_SOLID, 1, pal().grid);
+                HPEN og = static_cast<HPEN>(SelectObject(hdc, gp));
+                for (int64_t t = (g_arrStartTick / bT) * bT; t <= g_arrStartTick + view; t += bT) {
+                    int x = arrTickToX(t, rc);
+                    if (x < kArrHeaderW || x > rc.right) continue;
+                    char nb[16];
+                    std::snprintf(nb, sizeof(nb), "%lld", static_cast<long long>(t / bT + 1));
+                    TextOutA(hdc, x + 3, 2, nb, static_cast<int>(std::strlen(nb)));
+                    MoveToEx(hdc, x, kArrRulerH, nullptr);
+                    LineTo(hdc, x, laneBottom);
+                }
+                SelectObject(hdc, og);
+                DeleteObject(gp);
+            }
+            // Marcadores (banderas en la regla)
+            for (const auto& mk : g_markersCache) {
+                int64_t mt = mk.find("tick")->asInt();
+                int x = arrTickToX(mt, rc);
+                if (x < kArrHeaderW || x > rc.right) continue;
+                HBRUSH mb = CreateSolidBrush(pal().sel);
+                POINT flag[3] = {{x, 2}, {x, 12}, {x + 9, 6}};
+                HBRUSH omb = static_cast<HBRUSH>(SelectObject(hdc, mb));
+                Polygon(hdc, flag, 3);
+                SelectObject(hdc, omb);
+                DeleteObject(mb);
+                HPEN mp = CreatePen(PS_SOLID, 1, blendColor(pal().sel, pal().bg, 0.4));
+                HPEN omp = static_cast<HPEN>(SelectObject(hdc, mp));
+                MoveToEx(hdc, x, 12, nullptr);
                 LineTo(hdc, x, laneBottom);
+                SelectObject(hdc, omp);
+                DeleteObject(mp);
+                std::string mn = mk.find("name") ? mk.find("name")->asString() : "";
+                if (!mn.empty() && x + 12 + static_cast<int>(mn.size()) * 6 < rc.right)
+                    TextOutA(hdc, x + 11, 13, mn.c_str(), static_cast<int>(mn.size()));
             }
-            // lineas de tiempo tenues dentro de la regla
-            for (int64_t t = (g_arrStartTick / beatT) * beatT; t <= g_arrStartTick + view; t += beatT) {
-                int x = arrTickToX(t, rc);
-                if (x < kArrHeaderW) continue;
-                MoveToEx(hdc, x, kArrRulerH - 5, nullptr);
-                LineTo(hdc, x, kArrRulerH);
-            }
-            SelectObject(hdc, og);
-            DeleteObject(gp);
-            HPEN bp2 = CreatePen(PS_SOLID, 1, blendColor(pal().grid, pal().bg, 0.45));
-            HPEN ob2 = static_cast<HPEN>(SelectObject(hdc, bp2));
-            for (int64_t t = (g_arrStartTick / beatT) * beatT; t <= g_arrStartTick + view; t += beatT) {
-                int x = arrTickToX(t, rc);
-                if (x < kArrHeaderW) continue;
-                MoveToEx(hdc, x, kArrRulerH, nullptr);
-                LineTo(hdc, x, laneBottom);
-            }
-            SelectObject(hdc, ob2);
-            DeleteObject(bp2);
-            // Zoom actual a la derecha de la regla
             char zb[64];
             std::snprintf(zb, sizeof(zb), "%lld compases", static_cast<long long>(view / bT));
             SIZE sz{};
@@ -861,97 +1014,188 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (of) SelectObject(hdc, of);
             SetTextColor(hdc, pal().text);
         }
+        // Fondos de lane por fila
+        for (size_t i = 0; i < g_tracks.size(); ++i) {
+            int y0 = kArrRulerH + (static_cast<int>(i) - g_arrScrollRow) * rowH;
+            if (y0 + rowH < kArrRulerH) continue;
+            if (y0 > laneBottom) break;
+            bool selTrack = g_tracks[i].id == g_selTrack;
+            RECT hr{kArrHeaderW, y0, rc.right, y0 + rowH - 1};
+            HBRUSH lane = CreateSolidBrush(selTrack ? pal().panel : (i % 2 == 0 ? pal().bg : blendColor(pal().bg, pal().panel, 0.35)));
+            FillRect(hdc, &hr, lane);
+            DeleteObject(lane);
+        }
         HFONT oldF = g_fontBold ? static_cast<HFONT>(SelectObject(hdc, g_fontBold)) : nullptr;
-        // Cabeceras de pista + lanes
+        // Cabeceras (sobre la rejilla) + clips
         for (size_t i = 0; i < g_tracks.size(); ++i) {
             int y0 = kArrRulerH + (static_cast<int>(i) - g_arrScrollRow) * rowH;
             if (y0 + rowH < kArrRulerH) continue;
             if (y0 > laneBottom) break;
             COLORREF tc = trackColor(i);
             bool selTrack = g_tracks[i].id == g_selTrack;
-            RECT hr{kArrHeaderW, y0, rc.right, y0 + rowH - 2};
-            HBRUSH lane = CreateSolidBrush(selTrack ? pal().panel : pal().bg);
-            FillRect(hdc, &hr, lane);
-            DeleteObject(lane);
-            RECT hd{2, y0 + 2, kArrHeaderW - 26, y0 + rowH - 4};
+            RECT hd{2, y0 + 2, kArrHeaderW - 4, y0 + rowH - 3};
             roundRectFill(hdc, hd, 6, selTrack ? blendColor(pal().panel, tc, 0.38) : pal().panel, selTrack ? tc : pal().grid, selTrack ? 2 : 1);
             RECT stripe{6, y0 + 6, 13, y0 + rowH - 8};
             roundRectFill(hdc, stripe, 3, tc, tc, 1);
             SetTextColor(hdc, pal().text);
-            TextOutA(hdc, 20, y0 + 4, g_tracks[i].name.c_str(), static_cast<int>(g_tracks[i].name.size()));
+            {
+                std::string nm = g_tracks[i].name.substr(0, 14);
+                TextOutA(hdc, 18, y0 + 3, nm.c_str(), static_cast<int>(nm.size()));
+            }
             if (g_fontTiny) {
                 HFONT ot = static_cast<HFONT>(SelectObject(hdc, g_fontTiny));
-                std::string kd = g_tracks[i].kind;
-                TextOutA(hdc, 20, y0 + 19, kd.c_str(), static_cast<int>(kd.size()));
+                TextOutA(hdc, 18, y0 + 17, g_tracks[i].kind.c_str(), static_cast<int>(g_tracks[i].kind.size()));
                 SelectObject(hdc, ot);
             }
-            // Botones M/S en la cabecera (reales: mixer.set_mute/solo)
-            const char* msLabels[2] = {"M", "S"};
-            for (int k = 0; k < 2; ++k) {
-                bool on = k == 0 ? g_tracks[i].mute : g_tracks[i].solo;
-                RECT br{kArrHeaderW - 52 + k * 24, y0 + 7, kArrHeaderW - 30 + k * 24, y0 + rowH - 9};
-                COLORREF fill = on ? (k == 0 ? pal().danger : pal().sel) : blendColor(pal().panel, RGB(0, 0, 0), 0.25);
+            // M / S / R (armado de grabacion)
+            const char* btnLabels[3] = {"M", "S", "R"};
+            for (int k = 0; k < 3; ++k) {
+                bool on = (k == 0 && g_tracks[i].mute) || (k == 1 && g_tracks[i].solo) ||
+                          (k == 2 && g_tracks[i].id == g_armedTrack);
+                RECT br{kArrHeaderW - 84 + k * 26, y0 + 4, kArrHeaderW - 62 + k * 26, y0 + 24};
+                COLORREF fill = on ? (k == 0 ? pal().danger : (k == 1 ? pal().sel : RGB(220, 60, 60)))
+                                   : blendColor(pal().panel, RGB(0, 0, 0), 0.3);
                 roundRectFill(hdc, br, 4, fill, pal().grid, 1);
-                SetTextColor(hdc, on ? RGB(20, 16, 10) : pal().text);
-                TextOutA(hdc, br.left + 6, br.top + 3, msLabels[k], 1);
+                SetTextColor(hdc, on ? RGB(245, 245, 250) : pal().text);
+                TextOutA(hdc, br.left + 7, br.top + 4, btnLabels[k], 1);
                 SetTextColor(hdc, pal().text);
+            }
+            // Fila de control: ganancia (slider) + pan + LED de actividad
+            {
+                int by = y0 + rowH - 15;
+                double gfrac = std::max(0.0, std::min(1.0, (g_tracks[i].gainDb + 60.0) / 66.0));
+                RECT gtrack{16, by + 2, 118, by + 8};
+                roundRectFill(hdc, gtrack, 3, blendColor(pal().panel, RGB(0, 0, 0), 0.4), pal().grid, 1);
+                int gx2 = 16 + static_cast<int>(gfrac * 102.0);
+                HPEN gp2 = CreatePen(PS_SOLID, 2, tc);
+                HPEN og2 = static_cast<HPEN>(SelectObject(hdc, gp2));
+                MoveToEx(hdc, 18, by + 5, nullptr);
+                LineTo(hdc, gx2, by + 5);
+                SelectObject(hdc, og2);
+                DeleteObject(gp2);
+                HBRUSH hb = CreateSolidBrush(RGB(235, 238, 245));
+                HBRUSH ohb = static_cast<HBRUSH>(SelectObject(hdc, hb));
+                Rectangle(hdc, gx2 - 1, by, gx2 + 2, by + 10);
+                SelectObject(hdc, ohb);
+                DeleteObject(hb);
+                // Pan
+                HPEN pp2 = CreatePen(PS_SOLID, 2, pal().grid);
+                HPEN op2 = static_cast<HPEN>(SelectObject(hdc, pp2));
+                MoveToEx(hdc, 126, by + 5, nullptr);
+                LineTo(hdc, 158, by + 5);
+                SelectObject(hdc, op2);
+                DeleteObject(pp2);
+                int pcx = 126 + static_cast<int>((std::max(-1.0, std::min(1.0, g_tracks[i].pan)) + 1.0) / 2.0 * 32.0);
+                HBRUSH pb2 = CreateSolidBrush(tc);
+                HBRUSH opb = static_cast<HBRUSH>(SelectObject(hdc, pb2));
+                Ellipse(hdc, pcx - 4, by + 1, pcx + 4, by + 9);
+                SelectObject(hdc, opb);
+                DeleteObject(pb2);
+                // LED de actividad (pico real de la pista)
+                float peak = (i < g_meterPeaks.size()) ? g_meterPeaks[i] : 0.0f;
+                COLORREF ledCol = peak > 0.015f ? RGB(70, 220, 110) : blendColor(pal().panel, RGB(0, 0, 0), 0.35);
+                HBRUSH lb = CreateSolidBrush(ledCol);
+                HBRUSH olb = static_cast<HBRUSH>(SelectObject(hdc, lb));
+                Ellipse(hdc, 166, by + 1, 178, by + 10);
+                SelectObject(hdc, olb);
+                DeleteObject(lb);
             }
             for (const auto& c : g_clips) {
                 if (c.trackId != g_tracks[i].id) continue;
                 int x1 = arrTickToX(c.start, rc), x2 = arrTickToX(c.start + c.len, rc);
                 if (x2 < kArrHeaderW || x1 > rc.right) continue;
-                bool sel = (c.id == g_selClip && c.trackId == g_selTrack);
-                COLORREF fill = blendColor(tc, RGB(255, 255, 255), c.audio ? 0.02 : 0.15);
+                bool sel = arrClipSelected(c.trackId, c.id);
+                COLORREF fc = arrClipColor(c, i);
+                COLORREF fill = blendColor(fc, RGB(255, 255, 255), c.audio ? 0.02 : 0.15);
                 RECT cr{x1 + 1, y0 + 3, std::max(x1 + 2, x2 - 1), y0 + rowH - 5};
-                roundRectFill(hdc, cr, 5, fill, sel ? RGB(255, 255, 255) : blendColor(tc, RGB(0, 0, 0), 0.45), sel ? 2 : 1);
-                // Banda superior luminosa (degradado)
+                roundRectFill(hdc, cr, 5, fill, sel ? RGB(255, 255, 255) : blendColor(fc, RGB(0, 0, 0), 0.45), sel ? 2 : 1);
                 RECT hl{cr.left + 2, cr.top + 2, cr.right - 2, cr.top + (cr.bottom - cr.top) * 2 / 5};
                 if (hl.right > hl.left && hl.bottom > hl.top)
                     roundRectFill(hdc, hl, 4, blendColor(fill, RGB(255, 255, 255), 0.22), fill, 1);
-                // Preview real: notas MIDI o picos de audio
-                int prevTop = cr.top + 15, prevBot = cr.bottom - 2;
+                RECT sh{cr.left + 2, cr.bottom - (cr.bottom - cr.top) * 3 / 10, cr.right - 2, cr.bottom - 2};
+                if (sh.right > sh.left && sh.bottom > sh.top)
+                    roundRectFill(hdc, sh, 4, blendColor(fill, RGB(0, 0, 0), 0.16), fill, 1);
+                int prevTop = cr.top + 16, prevBot = cr.bottom - 3;
                 if (!c.audio && !c.miniNotes.empty() && prevBot > prevTop) {
                     int pMin = 127, pMax = 0;
                     for (const auto& mn : c.miniNotes) {
-                        pMin = std::min(pMin, mn.second);
-                        pMax = std::max(pMax, mn.second);
+                        pMin = std::min(pMin, mn.pitch);
+                        pMax = std::max(pMax, mn.pitch);
                     }
                     int range = std::max(1, pMax - pMin);
-                    COLORREF pc2 = blendColor(tc, RGB(0, 0, 0), 0.5);
-                    HBRUSH pb = CreateSolidBrush(pc2);
+                    COLORREF nc = blendColor(fc, RGB(0, 0, 0), 0.5);
+                    HBRUSH nb2 = CreateSolidBrush(nc);
                     for (const auto& mn : c.miniNotes) {
-                        int nx = arrTickToX(c.start + mn.first, rc);
-                        if (nx < cr.left || nx > cr.right - 3) continue;
-                        int ny = prevTop + (pMax - mn.second) * (prevBot - prevTop) / range;
-                        RECT nr{nx, ny, nx + 5, std::min(prevBot, ny + 3)};
-                        FillRect(hdc, &nr, pb);
+                        int nx1 = arrTickToX(c.start + mn.start, rc);
+                        int nx2 = arrTickToX(c.start + mn.start + mn.len, rc);
+                        if (nx2 < cr.left || nx1 > cr.right) continue;
+                        int ny = prevTop + (pMax - mn.pitch) * (prevBot - prevTop) / range;
+                        int il2 = std::max<int>(static_cast<int>(cr.left), nx1);
+                        int ir2 = std::min<int>(static_cast<int>(cr.right) - 1, std::max(nx1 + 3, nx2));
+                        RECT nr{il2, ny, ir2, std::min(prevBot, ny + 4)};
+                        if (nr.right > nr.left) FillRect(hdc, &nr, nb2);
                     }
-                    DeleteObject(pb);
+                    DeleteObject(nb2);
                 } else if (c.audio && !c.peaks.empty() && prevBot > prevTop) {
                     int midY = (prevTop + prevBot) / 2;
-                    COLORREF pc2 = blendColor(tc, RGB(0, 0, 0), 0.45);
-                    HPEN pp = CreatePen(PS_SOLID, 1, pc2);
-                    HPEN op = static_cast<HPEN>(SelectObject(hdc, pp));
+                    COLORREF wc = blendColor(fc, RGB(0, 0, 0), 0.42);
                     int n = static_cast<int>(c.peaks.size());
+                    std::vector<POINT> poly;
+                    poly.reserve(static_cast<size_t>(2 * n + 2));
                     for (int bi = 0; bi < n; ++bi) {
                         int bx = cr.left + 2 + bi * std::max(1, static_cast<int>(cr.right - cr.left - 4)) / n;
-                        if (bx > cr.right - 2) break;
                         int half = static_cast<int>(c.peaks[static_cast<size_t>(bi)] * (prevBot - prevTop) / 2.0);
-                        MoveToEx(hdc, bx, midY - half, nullptr);
-                        LineTo(hdc, bx, midY + half);
+                        poly.push_back({bx, midY - half});
                     }
-                    SelectObject(hdc, op);
-                    DeleteObject(pp);
+                    for (int bi = n - 1; bi >= 0; --bi) {
+                        int bx = cr.left + 2 + bi * std::max(1, static_cast<int>(cr.right - cr.left - 4)) / n;
+                        int half = static_cast<int>(c.peaks[static_cast<size_t>(bi)] * (prevBot - prevTop) / 2.0);
+                        poly.push_back({bx, midY + half});
+                    }
+                    if (poly.size() >= 3) {
+                        HBRUSH wb = CreateSolidBrush(wc);
+                        HBRUSH owb = static_cast<HBRUSH>(SelectObject(hdc, wb));
+                        Polygon(hdc, poly.data(), static_cast<int>(poly.size()));
+                        SelectObject(hdc, owb);
+                        DeleteObject(wb);
+                    }
+                    HPEN cl2 = CreatePen(PS_SOLID, 1, blendColor(fc, RGB(255, 255, 255), 0.3));
+                    HPEN ocl = static_cast<HPEN>(SelectObject(hdc, cl2));
+                    MoveToEx(hdc, cr.left + 2, midY, nullptr);
+                    LineTo(hdc, cr.right - 2, midY);
+                    SelectObject(hdc, ocl);
+                    DeleteObject(cl2);
                 }
                 if (x2 - x1 > 56) {
                     SetTextColor(hdc, RGB(18, 16, 14));
-                    TextOutA(hdc, x1 + 6, y0 + 10, c.name.c_str(), static_cast<int>(c.name.size()));
+                    TextOutA(hdc, x1 + 6, y0 + 9, c.name.c_str(), static_cast<int>(c.name.size()));
+                    double secs = static_cast<double>(c.len) / 960.0 * (60.0 / std::max(1.0, g_tempoBpm));
+                    char db2[24];
+                    std::snprintf(db2, sizeof(db2), " %.1fs", secs);
+                    int nameW = static_cast<int>(c.name.size()) * 7;
+                    if (x2 - x1 > 56 + nameW + 44 && g_fontTiny) {
+                        HFONT ot = static_cast<HFONT>(SelectObject(hdc, g_fontTiny));
+                        TextOutA(hdc, x1 + 8 + nameW, y0 + 11, db2, static_cast<int>(std::strlen(db2)));
+                        SelectObject(hdc, ot);
+                    }
                     SetTextColor(hdc, pal().text);
+                }
+                // Grip de redimensionado en clips seleccionados
+                if (sel && x2 - x1 > 24) {
+                    COLORREF gc2 = RGB(255, 255, 255);
+                    for (int d2 = 0; d2 < 3; ++d2) {
+                        int gy = cr.top + 6 + d2 * 6;
+                        if (gy > cr.bottom - 4) break;
+                        HBRUSH gb = CreateSolidBrush(gc2);
+                        RECT gr{x2 - 6, gy, x2 - 3, gy + 3};
+                        FillRect(hdc, &gr, gb);
+                        DeleteObject(gb);
+                    }
                 }
             }
         }
         if (oldF) SelectObject(hdc, oldF);
-        // Playhead (linea + triangulo en la regla)
+        // Playhead
         int px = arrTickToX(g_posTick, rc);
         if (px >= kArrHeaderW && px <= rc.right) {
             HPEN ph = CreatePen(PS_SOLID, 2, pal().danger);
@@ -967,7 +1211,17 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SelectObject(hdc, ob);
             DeleteObject(pb);
         }
-        // Barra de desplazamiento horizontal
+        // Linea de preview de resize
+        if (g_arrDragMode == ADM_RESIZE && g_arrDragSet.size() == 1) {
+            int rx = arrTickToX(g_arrDragSet[0].start + g_arrResizePreviewLen, rc);
+            HPEN rp = CreatePen(PS_SOLID, 2, pal().accent);
+            HPEN orp = static_cast<HPEN>(SelectObject(hdc, rp));
+            MoveToEx(hdc, rx, kArrRulerH, nullptr);
+            LineTo(hdc, rx, laneBottom);
+            SelectObject(hdc, orp);
+            DeleteObject(rp);
+        }
+        // Barra horizontal
         {
             int sbY = static_cast<int>(rc.bottom) - kArrScrollH + 2;
             int sbX0 = kArrHeaderW, sbX1 = static_cast<int>(rc.right) - 14;
@@ -980,7 +1234,7 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 roundRectFill(hdc, th, 5, pal().accent, pal().accent, 1);
             }
         }
-        // Barra de desplazamiento vertical
+        // Barra vertical
         {
             int sbX = static_cast<int>(rc.right) - 12;
             RECT track{sbX, kArrRulerH, static_cast<int>(rc.right) - 2, laneBottom};
@@ -995,6 +1249,68 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
         EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_SETCURSOR) {
+        if (g_arrDragMode == ADM_RESIZE) { SetCursor(LoadCursorA(nullptr, IDC_SIZEWE)); return TRUE; }
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        POINT pt;
+        GetCursorPos(&pt);
+        ScreenToClient(hwnd, &pt);
+        for (const auto& c : g_clips) {
+            if (!arrClipSelected(c.trackId, c.id)) continue;
+            int x2 = arrTickToX(c.start + c.len, rc);
+            if (std::abs(pt.x - x2) <= 7 && pt.y >= kArrRulerH && pt.y < rc.bottom - kArrScrollH) {
+                SetCursor(LoadCursorA(nullptr, IDC_SIZEWE));
+                return TRUE;
+            }
+        }
+        return DefWindowProcA(hwnd, msg, wp, lp);
+    }
+    if (msg == WM_KEYDOWN) {
+        SetFocus(hwnd);
+        if (wp == VK_DELETE && !g_selClips.empty()) {
+            int deleted = 0;
+            for (const auto& pr : std::vector<std::pair<int64_t, int64_t>>(g_selClips.begin(), g_selClips.end())) {
+                const ClipInfo* ci = arrClipAt(pr.first, pr.second);
+                if (!ci) continue;
+                auto p = obj();
+                p.set("trackId", json::Value::integer(pr.first));
+                p.set("clipId", json::Value::integer(pr.second));
+                p.set("kind", json::Value::str(ci->audio ? "audio" : "midi"));
+                if (exec("clip.delete", p).ok) ++deleted;
+            }
+            g_selClips.clear();
+            g_selClip = 0;
+            refreshClipsCache();
+            setStatus("Clips eliminados: " + std::to_string(deleted));
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
+        }
+        if (wp == 'D' && (GetKeyState(VK_CONTROL) & 0x8000) && !g_selClips.empty()) {
+            std::set<std::pair<int64_t, int64_t>> fresh;
+            int made = 0;
+            for (const auto& pr : std::vector<std::pair<int64_t, int64_t>>(g_selClips.begin(), g_selClips.end())) {
+                const ClipInfo* ci = arrClipAt(pr.first, pr.second);
+                if (!ci) continue;
+                auto p = obj();
+                p.set("trackId", json::Value::integer(pr.first));
+                p.set("clipId", json::Value::integer(pr.second));
+                p.set("kind", json::Value::str(ci->audio ? "audio" : "midi"));
+                p.set("newStartTick", json::Value::integer(ci->start + ci->len));
+                auto r = exec("clip.duplicate", p);
+                if (r.ok) {
+                    fresh.insert({pr.first, r.result.find("id")->asInt()});
+                    ++made;
+                }
+            }
+            g_selClips = fresh;
+            refreshClipsCache();
+            setStatus("Clips duplicados: " + std::to_string(made));
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
+        }
         return 0;
     }
     if (msg == WM_MOUSEWHEEL) {
@@ -1012,7 +1328,7 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_arrViewTicks = view;
             arrClampScroll(rc);
         } else if (wp & MK_SHIFT) {
-            g_arrStartTick -= static_cast<int64_t>(lines) * beatTicks() * 2;
+            g_arrRowH = std::max(40, std::min(88, g_arrRowH + lines * 8));
             arrClampScroll(rc);
         } else {
             g_arrScrollRow -= lines * 3;
@@ -1022,11 +1338,11 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_LBUTTONDOWN) {
+        SetFocus(hwnd);
         RECT rc;
         GetClientRect(hwnd, &rc);
         int mx = static_cast<short>(LOWORD(lp));
         int my = static_cast<short>(HIWORD(lp));
-        // Barras de desplazamiento
         if (my >= static_cast<int>(rc.bottom) - kArrScrollH && mx >= kArrHeaderW) {
             int64_t fit = arrFitTicks();
             if (fit > arrViewTicks()) {
@@ -1035,7 +1351,7 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_arrViewTicks = arrViewTicks();
                 g_arrStartTick = static_cast<int64_t>(f * static_cast<double>(fit - g_arrViewTicks));
                 arrClampScroll(rc);
-                g_arrHScrollDrag = true;
+                g_arrDragMode = ADM_HSCROLL;
                 SetCapture(hwnd);
                 InvalidateRect(hwnd, nullptr, TRUE);
             }
@@ -1048,10 +1364,25 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 double f = static_cast<double>(my - kArrRulerH) / std::max(1, static_cast<int>(rc.bottom) - kArrScrollH - kArrRulerH);
                 g_arrScrollRow = static_cast<int>(f * (total - visible));
                 arrClampScroll(rc);
-                g_arrVScrollDrag = true;
+                g_arrDragMode = ADM_VSCROLL;
                 SetCapture(hwnd);
                 InvalidateRect(hwnd, nullptr, TRUE);
             }
+            return 0;
+        }
+        // Regla: clic = playhead (transport.set_position)
+        if (my < kArrRulerH && mx >= kArrHeaderW) {
+            int64_t tick = arrXToTick(mx, rc);
+            int64_t beatT = std::max<int64_t>(1, beatTicks());
+            tick = (tick / beatT) * beatT;
+            auto p = obj();
+            p.set("tick", json::Value::integer(std::max<int64_t>(0, tick)));
+            auto r = exec("transport.set_position", p);
+            if (r.ok) {
+                g_posTick = tick;
+                setStatus("Playhead: tick " + std::to_string(tick));
+            }
+            InvalidateRect(hwnd, nullptr, TRUE);
             return 0;
         }
         if (my < kArrRulerH) return 0;
@@ -1059,22 +1390,47 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (row < 0 || row >= static_cast<int>(g_tracks.size())) return 0;
         int64_t tid = g_tracks[static_cast<size_t>(row)].id;
         int y0 = kArrRulerH + (row - g_arrScrollRow) * rowH;
-        // Botones M/S de la cabecera
         if (mx < kArrHeaderW) {
-            for (int k = 0; k < 2; ++k) {
-                RECT br{kArrHeaderW - 52 + k * 24, y0 + 7, kArrHeaderW - 30 + k * 24, y0 + rowH - 9};
+            for (int k = 0; k < 3; ++k) {
+                RECT br{kArrHeaderW - 84 + k * 26, y0 + 4, kArrHeaderW - 62 + k * 26, y0 + 24};
                 if (mx >= br.left && mx <= br.right && my >= br.top && my <= br.bottom) {
-                    auto p = obj();
-                    p.set("trackId", json::Value::integer(tid));
-                    if (k == 0) { p.set("mute", json::Value::boolean(!g_tracks[static_cast<size_t>(row)].mute)); exec("mixer.set_mute", p); }
-                    else { p.set("solo", json::Value::boolean(!g_tracks[static_cast<size_t>(row)].solo)); exec("mixer.set_solo", p); }
+                    if (k == 2) {
+                        g_armedTrack = (g_armedTrack == tid) ? 0 : tid;
+                        setStatus(g_armedTrack ? ("Pista armada para grabar") : "Armado desactivado");
+                    } else {
+                        auto p = obj();
+                        p.set("trackId", json::Value::integer(tid));
+                        if (k == 0) { p.set("mute", json::Value::boolean(!g_tracks[static_cast<size_t>(row)].mute)); exec("mixer.set_mute", p); }
+                        else { p.set("solo", json::Value::boolean(!g_tracks[static_cast<size_t>(row)].solo)); exec("mixer.set_solo", p); }
+                    }
                     refreshTracks();
                     InvalidateRect(hwnd, nullptr, TRUE);
                     return 0;
                 }
             }
+            // Slider de ganancia / pan en la cabecera
+            int by = y0 + rowH - 15;
+            if (my >= by - 3 && my <= by + 13) {
+                if (mx >= 16 && mx <= 118) {
+                    g_arrDragMode = ADM_GAIN;
+                    g_gainDragTrack = tid;
+                    g_lastGainApplied = 1e9;
+                    SetCapture(hwnd);
+                    applyGainDrag(mx);
+                    return 0;
+                }
+                if (mx >= 126 && mx <= 158) {
+                    g_arrDragMode = ADM_PAN;
+                    g_panDragTrack = tid;
+                    g_lastPanApplied = 1e9;
+                    SetCapture(hwnd);
+                    applyPanDrag(mx);
+                    return 0;
+                }
+            }
             g_selTrack = tid;
             g_selClip = 0;
+            g_selClips.clear();
             refreshTracks();
             refreshClipsCache();
             refreshAutomation();
@@ -1083,30 +1439,102 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         int64_t tick = arrXToTick(mx, rc);
+        const ClipInfo* hitClip = nullptr;
         for (const auto& c : g_clips) {
-            if (c.trackId == tid && tick >= c.start && tick < c.start + c.len) {
-                g_selTrack = tid;
-                g_selClip = c.id;
-                g_dragging = false;
-                g_arrDrag = true;
-                g_arrDragClip = c.id;
-                g_arrDragStart = c.start;
-                g_arrDragX = mx;
-                SetCapture(hwnd);
+            if (c.trackId == tid && tick >= c.start && tick < c.start + c.len) { hitClip = &c; break; }
+        }
+        if (hitClip) {
+            bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            int x2edge = arrTickToX(hitClip->start + hitClip->len, rc);
+            bool onEdge = arrClipSelected(hitClip->trackId, hitClip->id) && std::abs(mx - x2edge) <= 7;
+            if (ctrl) {
+                auto key = std::make_pair(hitClip->trackId, hitClip->id);
+                if (g_selClips.count(key)) g_selClips.erase(key);
+                else g_selClips.insert(key);
+                g_selTrack = hitClip->trackId;
+                g_selClip = hitClip->id;
                 refreshTracks();
                 refreshClipsCache();
                 InvalidateRect(hwnd, nullptr, TRUE);
                 if (g_roll) InvalidateRect(g_roll, nullptr, TRUE);
                 return 0;
             }
+            if (!arrClipSelected(hitClip->trackId, hitClip->id) || g_selClips.empty())
+                g_selClips = {{hitClip->trackId, hitClip->id}};
+            g_selTrack = hitClip->trackId;
+            g_selClip = hitClip->id;
+            g_arrDragSet.clear();
+            for (const auto& pr : g_selClips) {
+                const ClipInfo* ci = arrClipAt(pr.first, pr.second);
+                if (ci) g_arrDragSet.push_back({ci->trackId, ci->id, ci->start, ci->len, ci->audio});
+            }
+            if (g_arrDragSet.empty()) g_arrDragSet.push_back({hitClip->trackId, hitClip->id, hitClip->start, hitClip->len, hitClip->audio});
+            if (onEdge) {
+                g_arrDragMode = ADM_RESIZE;
+                g_arrResizePreviewLen = hitClip->len;
+                g_arrDragX = mx;
+            } else {
+                g_arrDragMode = ADM_CLIP;
+                g_arrDragX = mx;
+            }
+            g_dragging = false;
+            SetCapture(hwnd);
+            refreshTracks();
+            refreshClipsCache();
+            InvalidateRect(hwnd, nullptr, TRUE);
+            if (g_roll) InvalidateRect(g_roll, nullptr, TRUE);
+            return 0;
         }
         g_selTrack = tid;
         g_selClip = 0;
+        g_selClips.clear();
         refreshTracks();
         refreshClipsCache();
         refreshAutomation();
         InvalidateRect(hwnd, nullptr, TRUE);
         if (g_roll) InvalidateRect(g_roll, nullptr, TRUE);
+        return 0;
+    }
+    if (msg == WM_RBUTTONDOWN) {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        int mx = static_cast<short>(LOWORD(lp));
+        int my = static_cast<short>(HIWORD(lp));
+        // Clic derecho en un marcador: eliminarlo
+        if (my < kArrRulerH && mx >= kArrHeaderW) {
+            for (const auto& mk : g_markersCache) {
+                int x = arrTickToX(mk.find("tick")->asInt(), rc);
+                if (std::abs(mx - x) <= 7) {
+                    auto p = obj();
+                    p.set("markerId", *mk.find("id"));
+                    auto r = exec("marker.delete", p);
+                    setStatus(r.ok ? "Marcador eliminado" : std::string("Error: ") + r.error.code);
+                    refreshMarkers();
+                    InvalidateRect(hwnd, nullptr, TRUE);
+                    return 0;
+                }
+            }
+            return 0;
+        }
+        if (my < kArrRulerH) return 0;
+        int row = (my - kArrRulerH) / rowH + g_arrScrollRow;
+        if (row < 0 || row >= static_cast<int>(g_tracks.size())) return 0;
+        int64_t tid = g_tracks[static_cast<size_t>(row)].id;
+        int64_t tick = arrXToTick(mx, rc);
+        for (const auto& c : g_clips) {
+            if (c.trackId == tid && tick >= c.start && tick < c.start + c.len) {
+                int cur = -1;
+                auto it = g_clipColorOverride.find(c.id);
+                if (it != g_clipColorOverride.end()) cur = it->second;
+                int next = cur + 1;
+                if (next >= 12) g_clipColorOverride.erase(c.id);
+                else g_clipColorOverride[c.id] = next;
+                saveClipColors();
+                setStatus(next >= 12 ? "Color del clip restablecido (color de pista)" : "Color del clip cambiado (clic derecho para ciclar)");
+                InvalidateRect(hwnd, nullptr, TRUE);
+                return 0;
+            }
+        }
         return 0;
     }
     if (msg == WM_LBUTTONDBLCLK) {
@@ -1118,18 +1546,40 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int row = (my - kArrRulerH) / rowH + g_arrScrollRow;
         if (row < 0 || row >= static_cast<int>(g_tracks.size())) return 0;
         const auto& t = g_tracks[static_cast<size_t>(row)];
+        int64_t tick = arrXToTick(mx, rc);
+        for (const auto& c : g_clips) {
+            if (c.trackId == t.id && tick >= c.start && tick < c.start + c.len) {
+                g_selTrack = t.id;
+                g_selClip = c.id;
+                g_selClips = {{t.id, c.id}};
+                if (!c.audio) {
+                    setWorkspace(2);
+                    setStatus("Editando clip MIDI en Piano Roll: " + c.name);
+                } else {
+                    double secs = static_cast<double>(c.len) / 960.0 * (60.0 / std::max(1.0, g_tempoBpm));
+                    char buf[256];
+                    std::snprintf(buf, sizeof(buf), "Audio: %s | %.1f s | inicio tick %lld", c.name.c_str(), secs,
+                                  static_cast<long long>(c.start));
+                    setStatus(buf);
+                }
+                refreshTracks();
+                refreshClipsCache();
+                return 0;
+            }
+        }
         if (t.kind != "midi") { setStatus("Doble clic: crea un clip solo en pistas MIDI"); return 0; }
         int64_t snap = kArrSnaps[g_arrSnapIdx];
-        int64_t tick = arrXToTick(mx, rc);
-        tick = (tick / snap) * snap;
+        int64_t ct = arrXToTick(mx, rc);
+        ct = (ct / snap) * snap;
         auto p = obj();
         p.set("trackId", json::Value::integer(t.id));
-        p.set("startTick", json::Value::integer(std::max<int64_t>(0, tick)));
+        p.set("startTick", json::Value::integer(std::max<int64_t>(0, ct)));
         p.set("lengthTicks", json::Value::integer(barTicks()));
         auto r = exec("midi.create_clip", p);
         if (r.ok) {
             g_selTrack = t.id;
             g_selClip = r.result.find("id")->asInt();
+            g_selClips = {{t.id, g_selClip}};
             setStatus("Clip creado en " + t.name);
         } else setStatus(std::string("Error: ") + r.error.code);
         refreshTracks();
@@ -1139,8 +1589,9 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEMOVE) {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        if (g_arrHScrollDrag) {
-            int mx = static_cast<short>(LOWORD(lp));
+        int mx = static_cast<short>(LOWORD(lp));
+        int my = static_cast<short>(HIWORD(lp));
+        if (g_arrDragMode == ADM_HSCROLL) {
             int64_t fit = arrFitTicks();
             int sbX0 = kArrHeaderW, sbX1 = static_cast<int>(rc.right) - 14;
             double f = static_cast<double>(mx - sbX0) / std::max(1, sbX1 - sbX0);
@@ -1149,8 +1600,7 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd, nullptr, TRUE);
             return 0;
         }
-        if (g_arrVScrollDrag) {
-            int my = static_cast<short>(HIWORD(lp));
+        if (g_arrDragMode == ADM_VSCROLL) {
             int total = static_cast<int>(g_tracks.size());
             int visible = std::max(1, (static_cast<int>(rc.bottom) - kArrScrollH - kArrRulerH) / rowH);
             double f = static_cast<double>(my - kArrRulerH) / std::max(1, static_cast<int>(rc.bottom) - kArrScrollH - kArrRulerH);
@@ -1159,41 +1609,81 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd, nullptr, TRUE);
             return 0;
         }
-        if (g_arrDrag) { InvalidateRect(hwnd, nullptr, TRUE); return 0; }
+        if (g_arrDragMode == ADM_GAIN) { applyGainDrag(mx); InvalidateRect(hwnd, nullptr, TRUE); return 0; }
+        if (g_arrDragMode == ADM_PAN) { applyPanDrag(mx); InvalidateRect(hwnd, nullptr, TRUE); return 0; }
+        if (g_arrDragMode == ADM_RESIZE && g_arrDragSet.size() == 1) {
+            int64_t view = arrViewTicks();
+            int64_t delta = static_cast<int64_t>(static_cast<double>(mx - g_arrDragX) /
+                                                  std::max(1, static_cast<int>(rc.right) - kArrHeaderW - 4) * static_cast<double>(view));
+            int64_t nl = g_arrDragSet[0].len + delta;
+            int64_t snap = kArrSnaps[g_arrSnapIdx];
+            nl = (nl / snap) * snap;
+            g_arrResizePreviewLen = std::max<int64_t>(240, nl);
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
+        }
+        if (g_arrDragMode == ADM_CLIP) { InvalidateRect(hwnd, nullptr, TRUE); return 0; }
         return 0;
     }
     if (msg == WM_LBUTTONUP) {
-        if (g_arrHScrollDrag || g_arrVScrollDrag) {
-            g_arrHScrollDrag = false;
-            g_arrVScrollDrag = false;
-            ReleaseCapture();
-            return 0;
-        }
-        if (!g_arrDrag) return 0;
-        g_arrDrag = false;
-        ReleaseCapture();
         RECT rc;
         GetClientRect(hwnd, &rc);
         int mx = static_cast<short>(LOWORD(lp));
-        int64_t view = arrViewTicks();
-        int64_t delta = static_cast<int64_t>(static_cast<double>(mx - g_arrDragX) /
-                                              std::max(1, static_cast<int>(rc.right) - kArrHeaderW - 4) * static_cast<double>(view));
-        int64_t newStart = std::max<int64_t>(0, g_arrDragStart + delta);
-        int64_t snap = kArrSnaps[g_arrSnapIdx];
-        newStart = (newStart / snap) * snap;
-        const ClipInfo* clip = nullptr;
-        for (const auto& c : g_clips) if (c.id == g_arrDragClip) clip = &c;
-        if (clip && newStart != g_arrDragStart) {
-            auto p = obj();
-            p.set("trackId", json::Value::integer(clip->trackId));
-            p.set("clipId", json::Value::integer(clip->id));
-            p.set("kind", json::Value::str(clip->audio ? "audio" : "midi"));
-            p.set("newStartTick", json::Value::integer(newStart));
-            auto r = exec("clip.move", p);
-            setStatus(r.ok ? "Clip movido" : std::string("Error: ") + r.error.code);
-            refreshClipsCache();
+        if (g_arrDragMode == ADM_GAIN || g_arrDragMode == ADM_PAN) {
+            g_arrDragMode = ADM_NONE;
+            ReleaseCapture();
+            refreshTracks();
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
         }
-        InvalidateRect(hwnd, nullptr, TRUE);
+        if (g_arrDragMode == ADM_HSCROLL || g_arrDragMode == ADM_VSCROLL) {
+            g_arrDragMode = ADM_NONE;
+            ReleaseCapture();
+            return 0;
+        }
+        if (g_arrDragMode == ADM_RESIZE && g_arrDragSet.size() == 1) {
+            g_arrDragMode = ADM_NONE;
+            ReleaseCapture();
+            const auto& ref = g_arrDragSet[0];
+            if (g_arrResizePreviewLen != ref.len) {
+                auto p = obj();
+                p.set("trackId", json::Value::integer(ref.trackId));
+                p.set("clipId", json::Value::integer(ref.clipId));
+                p.set("kind", json::Value::str(ref.audio ? "audio" : "midi"));
+                p.set("newLengthTicks", json::Value::integer(g_arrResizePreviewLen));
+                auto r = exec("clip.resize", p);
+                setStatus(r.ok ? "Clip redimensionado" : std::string("Error: ") + r.error.code);
+                refreshClipsCache();
+            }
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
+        }
+        if (g_arrDragMode == ADM_CLIP) {
+            g_arrDragMode = ADM_NONE;
+            ReleaseCapture();
+            int64_t view = arrViewTicks();
+            int64_t delta = static_cast<int64_t>(static_cast<double>(mx - g_arrDragX) /
+                                                  std::max(1, static_cast<int>(rc.right) - kArrHeaderW - 4) * static_cast<double>(view));
+            int64_t snap = kArrSnaps[g_arrSnapIdx];
+            int moved = 0;
+            for (const auto& ref : g_arrDragSet) {
+                int64_t ns = std::max<int64_t>(0, ref.start + delta);
+                ns = (ns / snap) * snap;
+                if (ns == ref.start) continue;
+                auto p = obj();
+                p.set("trackId", json::Value::integer(ref.trackId));
+                p.set("clipId", json::Value::integer(ref.clipId));
+                p.set("kind", json::Value::str(ref.audio ? "audio" : "midi"));
+                p.set("newStartTick", json::Value::integer(ns));
+                if (exec("clip.move", p).ok) ++moved;
+            }
+            if (moved > 0) {
+                setStatus(moved == 1 ? "Clip movido" : ("Clips movidos: " + std::to_string(moved)));
+                refreshClipsCache();
+            }
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
+        }
         return 0;
     }
     return DefWindowProcA(hwnd, msg, wp, lp);
@@ -1804,6 +2294,7 @@ enum {
     IDC_TUTORQ, IDC_TUTORASK, IDC_TUTORAPPLY, IDC_TUTORA,
     IDC_SAMPLES,
     IDC_ZOOMIN, IDC_ZOOMOUT, IDC_ZOOMFIT, IDC_SNAP,
+    IDC_DUPCLIP, IDC_DELCLIP, IDC_MARKER, IDC_ROWDN, IDC_ROWUP,
     IDC_LEARNSTEP
 };
 
@@ -1816,6 +2307,7 @@ static BOOL CALLBACK wsEnumProc(HWND hwnd, LPARAM lp) {
     int wsOfControl = -1;
     // Sidebar (browser + listas) siempre visible: sin ws asignado.
     if (id == IDC_ZOOMIN || id == IDC_ZOOMOUT || id == IDC_ZOOMFIT || id == IDC_SNAP ||
+        id == IDC_DUPCLIP || id == IDC_DELCLIP || id == IDC_MARKER || id == IDC_ROWDN || id == IDC_ROWUP ||
         hwnd == g_arrCanvas || hwnd == g_arrHint) wsOfControl = 0;
     else if (hwnd == g_rackCanvas) wsOfControl = 1;
     else if (hwnd == g_roll) wsOfControl = 2;
@@ -1839,7 +2331,7 @@ static void setWorkspace(int idx) {
     }
     WsVisibilityCtx ctx{idx};
     if (g_main) EnumChildWindows(g_main, wsEnumProc, reinterpret_cast<LPARAM>(&ctx));
-    if (idx == 0) { refreshTracks(); refreshClipsCache(); }
+    if (idx == 0) { refreshTracks(); refreshClipsCache(); refreshMarkers(); }
     if (idx == 1) { refreshTracks(); refreshClipsCache(); refreshRackCache(); if (g_rackCanvas) InvalidateRect(g_rackCanvas, nullptr, TRUE); }
     if (idx == 2 && g_roll) InvalidateRect(g_roll, nullptr, TRUE);
     if (idx == 3) { refreshTracks(); if (g_mixCanvas) InvalidateRect(g_mixCanvas, nullptr, TRUE); }
@@ -2064,7 +2556,12 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CreateWindowA("BUTTON", "+", WS_CHILD | WS_VISIBLE, kContentX + 32, 76, 28, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_ZOOMIN)), nullptr, nullptr);
         CreateWindowA("BUTTON", "Ajustar", WS_CHILD | WS_VISIBLE, kContentX + 64, 76, 80, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_ZOOMFIT)), nullptr, nullptr);
         g_snapBtn = CreateWindowA("BUTTON", kArrSnapNames[g_arrSnapIdx], WS_CHILD | WS_VISIBLE, kContentX + 148, 76, 88, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SNAP)), nullptr, nullptr);
-        g_arrHint = CreateWindowA("STATIC", "Rueda: desplazar | Ctrl+rueda: zoom | Doble clic: crear clip | Arrastrar: mover", WS_CHILD | WS_VISIBLE, kContentX + 244, 80, 560, 18, hwnd, nullptr, nullptr, nullptr);
+        CreateWindowA("BUTTON", "Duplicar", WS_CHILD | WS_VISIBLE, kContentX + 240, 76, 76, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_DUPCLIP)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Borrar", WS_CHILD | WS_VISIBLE, kContentX + 320, 76, 64, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_DELCLIP)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Marcador", WS_CHILD | WS_VISIBLE, kContentX + 388, 76, 84, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MARKER)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Filas -", WS_CHILD | WS_VISIBLE, kContentX + 476, 76, 56, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_ROWDN)), nullptr, nullptr);
+        CreateWindowA("BUTTON", "Filas +", WS_CHILD | WS_VISIBLE, kContentX + 536, 76, 56, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_ROWUP)), nullptr, nullptr);
+        g_arrHint = CreateWindowA("STATIC", "Rueda: desplazar | Mayus+rueda: filas | Ctrl+rueda: zoom", WS_CHILD | WS_VISIBLE, kContentX + 600, 80, 400, 18, hwnd, nullptr, nullptr, nullptr);
         g_arrCanvas = CreateWindowA("DawArrangement", "", WS_CHILD | WS_VISIBLE | WS_BORDER, kContentX, 104, 1020, 480, hwnd, nullptr, nullptr, nullptr);
         // Channel Rack
         g_rackCanvas = CreateWindowA("DawChannelRack", "", WS_CHILD | WS_BORDER, kContentX, 88, 1020, 520, hwnd, nullptr, nullptr, nullptr);
@@ -2329,7 +2826,54 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
-        if (id == IDC_ZOOMIN || id == IDC_ZOOMOUT) {
+        if (id == IDC_DUPCLIP || id == IDC_DELCLIP) {
+            if (g_selClips.empty()) {
+                setStatus("Selecciona primero un clip en la Playlist");
+            } else if (id == IDC_DUPCLIP) {
+                std::set<std::pair<int64_t, int64_t>> fresh;
+                int made = 0;
+                for (const auto& pr : std::vector<std::pair<int64_t, int64_t>>(g_selClips.begin(), g_selClips.end())) {
+                    const ClipInfo* ci = arrClipAt(pr.first, pr.second);
+                    if (!ci) continue;
+                    auto p = obj();
+                    p.set("trackId", json::Value::integer(pr.first));
+                    p.set("clipId", json::Value::integer(pr.second));
+                    p.set("kind", json::Value::str(ci->audio ? "audio" : "midi"));
+                    p.set("newStartTick", json::Value::integer(ci->start + ci->len));
+                    auto r = exec("clip.duplicate", p);
+                    if (r.ok) { fresh.insert({pr.first, r.result.find("id")->asInt()}); ++made; }
+                }
+                g_selClips = fresh;
+                refreshClipsCache();
+                setStatus("Clips duplicados: " + std::to_string(made));
+            } else {
+                int deleted = 0;
+                for (const auto& pr : std::vector<std::pair<int64_t, int64_t>>(g_selClips.begin(), g_selClips.end())) {
+                    const ClipInfo* ci = arrClipAt(pr.first, pr.second);
+                    if (!ci) continue;
+                    auto p = obj();
+                    p.set("trackId", json::Value::integer(pr.first));
+                    p.set("clipId", json::Value::integer(pr.second));
+                    p.set("kind", json::Value::str(ci->audio ? "audio" : "midi"));
+                    if (exec("clip.delete", p).ok) ++deleted;
+                }
+                g_selClips.clear();
+                g_selClip = 0;
+                refreshClipsCache();
+                setStatus("Clips eliminados: " + std::to_string(deleted));
+            }
+        } else if (id == IDC_MARKER) {
+            auto p = obj();
+            p.set("name", json::Value::str("Marca " + std::to_string(g_markersCache.size() + 1)));
+            p.set("tick", json::Value::integer(g_posTick));
+            auto r = exec("marker.create", p);
+            setStatus(r.ok ? "Marcador creado en tick " + std::to_string(g_posTick) : std::string("Error: ") + r.error.code);
+            refreshMarkers();
+            if (g_arrCanvas) InvalidateRect(g_arrCanvas, nullptr, TRUE);
+        } else if (id == IDC_ROWDN || id == IDC_ROWUP) {
+            g_arrRowH = std::max(40, std::min(88, g_arrRowH + (id == IDC_ROWUP ? 8 : -8)));
+            if (g_arrCanvas) InvalidateRect(g_arrCanvas, nullptr, TRUE);
+        } else if (id == IDC_ZOOMIN || id == IDC_ZOOMOUT) {
             RECT rc{};
             if (g_arrCanvas) GetClientRect(g_arrCanvas, &rc);
             int64_t fit = arrFitTicks();
@@ -2355,16 +2899,18 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             setStatus("Parado");
         } else if (id == IDC_RECORD) {
             if (!g_recording) {
-                if (g_selTrack == 0) { setStatus("Selecciona una pista para grabar"); return 0; }
+                int64_t recTrack = g_armedTrack != 0 ? g_armedTrack : g_selTrack;
+                if (recTrack == 0) { setStatus("Selecciona una pista o arma una con R"); return 0; }
                 auto p = obj();
-                p.set("trackId", json::Value::integer(g_selTrack));
+                p.set("trackId", json::Value::integer(recTrack));
                 p.set("monitor", json::Value::boolean(false));
                 auto r = exec("recording.start", p);
-               g_recording = r.ok;
+                g_recording = r.ok;
+                if (r.ok) g_recTrackId = recTrack;
                 setStatus(r.ok ? "Grabando..." : std::string("Error: ") + r.error.code + " " + r.error.message);
             } else {
                 auto p = obj();
-                p.set("trackId", json::Value::integer(g_selTrack));
+                p.set("trackId", json::Value::integer(g_recTrackId != 0 ? g_recTrackId : g_selTrack));
                 auto r = exec("recording.stop", p);
                 g_recording = false;
                 setStatus(r.ok ? "Toma guardada" : std::string("Error: ") + r.error.code + " " + r.error.message);
@@ -2390,6 +2936,7 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (idx >= 0) {
                 g_selTrack = static_cast<int64_t>(SendMessageA(g_trackList, LB_GETITEMDATA, idx, 0));
                 g_selClip = 0;
+                g_selClips.clear();
                 g_selNote = 0;
                 g_selLaneIdx = -1;
                 refreshClipsCache();
@@ -2402,6 +2949,7 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int idx = static_cast<int>(SendMessageA(g_clipList, LB_GETCURSEL, 0, 0));
             if (idx >= 0) {
                 g_selClip = static_cast<int64_t>(SendMessageA(g_clipList, LB_GETITEMDATA, idx, 0));
+                g_selClips = {{g_selTrack, g_selClip}};
                 g_selNote = 0;
                 if (g_roll) InvalidateRect(g_roll, nullptr, TRUE);
                 if (g_arrCanvas) InvalidateRect(g_arrCanvas, nullptr, TRUE);
@@ -2692,7 +3240,8 @@ static void attachAudioHooks() {
     if (eng->start(-1, err)) g_d.transport.publish(g_d.project());
 }
 
-int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nShow) {
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nShow) {
+    loadClipColors();
     // Progreso de aprendizaje persistente por usuario (%LOCALAPPDATA%\DAWAI).
     {
         char buf[MAX_PATH] = {};
@@ -2850,6 +3399,45 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nShow) {
     refreshClipsCache();
     refreshAutomation();
     setStatus("GUI por dispatcher: todo lo que ves existe tambien en MCP/API. Espacio = reproducir/parar.");
+    // Abrir proyecto pasado como argumento: daw-gui.exe proyecto.daw.json
+    {
+        std::string arg = lpCmdLine ? lpCmdLine : "";
+        std::string path;
+        if (!arg.empty()) {
+            if (arg[0] == '"') {
+                size_t end = arg.find('"', 1);
+                if (end != std::string::npos) path = arg.substr(1, end - 1);
+            } else {
+                size_t end = arg.find(' ');
+                path = arg.substr(0, end == std::string::npos ? arg.size() : end);
+            }
+        }
+        if (!path.empty()) {
+            auto p = obj();
+            p.set("path", json::Value::str(path));
+            auto r = exec("project.load", p);
+            if (r.ok) {
+                g_waveCache.clear();
+                g_selTrack = 0;
+                g_selClip = 0;
+                g_selClips.clear();
+                g_selNote = 0;
+                g_selLaneIdx = -1;
+                refreshTracks();
+                refreshClipsCache();
+                refreshAutomation();
+                refreshMarkers();
+                if (!g_tracks.empty()) {
+                    g_selTrack = g_tracks[0].id;
+                    refreshTracks();
+                    refreshClipsCache();
+                }
+                setStatus("Proyecto cargado: " + path);
+            } else {
+                setStatus(std::string("No se pudo cargar ") + path + ": " + r.error.code + " " + r.error.message);
+            }
+        }
+    }
 
     // Bienvenida solo en la primera ejecucion (sin progreso guardado).
     {

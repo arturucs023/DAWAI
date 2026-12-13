@@ -372,6 +372,10 @@ static void testAudioClip() {
     auto wfBad = exec(d, "clip.waveform",
                       "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":999999}");
     CHECK(!wfBad.ok && wfBad.error.code == "NOT_FOUND", "clip.waveform inexistente -> NOT_FOUND");
+    auto rszA = exec(d, "clip.resize",
+                     "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                         ",\"kind\":\"audio\",\"newLengthTicks\":960}");
+    CHECK(rszA.ok && rszA.result.find("lengthTicks")->asInt() == 960, "clip.resize audio ok");
 
     // Archivo inexistente -> IO_ERROR honesto
     ac = exec(d, "audio.create_clip",
@@ -639,6 +643,14 @@ static void testMidiProcessingAndClips() {
                     "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(leftId) +
                         ",\"kind\":\"midi\",\"newStartTick\":5760}");
     CHECK(dup.ok && dup.result.find("id")->asInt() != leftId, "clip.duplicate con id nuevo");
+    auto rsz = exec(d, "clip.resize",
+                    "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(leftId) +
+                        ",\"kind\":\"midi\",\"newLengthTicks\":2880}");
+    CHECK(rsz.ok && rsz.result.find("lengthTicks")->asInt() == 2880, "clip.resize ok");
+    auto rszBad = exec(d, "clip.resize",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(leftId) +
+                           ",\"kind\":\"midi\",\"newLengthTicks\":100}");
+    CHECK(!rszBad.ok && rszBad.error.code == "VALIDATION_OUT_OF_RANGE", "clip.resize <240 rechazado");
     auto del = exec(d, "clip.delete",
                     "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(rightId) +
                         ",\"kind\":\"midi\"}",
