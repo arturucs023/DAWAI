@@ -6,6 +6,9 @@
 #pragma comment(lib, "ws2_32.lib")
 #include "Commands.hpp"
 #include "audio/Analysis.hpp"
+#include "audio/AudioFile.hpp"
+#include "audio/Loudness.hpp"
+#include "audio/TimeStretch.hpp"
 #include "audio/Mp3.hpp"
 #include "audio/Wav.hpp"
 #include "audio/Effects.hpp"
@@ -475,6 +478,18 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"path", "string", true, "Ruta del WAV"}}),
         S("audio.preview_stop", "Detiene la previsualizacion de audio.", "edit", false, false, {}),
         S("audio.preview_status", "Estado de la previsualizacion (playing/path/disponible).", "read", false, false, {}),
+        S("audio.process_stretch", "Time-stretch/pitch-shift offline de un WAV a otro archivo (phase vocoder).", "file", false, false,
+          {P{"sourcePath", "string", true, ""}, P{"outputPath", "string", true, ""},
+           P{"tempoFactor", "number", false, "0.1..8 defecto 1"}, P{"pitchSemitones", "integer", false, "-24..24 defecto 0"},
+           P{"bitDepth", "string", false, "pcm16|pcm24|float32"}}),
+        S("analysis.transients", "Detecta transitorios (onsets) en un WAV por novedad de energia.", "read", false, false,
+          {P{"path", "string", true, ""}}),
+        S("analysis.stereo", "Analiza imagen estereo de un WAV (correlacion, energia mid/side).", "read", false, false,
+          {P{"path", "string", true, ""}}),
+        S("render.master", "Mastering: render + normalizacion LUFS + limiter de techo true-peak + dither.", "export", false, false,
+          {P{"outputPath", "string", true, ""}, P{"targetLufs", "number", false, "defecto -14"},
+           P{"ceilingDbTp", "number", false, "defecto -1"}, P{"sampleRate", "integer", false, ""},
+           P{"bitDepth", "string", false, "pcm16|pcm24|float32"}}),
         S("transport.get", "Estado del transporte.", "read", false, false, {}),
         S("transport.set_tempo", "Fija el tempo del proyecto (20..300 BPM).", "edit", false, true, {P{"bpm", "number", true, ""}}),
         S("transport.set_position", "Mueve la posición de reproducción (ticks).", "edit", false, true, {P{"tick", "integer", true, ">=0"}}),
@@ -681,10 +696,42 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, ""}, P{"stateBase64", "string", true, ""}}),
         S("plugin.presets", "Parametros discretos tipo programa del plugin (si los expone).", "read", false, false,
           {P{"trackId", "integer", true, ""}, P{"effectId", "integer", false, "defecto 0 = instrumento"}}),
-        S("library.index", "Indexa WAVs de directorios (metadatos; no modifica originales).", "file", false, false,
+        S("library.index", "Indexa directorios (ad-hoc, sesion) con metadatos de audio.", "file", false, false,
           {P{"directories", "array", true, "Array de rutas permitidas"}}),
-        S("library.search", "Busca en el último índice por texto en el nombre.", "read", false, false,
-          {P{"query", "string", true, ""}}),
+        S("library.search", "Busca en bibliotecas registradas (o indice de sesion) con filtros.", "read", false, false,
+          {P{"query", "string", false, "defecto vacio"}, P{"libraryId", "string", false, ""},
+           P{"tag", "string", false, ""}, P{"collectionId", "string", false, ""},
+           P{"favorite", "boolean", false, ""}, P{"format", "string", false, "wav|aiff|flac|mp3|ogg"},
+           P{"minDurationSeconds", "number", false, ""}, P{"maxDurationSeconds", "number", false, ""},
+           P{"sortBy", "string", false, "name|duration|added"}, P{"limit", "integer", false, "defecto 500"}}),
+        S("library.list", "Lista bibliotecas registradas y colecciones.", "read", false, false, {}),
+        S("library.add", "Registra una carpeta como biblioteca y la escanea (no copia archivos).", "file", false, false,
+          {P{"path", "string", true, ""}, P{"name", "string", false, ""}}),
+        S("library.remove", "Elimina una biblioteca del registro (no borra archivos).", "edit", false, true,
+          {P{"libraryId", "string", true, ""}}),
+        S("library.scan", "Escaneo incremental de bibliotecas (detecta nuevos/modificados/eliminados/duplicados).", "file", false, false,
+          {P{"libraryId", "string", false, "defecto: todas"}}),
+        S("library.get_metadata", "Metadatos completos (con picos) de una entrada indexada por ruta.", "read", false, false,
+          {P{"path", "string", true, ""}}),
+        S("library.set_tags", "Fija las etiquetas de una entrada.", "edit", false, true,
+          {P{"path", "string", true, ""}, P{"tags", "array", true, ""}}),
+        S("library.set_favorite", "Marca/desmarca una entrada como favorita.", "edit", false, true,
+          {P{"path", "string", true, ""}, P{"favorite", "boolean", true, ""}}),
+        S("library.set_metadata", "Correccion manual de BPM/tonalidad estimados.", "edit", false, true,
+          {P{"path", "string", true, ""}, P{"bpm", "number", false, "20..300"}, P{"key", "string", false, ""}}),
+        S("library.preview", "Previsualiza un sample indexado (motor separado).", "file", false, false,
+          {P{"path", "string", true, ""}}),
+        S("library.stop_preview", "Detiene la previsualizacion.", "edit", false, false, {}),
+        S("library.get_collections", "Lista colecciones de sonidos.", "read", false, false, {}),
+        S("library.create_collection", "Crea una coleccion vacia.", "edit", false, true,
+          {P{"name", "string", true, ""}}),
+        S("library.add_to_collection", "Anade un sonido indexado a una coleccion.", "edit", false, true,
+          {P{"collectionId", "string", true, ""}, P{"path", "string", true, ""}}),
+        S("library.remove_from_collection", "Quita un sonido de una coleccion.", "edit", false, true,
+          {P{"collectionId", "string", true, ""}, P{"path", "string", true, ""}}),
+        S("library.load_sample", "Carga un sample indexado en Playlist (clip) o en un Sampler.", "edit", false, true,
+          {P{"path", "string", true, ""}, P{"trackId", "integer", false, ""},
+           P{"target", "string", false, "playlist|sampler"}, P{"startTick", "integer", false, "defecto: fin de la pista"}}),
         S("effects.list", "Cadena de efectos de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
         S("effects.add", "Añade un efecto interno (eq|compressor|delay) a la cadena.", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"kind", "string", true, "eq|compressor|delay"}, P{"enabled", "boolean", false, ""}}),
@@ -810,6 +857,39 @@ void Dispatcher::saveLearnProgress() {
     if (learnProgress_.isNull()) return;
     std::string err;
     writeTextAtomic(learnProgressPath(), json::stringify(learnProgress_, true), err);
+}
+
+std::string Dispatcher::libraryDbPath() {
+    if (const char* env = std::getenv("DAWAI_LIBRARY_DB"); env && *env) return env;
+    return (fs::path(currentExeDir()) / "library-db.json").string();
+}
+
+void Dispatcher::loadLibraryDb() {
+    if (libraryDbLoaded_) return;
+    libraryDbLoaded_ = true;
+    libraryDb_ = json::Value::object();
+    libraryDb_.set("version", json::Value::integer(1));
+    libraryDb_.set("nextId", json::Value::integer(1000));
+    libraryDb_.set("libraries", json::Value::array());
+    libraryDb_.set("entries", json::Value::array());
+    libraryDb_.set("collections", json::Value::array());
+    std::string content, err;
+    if (readTextFile(libraryDbPath(), content, err)) {
+        auto parsed = json::parse(content);
+        if (parsed.value && parsed.value->isObject()) {
+            if (!parsed.value->find("libraries")) parsed.value->set("libraries", json::Value::array());
+            if (!parsed.value->find("entries")) parsed.value->set("entries", json::Value::array());
+            if (!parsed.value->find("collections")) parsed.value->set("collections", json::Value::array());
+            if (!parsed.value->find("nextId")) parsed.value->set("nextId", json::Value::integer(1000));
+            libraryDb_ = *parsed.value;
+        }
+    }
+}
+
+void Dispatcher::saveLibraryDb() {
+    if (libraryDb_.isNull()) return;
+    std::string err;
+    writeTextAtomic(libraryDbPath(), json::stringify(libraryDb_, true), err);
 }
 
 json::Value Dispatcher::snapshot() const { return projectToJson(project_); }
@@ -1405,6 +1485,76 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return okOut(clipJson(*c));
         }
     }
+    if (name == "audio.process_stretch") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "audio.process_stretch exige además el permiso 'file'");
+        std::string src, outp;
+        if (auto e = reqStr(params, "sourcePath", src)) return errOut(*e);
+        if (auto e = reqStr(params, "outputPath", outp)) return errOut(*e);
+        std::string canonIn, canonOut;
+        if (!pathAllowed(src, canonIn))
+            return errOut("PERMISSION_DENIED", "sourcePath fuera de los directorios permitidos: " + src, "sourcePath");
+        if (!pathAllowed(outp, canonOut))
+            return errOut("PERMISSION_DENIED", "outputPath fuera de los directorios permitidos: " + outp, "outputPath");
+        double tempoFactor = 1.0;
+        if (auto e = optNum(params, "tempoFactor", tempoFactor)) return errOut(*e);
+        if (!(tempoFactor >= 0.1 && tempoFactor <= 8.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "tempoFactor fuera de 0.1..8", "tempoFactor");
+        int64_t semis = 0;
+        if (auto e = optInt(params, "pitchSemitones", semis)) return errOut(*e);
+        if (semis < -24 || semis > 24) return errOut("VALIDATION_OUT_OF_RANGE", "pitchSemitones fuera de -24..24", "pitchSemitones");
+        std::string bd = "pcm16";
+        if (auto e = optStr(params, "bitDepth", bd)) return errOut(*e);
+        audio::BitDepth depth;
+        if (!audio::parseBitDepth(bd, depth))
+            return errOut("VALIDATION_OUT_OF_RANGE", "bitDepth debe ser pcm16|pcm24|float32", "bitDepth");
+        audio::WavData wav;
+        std::string werr;
+        if (!audio::readWav(canonIn, wav, werr)) return errOut("IO_ERROR", werr, "sourcePath");
+        audio::WavData outW;
+        std::string serr;
+        if (!audio::stretchWav(wav, tempoFactor, static_cast<int>(semis), outW, serr))
+            return errOut("VALIDATION_OUT_OF_RANGE", serr, "tempoFactor");
+        Value j = Value::object();
+        j.set("outputPath", Value::str(canonOut));
+        j.set("frames", Value::integer(outW.frames()));
+        j.set("durationSeconds", Value::number(outW.durationSeconds()));
+        j.set("tempoFactor", Value::number(tempoFactor));
+        j.set("pitchSemitones", Value::integer(semis));
+        if (!ctx.simulate) {
+            if (!audio::writeWav(canonOut, outW.samples.data(), outW.frames(), outW.channels, outW.sampleRate, depth, werr))
+                return errOut("IO_ERROR", werr, "outputPath");
+        }
+        return okOut(std::move(j));
+    }
+    if (name == "analysis.transients" || name == "analysis.stereo") {
+        std::string path;
+        if (auto e = reqStr(params, "path", path)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(path, canon))
+            return errOut("PERMISSION_DENIED", "path fuera de los directorios permitidos: " + path, "path");
+        if (name == "analysis.stereo") {
+            audio::StereoAnalysis sa = audio::analyzeStereo(canon);
+            if (!sa.ok) return errOut("IO_ERROR", sa.error, "path");
+            Value j = Value::object();
+            j.set("correlation", Value::number(sa.correlation));
+            j.set("midEnergyDb", Value::number(sa.midEnergyDb));
+            j.set("sideEnergyDb", Value::number(sa.sideEnergyDb));
+            j.set("widthRatio", Value::number(sa.widthRatio));
+            j.set("frames", Value::integer(sa.frames));
+            return okOut(std::move(j));
+        }
+        audio::WavData wav;
+        std::string werr;
+        if (!audio::readWav(canon, wav, werr)) return errOut("IO_ERROR", werr, "path");
+        auto times = audio::detectTransients(wav);
+        Value arr = Value::array();
+        for (double t : times) arr.push(Value::number(t));
+        Value j = Value::object();
+        j.set("transients", std::move(arr));
+        j.set("count", Value::integer(static_cast<int64_t>(times.size())));
+        return okOut(std::move(j));
+    }
     if (name == "audio.preview" || name == "audio.preview_stop" || name == "audio.preview_status") {
         if (name == "audio.preview_status") {
             Value j = Value::object();
@@ -1649,6 +1799,88 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             lastRenderStats_ = statsToJson(rr.stats);
             lastRenderStats_.set("outputPath", Value::str(canon));
             lastRenderStats_.set("bitDepth", Value::str(audio::toString(opt.bitDepth)));
+        }
+        return okOut(std::move(j));
+    }
+    if (name == "render.master") {
+        if (!ctx.hasPermission("file"))
+            return errOut("PERMISSION_DENIED", "render.master exige además el permiso 'file' (ruta de salida)");
+        std::string outPath;
+        if (auto e = reqStr(params, "outputPath", outPath)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(outPath, canon))
+            return errOut("PERMISSION_DENIED", "outputPath fuera de los directorios permitidos: " + outPath, "outputPath");
+        double targetLufs = -14.0, ceilingDbTp = -1.0;
+        if (auto e = optNum(params, "targetLufs", targetLufs)) return errOut(*e);
+        if (auto e = optNum(params, "ceilingDbTp", ceilingDbTp)) return errOut(*e);
+        if (!(targetLufs >= -40.0 && targetLufs <= 0.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "targetLufs fuera de -40..0", "targetLufs");
+        if (!(ceilingDbTp >= -12.0 && ceilingDbTp <= 0.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "ceilingDbTp fuera de -12..0", "ceilingDbTp");
+        audio::RenderOptions opt;
+        opt.sampleRate = p.sampleRate;
+        opt.channels = 2;
+        int64_t v64 = 0;
+        if (auto e = optInt(params, "sampleRate", v64)) return errOut(*e);
+        if (params.has("sampleRate")) {
+            if (!rangeCheckInt(v64, 8000, 384000, "sampleRate", err)) return errOut(err);
+            opt.sampleRate = static_cast<int>(v64);
+        }
+        std::string bd = "pcm16";
+        if (auto e = optStr(params, "bitDepth", bd)) return errOut(*e);
+        if (!audio::parseBitDepth(bd, opt.bitDepth))
+            return errOut("VALIDATION_OUT_OF_RANGE", "bitDepth debe ser pcm16|pcm24|float32", "bitDepth");
+        std::string baseDir = projectDirString();
+        audio::RenderResult rr = audio::renderProject(p, opt, baseDir);
+        if (!rr.ok) return errOut("IO_ERROR", "render: " + rr.error);
+        int sr = opt.sampleRate;
+        audio::LoudnessResult before = audio::measureLoudness(rr.samples.data(), rr.stats.frames, 2, sr);
+        double lufsBefore = before.hasSignal ? before.integratedLufs : -70.0;
+        double gainDb = 0.0;
+        if (before.hasSignal && std::isfinite(before.integratedLufs))
+            gainDb = std::max(-24.0, std::min(24.0, targetLufs - before.integratedLufs));
+        if (gainDb != 0.0) {
+            float g = static_cast<float>(dbToGain(gainDb));
+            for (auto& smp : rr.samples) smp *= g;
+        }
+        // Limiter de techo true-peak (misma clase que la cadena de efectos).
+        {
+            daw::core::EffectDef ldef;
+            ldef.kind = "limiter";
+            ldef.params = {{"thresholdDb", ceilingDbTp}, {"ceilingDb", ceilingDbTp}, {"releaseMs", 30.0}, {"makeupDb", 0.0}};
+            audio::LimiterProcessor limiter(ldef, sr);
+            limiter.process(rr.samples.data(), static_cast<int>(rr.stats.frames), 2);
+        }
+        audio::LoudnessResult after = audio::measureLoudness(rr.samples.data(), rr.stats.frames, 2, sr);
+        // Dither triangular (TPDF) antes de cuantizar, salvo float32.
+        if (opt.bitDepth != audio::BitDepth::Float32) {
+            double step = opt.bitDepth == audio::BitDepth::Pcm16 ? (1.0 / 32768.0) : (1.0 / 8388608.0);
+            std::mt19937 rng(12345u);
+            std::uniform_real_distribution<double> uni(0.0, 1.0);
+            for (auto& smp : rr.samples) {
+                double tri = (uni(rng) - uni(rng)) * step;
+                smp = static_cast<float>(smp + tri);
+            }
+        }
+        Value j = Value::object();
+        j.set("outputPath", Value::str(canon));
+        j.set("frames", Value::integer(rr.stats.frames));
+        j.set("durationSeconds", Value::number(rr.stats.durationSeconds));
+        j.set("gainAppliedDb", Value::number(gainDb));
+        j.set("lufsBefore", Value::number(lufsBefore));
+        j.set("lufsAfter", Value::number(after.hasSignal ? after.integratedLufs : -70.0));
+        j.set("truePeakBeforeDbTp", Value::number(before.truePeakDbTp));
+        j.set("truePeakAfterDbTp", Value::number(after.truePeakDbTp));
+        j.set("targetLufs", Value::number(targetLufs));
+        j.set("ceilingDbTp", Value::number(ceilingDbTp));
+        if (!ctx.simulate) {
+            std::string werr;
+            if (!audio::writeWav(canon, rr.samples.data(), rr.stats.frames, opt.channels, opt.sampleRate, opt.bitDepth, werr))
+                return errOut("IO_ERROR", werr, "outputPath");
+            hasLastRender_ = true;
+            lastRenderStats_ = statsToJson(rr.stats);
+            lastRenderStats_.set("outputPath", Value::str(canon));
+            lastRenderStats_.set("mastered", Value::boolean(true));
         }
         return okOut(std::move(j));
     }
@@ -3217,65 +3449,667 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("value", Value::number(vv->asDouble()));
         return okOut(std::move(j));
     }
-    if (name == "library.index") {
-        const Value* arr = params.find("directories");
-        if (!arr || !arr->isArray()) return errOut("VALIDATION_MISSING_FIELD", "directories (array) requerido", "directories");
-        Value entries = Value::array();
-        int64_t count = 0;
-        for (const auto& dv : arr->asArray()) {
-            if (!dv.isString()) return errOut("VALIDATION_INVALID_TYPE", "directories debe contener textos", "directories");
-            std::string canon;
-            if (!pathAllowed(dv.asString(), canon))
-                return errOut("PERMISSION_DENIED", "directorio fuera de los permitidos: " + dv.asString(), "directories");
+    if (name.rfind("library.", 0) == 0) {
+        loadLibraryDb();
+        auto& libsArr = libraryDb_.findMut("libraries")->asArrayMut();
+        auto& entriesArr = libraryDb_.findMut("entries")->asArrayMut();
+        auto& colsArr = libraryDb_.findMut("collections")->asArrayMut();
+        auto nowSecs = []() {
+            return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                            std::chrono::system_clock::now().time_since_epoch())
+                                            .count());
+        };
+        auto findLibIdx = [&](const std::string& id) -> int {
+            for (size_t i = 0; i < libsArr.size(); ++i)
+                if (libsArr[i].find("id") && libsArr[i].find("id")->asString() == id) return static_cast<int>(i);
+            return -1;
+        };
+        auto findEntryIdx = [&](const std::string& path) -> int {
+            // Normaliza separadores/forma canonica: el cliente puede enviar '/' o '\'.
+            std::string target = canonicalString(fs::path(path));
+            for (size_t i = 0; i < entriesArr.size(); ++i) {
+                if (!entriesArr[i].find("path")) continue;
+                if (canonicalString(fs::path(entriesArr[i].find("path")->asString())) == target)
+                    return static_cast<int>(i);
+            }
+            return -1;
+        };
+        auto contentHashOf = [](const fs::path& fp, uint64_t size) {
+            std::ifstream in(fp, std::ios::binary);
+            if (!in) return std::string();
+            uint64_t h = 1469598103934665603ull;
+            std::vector<unsigned char> buf(65536);
+            size_t want = static_cast<size_t>(std::min<uint64_t>(size, 65536));
+            if (want > 0) {
+                in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(want));
+                std::streamsize got = in.gcount();
+                for (std::streamsize i = 0; i < got; ++i) {
+                    h ^= buf[static_cast<size_t>(i)];
+                    h *= 1099511628211ull;
+                }
+            }
+            char hb[32];
+            std::snprintf(hb, sizeof(hb), "%016llx", static_cast<unsigned long long>(h));
+            return std::string(hb);
+        };
+        struct ScanCounts { int added = 0, updated = 0, removed = 0, unchanged = 0; bool available = true; };
+        auto scanLibrary = [&](int libIdx, bool apply) -> ScanCounts {
+            ScanCounts sc;
+            Value& lib = libsArr[static_cast<size_t>(libIdx)];
+            std::string libId = lib.find("id")->asString();
+            std::string root = lib.find("path")->asString();
             std::error_code ec;
-            if (!fs::exists(canon)) continue;
-            for (auto it = fs::recursive_directory_iterator(canon, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-                if (count >= 5000) break;
+            std::map<std::string, Value> oldByPath;
+            std::vector<Value> fresh;
+            for (const auto& e : entriesArr)
+                if (e.find("libraryId") && e.find("libraryId")->asString() == libId)
+                    oldByPath[e.find("path")->asString()] = e;
+            if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
+                sc.available = false;
+                sc.unchanged = static_cast<int>(oldByPath.size());
+                if (apply) {
+                    lib.set("available", Value::boolean(false));
+                    saveLibraryDb();
+                }
+                return sc;
+            }
+            std::set<std::string> seen;
+            for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
                 if (!it->is_regular_file(ec)) continue;
                 std::string fname = it->path().filename().string();
                 std::string low = fname;
                 for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                if (low.size() < 4 || low.compare(low.size() - 4, 4, ".wav") != 0) continue;
-                audio::WavData w;
-                std::string werr;
-                Value entry = Value::object();
-                entry.set("path", Value::str(it->path().string()));
-                entry.set("name", Value::str(fname));
-                if (audio::readWav(it->path().string(), w, werr)) {
-                    entry.set("readable", Value::boolean(true));
-                    entry.set("sampleRate", Value::integer(w.sampleRate));
-                    entry.set("channels", Value::integer(w.channels));
-                    entry.set("frames", Value::integer(w.frames()));
-                    entry.set("durationSeconds", Value::number(w.durationSeconds()));
-                } else {
-                    entry.set("readable", Value::boolean(false));
-                    entry.set("error", Value::str(werr));
+                bool audioExt = low.ends_with(".wav") || low.ends_with(".aiff") || low.ends_with(".aif") ||
+                                low.ends_with(".flac") || low.ends_with(".mp3") || low.ends_with(".ogg");
+                if (!audioExt) continue;
+                std::string pathStr = canonicalString(it->path());
+                seen.insert(pathStr);
+                uint64_t fsize = fs::file_size(it->path(), ec);
+                int64_t mtime = static_cast<int64_t>(fs::last_write_time(it->path(), ec).time_since_epoch().count());
+                auto oldIt = oldByPath.find(pathStr);
+                if (oldIt != oldByPath.end() && oldIt->second.find("size") &&
+                    oldIt->second.find("size")->asInt() == static_cast<int64_t>(fsize) &&
+                    oldIt->second.find("mtimeTicks") && oldIt->second.find("mtimeTicks")->asInt() == mtime) {
+                    fresh.push_back(oldIt->second);
+                    ++sc.unchanged;
+                    continue;
                 }
-                entries.push(std::move(entry));
-                ++count;
+                audio::AudioFileMeta meta = audio::probeAudioFile(pathStr, true);
+                Value e = Value::object();
+                e.set("path", Value::str(pathStr));
+                e.set("libraryId", Value::str(libId));
+                e.set("name", Value::str(fname));
+                e.set("format", Value::str(meta.format.empty() ? low.substr(low.find_last_of('.') + 1) : meta.format));
+                e.set("size", Value::integer(static_cast<int64_t>(fsize)));
+                e.set("mtimeTicks", Value::integer(mtime));
+                e.set("readable", Value::boolean(meta.decodedOk));
+                if (!meta.error.empty()) e.set("error", Value::str(meta.error));
+                e.set("sampleRate", Value::integer(meta.sampleRate));
+                e.set("channels", Value::integer(meta.channels));
+                e.set("frames", Value::integer(meta.frames));
+                e.set("durationSeconds", Value::number(meta.durationSeconds));
+                e.set("bitDepth", Value::integer(meta.bitDepth));
+                e.set("contentHash", Value::str(contentHashOf(it->path(), fsize)));
+                e.set("addedAt", Value::integer(nowSecs()));
+                // BPM/tonalidad estimados solo con audio decodificado.
+                double bpm = 0.0;
+                std::string keyName;
+                double keyConf = 0.0;
+                if (meta.decodedOk) {
+                    bpm = audio::estimateBpm(meta.decoded);
+                    keyName = audio::estimateKey(meta.decoded, &keyConf);
+                }
+                e.set("bpm", Value::number(bpm));
+                e.set("bpmEstimated", Value::boolean(bpm > 0));
+                e.set("key", Value::str(keyName));
+                e.set("keyEstimated", Value::boolean(!keyName.empty()));
+                e.set("keyConfidence", Value::number(keyConf));
+                if (!meta.peaks.empty()) {
+                    Value pk = Value::array();
+                    for (float pv : meta.peaks) pk.push(Value::number(static_cast<double>(pv)));
+                    e.set("peaks", std::move(pk));
+                }
+                // Conservar etiquetas/favorito/manual si el archivo ya existia.
+                Value tags = Value::array();
+                bool fav = false;
+                if (oldIt != oldByPath.end()) {
+                    if (oldIt->second.find("tags") && oldIt->second.find("tags")->isArray()) tags = *oldIt->second.find("tags");
+                    if (oldIt->second.find("favorite") && oldIt->second.find("favorite")->asBool()) fav = true;
+                    if (oldIt->second.find("bpm") && oldIt->second.find("bpmEstimated") &&
+                        !oldIt->second.find("bpmEstimated")->asBool()) {
+                        e.set("bpm", *oldIt->second.find("bpm"));
+                        e.set("bpmEstimated", Value::boolean(false));
+                    }
+                    if (oldIt->second.find("key") && oldIt->second.find("keyEstimated") &&
+                        !oldIt->second.find("keyEstimated")->asBool()) {
+                        e.set("key", *oldIt->second.find("key"));
+                        e.set("keyEstimated", Value::boolean(false));
+                    }
+                    if (oldIt->second.find("addedAt")) e.set("addedAt", *oldIt->second.find("addedAt"));
+                    ++sc.updated;
+                } else {
+                    ++sc.added;
+                }
+                e.set("tags", std::move(tags));
+                e.set("favorite", Value::boolean(fav));
+                fresh.push_back(std::move(e));
             }
-            if (count >= 5000) break;
+            for (const auto& kv : oldByPath)
+                if (!seen.count(kv.first)) ++sc.removed;
+            if (apply) {
+                std::vector<Value> kept;
+                for (const auto& e : entriesArr)
+                    if (!(e.find("libraryId") && e.find("libraryId")->asString() == libId)) kept.push_back(e);
+                for (auto& e : fresh) kept.push_back(e);
+                entriesArr = kept;
+                lib.set("available", Value::boolean(true));
+                lib.set("lastScanAt", Value::integer(nowSecs()));
+                // Podar colecciones: quitar rutas que ya no estan en la BD.
+                std::set<std::string> alive;
+                for (const auto& e : entriesArr) alive.insert(e.find("path")->asString());
+                for (auto& col : colsArr) {
+                    if (!col.find("items") || !col.find("items")->isArray()) continue;
+                    Value items = Value::array();
+                    for (const auto& ip : col.find("items")->asArray())
+                        if (alive.count(ip.asString())) items.push(ip);
+                    col.set("items", std::move(items));
+                }
+                saveLibraryDb();
+            }
+            return sc;
+        };
+        auto duplicateGroupsOf = [&]() {
+            std::map<std::string, std::vector<std::string>> byHash;
+            for (const auto& e : entriesArr) {
+                if (!e.find("contentHash") || e.find("contentHash")->asString().empty()) continue;
+                if (!e.find("size") || e.find("size")->asInt() <= 0) continue;
+                byHash[e.find("contentHash")->asString() + ":" + std::to_string(e.find("size")->asInt())]
+                    .push_back(e.find("path")->asString());
+            }
+            Value groups = Value::array();
+            for (const auto& kv : byHash) {
+                if (kv.second.size() < 2) continue;
+                Value g = Value::array();
+                for (const auto& pp : kv.second) g.push(Value::str(pp));
+                groups.push(std::move(g));
+            }
+            return groups;
+        };
+        if (name == "library.list") {
+            Value j = Value::object();
+            Value libs = Value::array();
+            for (const auto& lib : libsArr) {
+                int64_t cnt = 0;
+                for (const auto& e : entriesArr)
+                    if (e.find("libraryId") && e.find("libraryId")->asString() == lib.find("id")->asString()) ++cnt;
+                Value lj = Value::object();
+                lj.set("id", *lib.find("id"));
+                lj.set("name", *lib.find("name"));
+                lj.set("path", *lib.find("path"));
+                lj.set("available", Value::boolean(lib.find("available") ? lib.find("available")->asBool() : false));
+                lj.set("lastScanAt", Value::integer(lib.find("lastScanAt") ? lib.find("lastScanAt")->asInt() : 0));
+                lj.set("entryCount", Value::integer(cnt));
+                libs.push(std::move(lj));
+            }
+            j.set("libraries", std::move(libs));
+            Value cols = Value::array();
+            for (const auto& col : colsArr) {
+                Value cj = Value::object();
+                cj.set("id", *col.find("id"));
+                cj.set("name", *col.find("name"));
+                cj.set("count", Value::integer(col.find("items") ? static_cast<int64_t>(col.find("items")->asArray().size()) : 0));
+                cols.push(std::move(cj));
+            }
+            j.set("collections", std::move(cols));
+            return okOut(std::move(j));
         }
-        Value out = Value::object();
-        out.set("entries", entries);
-        out.set("count", Value::integer(count));
-        if (!ctx.simulate) setLibraryIndex(out.find("entries")->asArray().empty() ? Value::array() : *out.find("entries"));
-        return okOut(std::move(out));
-    }
-    if (name == "library.search") {
-        if (!hasLibraryIndex()) return errOut("INVALID_OPERATION", "aún no hay índice: ejecuta library.index primero");
-        std::string query;
-        if (auto e = reqStr(params, "query", query)) return errOut(*e);
-        std::string q = query;
-        for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        Value hits = Value::array();
-        for (const auto& e : lastLibrary_.asArray()) {
-            std::string nm = e.find("name")->asString();
-            std::string low = nm;
-            for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (q.empty() || low.find(q) != std::string::npos) hits.push(e);
+        if (name == "library.add") {
+            std::string path, libName;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            optStr(params, "name", libName);
+            std::string canon;
+            if (!pathAllowed(path, canon))
+                return errOut("PERMISSION_DENIED", "path fuera de los directorios permitidos: " + path, "path");
+            std::error_code ec;
+            if (!fs::is_directory(canon, ec))
+                return errOut("IO_ERROR", "la ruta no es una carpeta existente: " + canon, "path");
+            if (libName.empty()) libName = fs::path(canon).filename().string();
+            int64_t nid = libraryDb_.find("nextId") ? libraryDb_.find("nextId")->asInt() : 1000;
+            std::string id = "lib-" + std::to_string(nid);
+            libraryDb_.set("nextId", Value::integer(nid + 1));
+            Value lib = Value::object();
+            lib.set("id", Value::str(id));
+            lib.set("name", Value::str(libName));
+            lib.set("path", Value::str(canon));
+            lib.set("available", Value::boolean(true));
+            lib.set("lastScanAt", Value::integer(0));
+            libsArr.push_back(lib);
+            int libIdx = static_cast<int>(libsArr.size()) - 1;
+            ScanCounts sc = scanLibrary(libIdx, !ctx.simulate);
+            Value j = Value::object();
+            j.set("id", Value::str(id));
+            j.set("name", Value::str(libName));
+            j.set("path", Value::str(canon));
+            j.set("available", Value::boolean(sc.available));
+            j.set("added", Value::integer(sc.added));
+            j.set("updated", Value::integer(sc.updated));
+            j.set("removed", Value::integer(sc.removed));
+            j.set("unchanged", Value::integer(sc.unchanged));
+            return okOut(std::move(j));
         }
-        return okOut(hits);
+        if (name == "library.remove") {
+            std::string id;
+            if (auto e = reqStr(params, "libraryId", id)) return errOut(*e);
+            int li = findLibIdx(id);
+            if (li < 0) return errOut("NOT_FOUND", "biblioteca no encontrada: " + id, "libraryId");
+            std::set<std::string> removedPaths;
+            for (const auto& e : entriesArr)
+                if (e.find("libraryId") && e.find("libraryId")->asString() == id) removedPaths.insert(e.find("path")->asString());
+            libsArr.erase(libsArr.begin() + li);
+            entriesArr.erase(std::remove_if(entriesArr.begin(), entriesArr.end(),
+                                            [&](const Value& e) {
+                                                return e.find("libraryId") && e.find("libraryId")->asString() == id;
+                                            }),
+                             entriesArr.end());
+            for (auto& col : colsArr) {
+                if (!col.find("items") || !col.find("items")->isArray()) continue;
+                Value items = Value::array();
+                for (const auto& ip : col.find("items")->asArray())
+                    if (!removedPaths.count(ip.asString())) items.push(ip);
+                col.set("items", std::move(items));
+            }
+            if (!ctx.simulate) saveLibraryDb();
+            Value j = Value::object();
+            j.set("removedLibraryId", Value::str(id));
+            j.set("removedEntries", Value::integer(static_cast<int64_t>(removedPaths.size())));
+            return okOut(std::move(j));
+        }
+        if (name == "library.scan") {
+            std::string onlyId;
+            optStr(params, "libraryId", onlyId);
+            if (!ctx.simulate) loadLibraryDb();
+            Value results = Value::array();
+            auto runOne = [&](int li) {
+                ScanCounts sc = scanLibrary(li, !ctx.simulate);
+                Value rj = Value::object();
+                rj.set("libraryId", *libsArr[static_cast<size_t>(li)].find("id"));
+                rj.set("available", Value::boolean(sc.available));
+                rj.set("added", Value::integer(sc.added));
+                rj.set("updated", Value::integer(sc.updated));
+                rj.set("removed", Value::integer(sc.removed));
+                rj.set("unchanged", Value::integer(sc.unchanged));
+                return rj;
+            };
+            if (!onlyId.empty()) {
+                int li = findLibIdx(onlyId);
+                if (li < 0) return errOut("NOT_FOUND", "biblioteca no encontrada: " + onlyId, "libraryId");
+                results.push(runOne(li));
+            } else {
+                for (size_t i = 0; i < libsArr.size(); ++i) results.push(runOne(static_cast<int>(i)));
+            }
+            Value j = Value::object();
+            j.set("libraries", std::move(results));
+            j.set("duplicateGroups", duplicateGroupsOf());
+            return okOut(std::move(j));
+        }
+        if (name == "library.index") {
+            const Value* arr = params.find("directories");
+            if (!arr || !arr->isArray()) return errOut("VALIDATION_MISSING_FIELD", "directories (array) requerido", "directories");
+            Value entries = Value::array();
+            int64_t count = 0;
+            for (const auto& dv : arr->asArray()) {
+                if (!dv.isString()) return errOut("VALIDATION_INVALID_TYPE", "directories debe contener textos", "directories");
+                std::string canon;
+                if (!pathAllowed(dv.asString(), canon))
+                    return errOut("PERMISSION_DENIED", "directorio fuera de los permitidos: " + dv.asString(), "directories");
+                std::error_code ec;
+                if (!fs::exists(canon)) continue;
+                for (auto it = fs::recursive_directory_iterator(canon, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                    if (count >= 5000) break;
+                    if (!it->is_regular_file(ec)) continue;
+                    std::string fname = it->path().filename().string();
+                    std::string low = fname;
+                    for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    bool audioExt = low.ends_with(".wav") || low.ends_with(".aiff") || low.ends_with(".aif") ||
+                                    low.ends_with(".flac") || low.ends_with(".mp3") || low.ends_with(".ogg");
+                    if (!audioExt) continue;
+                    audio::AudioFileMeta meta = audio::probeAudioFile(it->path().string(), false);
+                    Value entry = Value::object();
+                    entry.set("path", Value::str(it->path().string()));
+                    entry.set("name", Value::str(fname));
+                    entry.set("format", Value::str(meta.format));
+                    entry.set("readable", Value::boolean(meta.decodedOk));
+                    if (!meta.error.empty()) entry.set("error", Value::str(meta.error));
+                    entry.set("sampleRate", Value::integer(meta.sampleRate));
+                    entry.set("channels", Value::integer(meta.channels));
+                    entry.set("frames", Value::integer(meta.frames));
+                    entry.set("durationSeconds", Value::number(meta.durationSeconds));
+                    entry.set("bitDepth", Value::integer(meta.bitDepth));
+                    entries.push(std::move(entry));
+                    ++count;
+                }
+                if (count >= 5000) break;
+            }
+            Value out = Value::object();
+            out.set("entries", entries);
+            out.set("count", Value::integer(count));
+            if (!ctx.simulate) setLibraryIndex(out.find("entries")->asArray().empty() ? Value::array() : *out.find("entries"));
+            return okOut(std::move(out));
+        }
+        if (name == "library.search") {
+            std::string query, onlyLib, tag, colId, fmt, sortBy = "name";
+            optStr(params, "query", query);
+            optStr(params, "libraryId", onlyLib);
+            optStr(params, "tag", tag);
+            optStr(params, "collectionId", colId);
+            optStr(params, "format", fmt);
+            optStr(params, "sortBy", sortBy);
+            bool favOnly = false;
+            if (params.has("favorite")) favOnly = params.find("favorite")->asBool();
+            double minDur = -1, maxDur = -1;
+            optNum(params, "minDurationSeconds", minDur);
+            optNum(params, "maxDurationSeconds", maxDur);
+            if (sortBy != "name" && sortBy != "duration" && sortBy != "added")
+                return errOut("VALIDATION_OUT_OF_RANGE", "sortBy debe ser name|duration|added", "sortBy");
+            int64_t limit = 500;
+            if (auto e = optInt(params, "limit", limit)) return errOut(*e);
+            if (limit < 1 || limit > 5000) return errOut("VALIDATION_OUT_OF_RANGE", "limit fuera de 1..5000", "limit");
+            std::string q = query;
+            for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            std::set<std::string> colPaths;
+            if (!colId.empty()) {
+                bool foundCol = false;
+                for (const auto& col : colsArr) {
+                    if (col.find("id") && col.find("id")->asString() == colId) {
+                        foundCol = true;
+                        if (col.find("items"))
+                            for (const auto& ip : col.find("items")->asArray()) colPaths.insert(ip.asString());
+                    }
+                }
+                if (!foundCol) return errOut("NOT_FOUND", "coleccion no encontrada: " + colId, "collectionId");
+            }
+            auto entryMatches = [&](const Value& e) {
+                std::string nm = e.find("name") ? e.find("name")->asString() : "";
+                std::string low = nm;
+                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (!q.empty() && low.find(q) == std::string::npos) return false;
+                if (!onlyLib.empty() && !(e.find("libraryId") && e.find("libraryId")->asString() == onlyLib)) return false;
+                if (!fmt.empty() && !(e.find("format") && e.find("format")->asString() == fmt)) return false;
+                if (favOnly && !(e.find("favorite") && e.find("favorite")->asBool())) return false;
+                double dur = e.find("durationSeconds") ? e.find("durationSeconds")->asDouble() : 0.0;
+                if (minDur >= 0 && dur < minDur) return false;
+                if (maxDur >= 0 && dur > maxDur) return false;
+                if (!tag.empty()) {
+                    bool has = false;
+                    if (e.find("tags") && e.find("tags")->isArray())
+                        for (const auto& tv : e.find("tags")->asArray())
+                            if (tv.asString() == tag) has = true;
+                    if (!has) return false;
+                }
+                if (!colId.empty() && !colPaths.count(e.find("path")->asString())) return false;
+                return true;
+            };
+            auto publicEntry = [](const Value& e) {
+                Value j = e;
+                // Sin picos en la busqueda (ligero); get_metadata los incluye.
+                auto& obj = j.asObjectMut();
+                obj.erase(std::remove_if(obj.begin(), obj.end(),
+                                         [](const std::pair<std::string, Value>& kv) { return kv.first == "peaks"; }),
+                          obj.end());
+                return j;
+            };
+            if (!entriesArr.empty()) {
+                std::vector<Value> hits;
+                for (const auto& e : entriesArr)
+                    if (entryMatches(e)) hits.push_back(publicEntry(e));
+                std::sort(hits.begin(), hits.end(), [&](const Value& a, const Value& b) {
+                    if (sortBy == "duration") {
+                        double da = a.find("durationSeconds") ? a.find("durationSeconds")->asDouble() : 0;
+                        double db = b.find("durationSeconds") ? b.find("durationSeconds")->asDouble() : 0;
+                        return da < db;
+                    }
+                    if (sortBy == "added") {
+                        int64_t aa = a.find("addedAt") ? a.find("addedAt")->asInt() : 0;
+                        int64_t bb = b.find("addedAt") ? b.find("addedAt")->asInt() : 0;
+                        return aa < bb;
+                    }
+                    std::string na = a.find("name") ? a.find("name")->asString() : "";
+                    std::string nb = b.find("name") ? b.find("name")->asString() : "";
+                    return na < nb;
+                });
+                if (static_cast<int64_t>(hits.size()) > limit) hits.resize(static_cast<size_t>(limit));
+                Value arr = Value::array();
+                for (auto& h : hits) arr.push(std::move(h));
+                return okOut(arr);
+            }
+            if (!hasLibraryIndex()) return errOut("INVALID_OPERATION", "aún no hay índice: ejecuta library.index primero");
+            Value hits = Value::array();
+            for (const auto& e : lastLibrary_.asArray()) {
+                std::string nm = e.find("name")->asString();
+                std::string low = nm;
+                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (q.empty() || low.find(q) != std::string::npos) hits.push(e);
+            }
+            return okOut(hits);
+        }
+        if (name == "library.get_metadata") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            return okOut(entriesArr[static_cast<size_t>(ei)]);
+        }
+        if (name == "library.set_tags") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            const Value* tags = params.find("tags");
+            if (!tags || !tags->isArray()) return errOut("VALIDATION_INVALID_TYPE", "tags debe ser array", "tags");
+            Value out = Value::array();
+            std::set<std::string> seen;
+            for (const auto& tv : tags->asArray()) {
+                if (!tv.isString()) return errOut("VALIDATION_INVALID_TYPE", "tags debe contener textos", "tags");
+                std::string t = tv.asString();
+                if (t.size() > 64) return errOut("VALIDATION_OUT_OF_RANGE", "etiqueta demasiado larga", "tags");
+                if (!t.empty() && seen.insert(t).second) out.push(Value::str(t));
+            }
+            if (out.asArray().size() > 32) return errOut("VALIDATION_OUT_OF_RANGE", "maximo 32 etiquetas", "tags");
+            entriesArr[static_cast<size_t>(ei)].set("tags", out);
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(Value::object());
+        }
+        if (name == "library.set_favorite") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            bool fav = false;
+            if (auto e = optBool(params, "favorite", fav)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            entriesArr[static_cast<size_t>(ei)].set("favorite", Value::boolean(fav));
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(Value::object());
+        }
+        if (name == "library.set_metadata") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            Value& e = entriesArr[static_cast<size_t>(ei)];
+            if (params.has("bpm")) {
+                double bpm = 0;
+                if (auto err = optNum(params, "bpm", bpm)) return errOut(*err);
+                if (!(bpm >= 20.0 && bpm <= 300.0)) return errOut("VALIDATION_OUT_OF_RANGE", "bpm fuera de 20..300", "bpm");
+                e.set("bpm", Value::number(bpm));
+                e.set("bpmEstimated", Value::boolean(false));
+            }
+            if (params.has("key")) {
+                std::string k;
+                if (auto err2 = optStr(params, "key", k)) return errOut(*err2);
+                if (k.size() > 24) return errOut("VALIDATION_OUT_OF_RANGE", "key demasiado larga", "key");
+                e.set("key", Value::str(k));
+                e.set("keyEstimated", Value::boolean(false));
+            }
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(e);
+        }
+        if (name == "library.preview" || name == "library.stop_preview") {
+            if (name == "library.stop_preview") {
+                if (transport.previewStop) transport.previewStop();
+                lastPreviewPath_.clear();
+                return okOut(Value::object());
+            }
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            if (!entriesArr[static_cast<size_t>(ei)].find("readable") ||
+                !entriesArr[static_cast<size_t>(ei)].find("readable")->asBool())
+                return errOut("CONFLICT", "formato sin decodificacion en este motor (solo metadatos)", "path");
+            Value prm = Value::object();
+            prm.set("path", *entriesArr[static_cast<size_t>(ei)].find("path"));
+            ExecResult inner = execute("audio.preview", prm, ctx);
+            if (!inner.ok) return errOut(inner.error);
+            return okOut(inner.result);
+        }
+        if (name == "library.get_collections") {
+            Value arr = Value::array();
+            for (const auto& col : colsArr) {
+                Value cj = Value::object();
+                cj.set("id", *col.find("id"));
+                cj.set("name", *col.find("name"));
+                Value items = Value::array();
+                if (col.find("items"))
+                    for (const auto& ip : col.find("items")->asArray()) items.push(ip);
+                cj.set("items", std::move(items));
+                arr.push(std::move(cj));
+            }
+            return okOut(arr);
+        }
+        if (name == "library.create_collection") {
+            std::string cname;
+            if (auto e = reqStr(params, "name", cname)) return errOut(*e);
+            if (cname.empty() || cname.size() > 128) return errOut("VALIDATION_OUT_OF_RANGE", "nombre de coleccion invalido", "name");
+            int64_t nid = libraryDb_.find("nextId") ? libraryDb_.find("nextId")->asInt() : 1000;
+            std::string id = "col-" + std::to_string(nid);
+            libraryDb_.set("nextId", Value::integer(nid + 1));
+            Value col = Value::object();
+            col.set("id", Value::str(id));
+            col.set("name", Value::str(cname));
+            col.set("items", Value::array());
+            colsArr.push_back(col);
+            if (!ctx.simulate) saveLibraryDb();
+            Value j = Value::object();
+            j.set("id", Value::str(id));
+            j.set("name", Value::str(cname));
+            return okOut(std::move(j));
+        }
+        if (name == "library.add_to_collection" || name == "library.remove_from_collection") {
+            std::string colId, path;
+            if (auto e = reqStr(params, "collectionId", colId)) return errOut(*e);
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ci = -1;
+            for (size_t i = 0; i < colsArr.size(); ++i)
+                if (colsArr[i].find("id") && colsArr[i].find("id")->asString() == colId) ci = static_cast<int>(i);
+            if (ci < 0) return errOut("NOT_FOUND", "coleccion no encontrada: " + colId, "collectionId");
+            Value& col = colsArr[static_cast<size_t>(ci)];
+            if (name == "library.add_to_collection") {
+                int ei = findEntryIdx(path);
+                if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+                std::string storedPath = entriesArr[static_cast<size_t>(ei)].find("path")->asString();
+                auto& items = col.findMut("items")->asArrayMut();
+                bool exists = false;
+                for (const auto& ip : items)
+                    if (canonicalString(fs::path(ip.asString())) == canonicalString(fs::path(storedPath))) exists = true;
+                if (!exists) items.push_back(Value::str(storedPath));
+            } else {
+                auto& items = col.findMut("items")->asArrayMut();
+                std::string target = canonicalString(fs::path(path));
+                items.erase(std::remove_if(items.begin(), items.end(),
+                                           [&](const Value& v) {
+                                               return canonicalString(fs::path(v.asString())) == target;
+                                           }),
+                            items.end());
+            }
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(Value::object());
+        }
+        if (name == "library.load_sample") {
+            std::string path, target = "playlist";
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            optStr(params, "target", target);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            const Value& entry = entriesArr[static_cast<size_t>(ei)];
+            std::string storedPath = entry.find("path") ? entry.find("path")->asString() : path;
+            if (!entry.find("readable") || !entry.find("readable")->asBool())
+                return errOut("CONFLICT", "formato sin decodificacion en este motor (solo metadatos)", "path");
+            int64_t startTick = -1;
+            optInt(params, "startTick", startTick);
+            Value j = Value::object();
+            if (target == "sampler") {
+                int64_t tid = 0;
+                if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+                Track* t = nullptr;
+                if (auto o = needTrack(tid, t)) return *o;
+                if (t->kind != TrackKind::Midi) return errOut("CONFLICT", "el sampler requiere una pista MIDI", "trackId");
+                const audio::NativeInstrumentDef* def = audio::findNativeInstrument("dawai.sampler");
+                InstrumentRef ref;
+                ref.kind = "dawai.sampler:" + storedPath;
+                if (def && !def->presets.empty()) {
+                    ref.preset = def->presets[0].name;
+                    ref.params = def->presets[0].values;
+                }
+                t->instrument = ref;
+                j.set("trackId", Value::integer(tid));
+                j.set("target", Value::str("sampler"));
+                j.set("instrumentId", Value::str("dawai.sampler"));
+                return okOut(std::move(j));
+            }
+            if (target != "playlist")
+                return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser playlist|sampler (drums: voces sintetizadas, sin muestras)", "target");
+            Track* t = nullptr;
+            bool createdTrack = false;
+            if (params.has("trackId")) {
+                int64_t tid = 0;
+                if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+                if (auto o = needTrack(tid, t)) return *o;
+                if (t->kind != TrackKind::Audio) return errOut("CONFLICT", "el destino debe ser una pista de audio", "trackId");
+            } else {
+                for (auto& cand : p.tracks)
+                    if (cand.kind == TrackKind::Audio) { t = &cand; break; }
+                if (!t) {
+                    Track nt;
+                    nt.id = p.allocId();
+                    nt.kind = TrackKind::Audio;
+                    nt.name = fs::path(path).stem().string();
+                    p.tracks.push_back(std::move(nt));
+                    t = &p.tracks.back();
+                    createdTrack = true;
+                }
+            }
+            if (startTick < 0) {
+                startTick = 0;
+                for (const auto& ac : t->audioClips) startTick = std::max(startTick, ac.startTick + ac.lengthTicks);
+            }
+            double dur = entry.find("durationSeconds") ? entry.find("durationSeconds")->asDouble() : 0.0;
+            int64_t lenTicks = std::max<int64_t>(1, p.secondsToTicks(dur));
+            AudioClip ac;
+            ac.id = p.allocId();
+            ac.name = fs::path(storedPath).filename().string();
+            ac.startTick = startTick;
+            ac.lengthTicks = lenTicks;
+            ac.sourcePath = storedPath;
+            t->audioClips.push_back(std::move(ac));
+            j.set("trackId", Value::integer(t->id));
+            j.set("clipId", Value::integer(t->audioClips.back().id));
+            j.set("createdTrack", Value::boolean(createdTrack));
+            j.set("startTick", Value::integer(startTick));
+            j.set("lengthTicks", Value::integer(lenTicks));
+            j.set("target", Value::str("playlist"));
+            return okOut(std::move(j));
+        }
+        return errOut("UNSUPPORTED", "comando de biblioteca no soportado: " + name);
     }
     // ---- Fase 2 Bloque 1: cadenas de efectos internos
     if (name == "effects.list" || name == "effects.add" || name == "effects.remove" ||

@@ -1026,6 +1026,115 @@ static void testLibrary() {
     Dispatcher d2;
     auto srch3 = exec(d2, "library.search", R"({"query":"kick"})");
     CHECK(!srch3.ok && srch3.error.code == "INVALID_OPERATION", "search sin índice -> INVALID_OPERATION");
+
+    // ---- Bibliotecas persistentes (DB propia del test) ----
+    {
+        // WAV de pulsos a 120 BPM (0.5 s por pulso) y melodia en Do mayor para estimaciones.
+        auto writeTone = [&](const char* name, const std::vector<double>& freqs, double stepSec) {
+            int sr = 48000;
+            int total = static_cast<int>(sr * stepSec * freqs.size());
+            std::vector<float> samples(static_cast<size_t>(total) * 2, 0.0f);
+            for (int i = 0; i < total; ++i) {
+                double t = static_cast<double>(i) / sr;
+                size_t ni = static_cast<size_t>(t / stepSec);
+                double f = freqs[ni % freqs.size()];
+                double lt = std::fmod(t, stepSec);
+                double v = std::sin(2.0 * 3.141592653589793 * f * t) * std::exp(-lt * 6.0) * 0.7;
+                samples[static_cast<size_t>(i) * 2] = static_cast<float>(v);
+                samples[static_cast<size_t>(i) * 2 + 1] = static_cast<float>(v);
+            }
+            std::string werr2;
+            daw::audio::writeWav((g_tmp / name).string(), samples.data(), total, 2, sr, daw::audio::BitDepth::Pcm16, werr2);
+        };
+        writeTone("pulso.wav", {120.0, 120.0, 120.0, 120.0, 120.0, 120.0, 120.0, 120.0, 120.0, 120.0}, 0.5);
+        writeTone("melodia.wav", {261.63, 329.63, 392.0, 523.25, 392.0, 329.63}, 0.4);
+
+        _putenv_s("DAWAI_LIBRARY_DB", (g_tmp / "libdb.json").string().c_str());
+        Dispatcher db;
+        db.allowDir(g_tmp.string());
+        auto add = exec(db, "library.add",
+                        "{\"path\":\"" + g_tmp.string() + "\",\"name\":\"Tmp\"}");
+        CHECK(add.ok && add.result.find("added")->asInt() >= 2, "library.add registra y escanea");
+        std::string libId = add.result.find("id")->asString();
+        auto lst = exec(db, "library.list", "{}");
+        CHECK(lst.ok && lst.result.find("libraries")->asArray().size() == 1, "library.list muestra la biblioteca");
+        auto sKick = exec(db, "library.search", R"({"query":"kick"})");
+        CHECK(sKick.ok && !sKick.result.asArray().empty(), "search en DB encuentra kick");
+        std::string kickPath = sKick.result.asArray()[0].find("path")->asString();
+
+        auto metaPulse = exec(db, "library.get_metadata",
+                              "{\"path\":\"" + (g_tmp / "pulso.wav").string() + "\"}");
+        double bpmEst = metaPulse.ok && metaPulse.result.find("bpm") ? metaPulse.result.find("bpm")->asDouble() : 0;
+        CHECK(metaPulse.ok && bpmEst > 55 && bpmEst < 185 && metaPulse.result.find("bpmEstimated")->asBool(),
+              "BPM estimado presente y marcado como estimacion");
+        auto metaMel = exec(db, "library.get_metadata",
+                            "{\"path\":\"" + (g_tmp / "melodia.wav").string() + "\"}");
+        std::string keyEst = metaMel.ok && metaMel.result.find("key") ? metaMel.result.find("key")->asString() : "";
+        CHECK(metaMel.ok && !keyEst.empty() && keyEst.find("C") != std::string::npos &&
+                  metaMel.result.find("keyEstimated")->asBool(),
+              "tonalidad estimada presente (melodia en C)");
+
+        auto tg = exec(db, "library.set_tags",
+                       "{\"path\":\"" + kickPath + "\",\"tags\":[\"kick\",\"test\"]}");
+        CHECK(tg.ok, "library.set_tags ok");
+        auto fv = exec(db, "library.set_favorite",
+                       "{\"path\":\"" + kickPath + "\",\"favorite\":true}");
+        CHECK(fv.ok, "library.set_favorite ok");
+        auto byTag = exec(db, "library.search", R"({"tag":"kick"})");
+        CHECK(byTag.ok && !byTag.result.asArray().empty(), "search por etiqueta");
+        auto byFav = exec(db, "library.search", R"({"favorite":true})");
+        CHECK(byFav.ok && !byFav.result.asArray().empty(), "search solo favoritos");
+
+        auto col = exec(db, "library.create_collection", R"({"name":"Favoritos de prueba"})");
+        CHECK(col.ok, "library.create_collection ok");
+        std::string colId = col.result.find("id")->asString();
+        auto ac = exec(db, "library.add_to_collection",
+                       "{\"collectionId\":\"" + colId + "\",\"path\":\"" + kickPath + "\"}");
+        CHECK(ac.ok, "library.add_to_collection ok");
+        auto byCol = exec(db, "library.search", "{\"collectionId\":\"" + colId + "\"}");
+        CHECK(byCol.ok && byCol.result.asArray().size() == 1, "search por coleccion");
+
+        // Escaneo incremental: archivo nuevo -> added; borrado -> removed
+        fs::copy_file(g_tmp / "pulso.wav", g_tmp / "pulso2.wav", fs::copy_options::overwrite_existing);
+        auto scan1 = exec(db, "library.scan", "{}");
+        int64_t addedN = -1;
+        if (scan1.ok)
+            for (const auto& lr : scan1.result.find("libraries")->asArray())
+                if (lr.find("libraryId")->asString() == libId) addedN = lr.find("added")->asInt();
+        CHECK(addedN >= 1, "scan incremental detecta archivo nuevo");
+        fs::remove(g_tmp / "pulso2.wav");
+        auto scan2 = exec(db, "library.scan", "{}");
+        int64_t removedN = -1;
+        if (scan2.ok)
+            for (const auto& lr : scan2.result.find("libraries")->asArray())
+                if (lr.find("libraryId")->asString() == libId) removedN = lr.find("removed")->asInt();
+        CHECK(removedN >= 1, "scan incremental detecta archivo eliminado");
+
+        // Carga en sampler y en playlist
+        auto trk = exec(db, "track.create", R"({"kind":"midi","name":"Samp"})");
+        int64_t ttId = trackIdOf(trk);
+        auto ls1 = exec(db, "library.load_sample",
+                        "{\"path\":\"" + kickPath + "\",\"trackId\":" + std::to_string(ttId) + ",\"target\":\"sampler\"}");
+        CHECK(ls1.ok, "library.load_sample a sampler");
+        auto tgk = exec(db, "track.get", "{\"trackId\":" + std::to_string(ttId) + "}");
+        CHECK(tgk.ok && tgk.result.find("instrument") && !tgk.result.find("instrument")->isNull() &&
+                  tgk.result.find("instrument")->find("kind")->asString().find("dawai.sampler:") == 0,
+              "sampler asignado con la ruta del sample");
+        auto ls2 = exec(db, "library.load_sample", "{\"path\":\"" + kickPath + "\"}");
+        CHECK(ls2.ok && ls2.result.find("createdTrack")->asBool(), "load_sample en playlist crea pista de audio si falta");
+
+        // Persistencia entre instancias (mismo DB)
+        Dispatcher db2;
+        db2.allowDir(g_tmp.string());
+        auto lstPersist = exec(db2, "library.list", "{}");
+        CHECK(lstPersist.ok && lstPersist.result.find("libraries")->asArray().size() == 1,
+              "biblioteca persiste entre instancias (DB en disco)");
+
+        // Remove: quita del registro sin borrar archivos
+        auto rm = exec(db, "library.remove", "{\"libraryId\":\"" + libId + "\"}");
+        CHECK(rm.ok && fs::exists(kickPath), "library.remove no borra los archivos del usuario");
+        _putenv_s("DAWAI_LIBRARY_DB", "");
+    }
 }
 
 static void testEffects() {
@@ -2853,6 +2962,122 @@ static void testLearnTutor() {
     _putenv_s("DAWAI_LEARN_PROGRESS", "");
 }
 
+static void testAdvancedAudio() {
+    g_current = "advanced-audio";
+    Dispatcher d;
+    d.allowDir(g_tmp.string());
+    const int sr = 48000;
+    const double kPiT = 3.141592653589793;
+
+    auto writeWavStereo = [&](const char* name, const std::vector<float>& inter) {
+        int frames = static_cast<int>(inter.size() / 2);
+        std::string werr;
+        return daw::audio::writeWav((g_tmp / name).string(), inter.data(), frames, 2, sr,
+                                     daw::audio::BitDepth::Pcm16, werr);
+    };
+    auto estFreq = [&](const daw::audio::WavData& w) {
+        if (w.frames() < 100 || w.channels <= 0) return 0.0;
+        int64_t f0 = w.frames() / 4, f1 = 3 * w.frames() / 4;
+        int crossings = 0;
+        float prev = w.samples[static_cast<size_t>(f0) * w.channels];
+        for (int64_t f = f0 + 1; f < f1; ++f) {
+            float cur = w.samples[static_cast<size_t>(f) * w.channels];
+            if (prev <= 0.0f && cur > 0.0f) ++crossings;
+            prev = cur;
+        }
+        double secs = static_cast<double>(f1 - f0) / w.sampleRate;
+        return secs > 0 ? crossings / secs : 0.0;
+    };
+
+    // Seno 440 Hz, 1 s.
+    std::vector<float> sine(static_cast<size_t>(sr) * 2, 0.0f);
+    for (int i = 0; i < sr; ++i) {
+        float v = static_cast<float>(0.5 * std::sin(2.0 * kPiT * 440.0 * i / sr));
+        sine[static_cast<size_t>(i) * 2] = v;
+        sine[static_cast<size_t>(i) * 2 + 1] = v;
+    }
+    CHECK(writeWavStereo("sine440.wav", sine), "wav seno 440 generado");
+
+    // Stretch x2: misma frecuencia, doble duracion.
+    auto st2 = exec(d, "audio.process_stretch",
+                    "{\"sourcePath\":\"" + (g_tmp / "sine440.wav").string() +
+                        "\",\"outputPath\":\"" + (g_tmp / "stretch2.wav").string() +
+                        "\",\"tempoFactor\":2.0}");
+    CHECK(st2.ok, "audio.process_stretch x2 ok");
+    daw::audio::WavData wStretch;
+    std::string rerr;
+    bool rd1 = daw::audio::readWav((g_tmp / "stretch2.wav").string(), wStretch, rerr);
+    double fStretch = rd1 ? estFreq(wStretch) : 0.0;
+    CHECK(rd1 && wStretch.frames() > sr * 1.8 && wStretch.frames() < sr * 2.2 &&
+              fStretch > 400.0 && fStretch < 480.0,
+          "stretch x2 duplica duracion y conserva 440 Hz");
+
+    // Pitch +12: misma duracion aprox, 880 Hz.
+    auto stP = exec(d, "audio.process_stretch",
+                    "{\"sourcePath\":\"" + (g_tmp / "sine440.wav").string() +
+                        "\",\"outputPath\":\"" + (g_tmp / "pitch12.wav").string() +
+                        "\",\"pitchSemitones\":12}");
+    CHECK(stP.ok, "audio.process_stretch pitch +12 ok");
+    daw::audio::WavData wPitch;
+    bool rd2 = daw::audio::readWav((g_tmp / "pitch12.wav").string(), wPitch, rerr);
+    double fPitch = rd2 ? estFreq(wPitch) : 0.0;
+    CHECK(rd2 && wPitch.frames() > sr * 0.8 && wPitch.frames() < sr * 1.25 &&
+              fPitch > 790.0 && fPitch < 970.0,
+          "pitch +12 lleva 440 Hz a ~880 Hz sin cambiar duracion");
+
+    // Estereo: antifase -> correlacion ~ -1.
+    std::vector<float> anti(static_cast<size_t>(sr) * 2, 0.0f);
+    for (int i = 0; i < sr; ++i) {
+        float v = static_cast<float>(0.5 * std::sin(2.0 * kPiT * 330.0 * i / sr));
+        anti[static_cast<size_t>(i) * 2] = v;
+        anti[static_cast<size_t>(i) * 2 + 1] = -v;
+    }
+    CHECK(writeWavStereo("antiphase.wav", anti), "wav antifase generado");
+    auto sa = exec(d, "analysis.stereo", "{\"path\":\"" + (g_tmp / "antiphase.wav").string() + "\"}");
+    CHECK(sa.ok && sa.result.find("correlation") &&
+              sa.result.find("correlation")->asDouble() < -0.8,
+          "analysis.stereo detecta antifase (correlacion < -0.8)");
+
+    // Transitorios: 4 rafagas en 2.2 s.
+    std::vector<float> bursts(static_cast<size_t>(sr * 2.2) * 2, 0.0f);
+    for (double bt : {0.3, 0.8, 1.3, 1.8}) {
+        int start = static_cast<int>(bt * sr);
+        for (int i = 0; i < sr / 10 && start + i < sr * 2.2; ++i) {
+            double lt = static_cast<double>(i) / sr;
+            float v = static_cast<float>(0.8 * std::sin(2.0 * kPiT * 220.0 * lt) * std::exp(-lt * 12.0));
+            bursts[static_cast<size_t>(start + i) * 2] = v;
+            bursts[static_cast<size_t>(start + i) * 2 + 1] = v;
+        }
+    }
+    CHECK(writeWavStereo("bursts.wav", bursts), "wav de rafagas generado");
+    auto trRes = exec(d, "analysis.transients", "{\"path\":\"" + (g_tmp / "bursts.wav").string() + "\"}");
+    CHECK(trRes.ok && trRes.result.find("count") && trRes.result.find("count")->asInt() >= 3,
+          "analysis.transients detecta >=3 de 4 rafagas");
+
+    // Mastering: LUFS objetivo y techo true-peak.
+    Dispatcher md;
+    md.allowDir(g_tmp.string());
+    auto trk = exec(md, "track.create", R"({"kind":"midi","name":"M"})");
+    int64_t mtid = trackIdOf(trk);
+    auto clip = exec(md, "midi.create_clip",
+                     "{\"trackId\":" + std::to_string(mtid) + ",\"lengthTicks\":3840}");
+    int64_t mcid = clipIdOf(clip);
+    for (int i = 0; i < 4; ++i)
+        exec(md, "midi.add_note",
+             "{\"trackId\":" + std::to_string(mtid) + ",\"clipId\":" + std::to_string(mcid) +
+                 ",\"pitch\":" + std::to_string(60 + i * 2) + ",\"startTick\":" +
+                 std::to_string(i * 960) + ",\"lengthTicks\":900,\"velocity\":90}");
+    auto mast = exec(md, "render.master",
+                     "{\"outputPath\":\"" + (g_tmp / "mastered.wav").string() +
+                         "\",\"targetLufs\":-24,\"ceilingDbTp\":-1}");
+    CHECK(mast.ok, "render.master ok");
+    double lufsAfter = mast.ok && mast.result.find("lufsAfter") ? mast.result.find("lufsAfter")->asDouble() : 0.0;
+    double tpAfter = mast.ok && mast.result.find("truePeakAfterDbTp") ? mast.result.find("truePeakAfterDbTp")->asDouble() : 99.0;
+    CHECK(mast.ok && std::fabs(lufsAfter - (-24.0)) <= 2.0, "mastering deja LUFS cerca del objetivo (-24 +-2)");
+    CHECK(mast.ok && tpAfter <= -0.5, "mastering respeta el techo true-peak (-1 dBTP)");
+    CHECK(fs::exists(g_tmp / "mastered.wav"), "render.master escribe el WAV masterizado");
+}
+
 // Registro de suites (Fase de optimizacion): niveles smoke < integration < full.
 // Sin argumentos se ejecuta FULL (compatibilidad total con el comportamiento previo).
 struct SuiteCase {
@@ -2895,6 +3120,7 @@ static const SuiteCase kSuites[] = {
     {"native-instruments", "integration", "audio,render,commands", testNativeInstruments},
     {"native-effects", "integration", "audio-effects,render,audio", testNativeEffects},
     {"composition", "integration", "core,commands,audio", testComposition},
+    {"advanced-audio", "integration", "audio,analysis,render,commands", testAdvancedAudio},
 };
 
 static int levelRank(const std::string& lvl) {

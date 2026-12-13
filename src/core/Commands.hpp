@@ -158,6 +158,11 @@ private:
     json::Value lastPluginScan_ = json::Value::null();
     bool hasLibrary_ = false;
     json::Value lastLibrary_ = json::Value::null();
+    json::Value libraryDb_ = json::Value::null();
+    bool libraryDbLoaded_ = false;
+    std::string libraryDbPath();
+    void loadLibraryDb();
+    void saveLibraryDb();
     // Jobs de larga duración (Fase 4 B2)
     struct Job {
         int64_t id = 0;

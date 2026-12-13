@@ -108,4 +108,76 @@ WavAnalysis analyzeWav(const std::string& path, const std::atomic<bool>* cancelR
     return r;
 }
 
+StereoAnalysis analyzeStereo(const std::string& path) {
+    StereoAnalysis r;
+    WavData w;
+    std::string err;
+    if (!readWav(path, w, err)) { r.error = err; return r; }
+    if (w.channels < 2 || w.frames() == 0) { r.error = "se requiere audio estereo"; return r; }
+    double sumL = 0, sumR = 0, sumLL = 0, sumRR = 0, sumLR = 0, eMid = 0, eSide = 0;
+    int64_t n = w.frames();
+    for (int64_t i = 0; i < n; ++i) {
+        double l = w.samples[static_cast<size_t>(i) * 2];
+        double rr = w.samples[static_cast<size_t>(i) * 2 + 1];
+        sumL += l; sumR += rr;
+        sumLL += l * l; sumRR += rr * rr; sumLR += l * rr;
+        double mid = (l + rr) * 0.5, side = (l - rr) * 0.5;
+        eMid += mid * mid;
+        eSide += side * side;
+    }
+    double meanL = sumL / static_cast<double>(n), meanR = sumR / static_cast<double>(n);
+    double cov = sumLR / static_cast<double>(n) - meanL * meanR;
+    double varL = sumLL / static_cast<double>(n) - meanL * meanL;
+    double varR = sumRR / static_cast<double>(n) - meanR * meanR;
+    double denom = std::sqrt(std::max(0.0, varL) * std::max(0.0, varR));
+    r.correlation = denom > 1e-12 ? cov / denom : 0.0;
+    r.midEnergyDb = eMid > 0 ? 10.0 * std::log10(eMid / static_cast<double>(n)) : -120.0;
+    r.sideEnergyDb = eSide > 0 ? 10.0 * std::log10(eSide / static_cast<double>(n)) : -120.0;
+    r.widthRatio = eMid > 0 ? eSide / eMid : 0.0;
+    r.frames = n;
+    r.ok = true;
+    return r;
+}
+
+std::vector<double> detectTransients(const WavData& w, double thresholdRatio) {
+    std::vector<double> times;
+    if (w.sampleRate <= 0 || w.frames() < 1024) return times;
+    const int win = 1024, hop = 256;
+    int64_t frames = w.frames();
+    std::vector<double> nov;
+    std::vector<double> energies;
+    double prevE = 0;
+    for (int64_t start = 0; start + win <= frames; start += hop) {
+        double e = 0;
+        for (int i = 0; i < win; ++i) {
+            double acc = 0;
+            for (int c = 0; c < w.channels; ++c)
+                acc += w.samples[static_cast<size_t>(start + i) * static_cast<size_t>(w.channels) + static_cast<size_t>(c)];
+            double m = acc / std::max(1, w.channels);
+            e += m * m;
+        }
+        e /= win;
+        energies.push_back(e);
+        nov.push_back(std::max(0.0, e - prevE));
+        prevE = e;
+    }
+    if (nov.empty()) return times;
+    double mean = 0;
+    for (double v : nov) mean += v;
+    mean /= static_cast<double>(nov.size());
+    double thr = std::max(1e-12, mean * thresholdRatio);
+    int64_t minGap = w.sampleRate / 50; // 20 ms
+    double lastTime = -1.0;
+    for (size_t i = 1; i + 1 < nov.size(); ++i) {
+        if (nov[i] > thr && nov[i] >= nov[i - 1] && nov[i] >= nov[i + 1]) {
+            double t = (static_cast<double>(i) * hop + win / 2.0) / w.sampleRate;
+            if (t - lastTime >= static_cast<double>(minGap) / w.sampleRate) {
+                times.push_back(t);
+                lastTime = t;
+            }
+        }
+    }
+    return times;
+}
+
 } // namespace daw::audio

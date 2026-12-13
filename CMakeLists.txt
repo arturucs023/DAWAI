@@ -18,6 +18,8 @@ add_library(dawlib STATIC
     src/audio/Analysis.cpp
     src/audio/Effects.cpp
     src/audio/NativeInstruments.cpp
+    src/audio/TimeStretch.cpp
+    src/audio/AudioFile.cpp
     src/audio/Pdc.cpp
     src/audio/Loudness.cpp
     src/audio/Mp3.cpp
