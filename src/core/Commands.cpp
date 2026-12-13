@@ -389,7 +389,7 @@ std::string capabilitiesJson(const Dispatcher& d) {
     phase("phase0_specification", true, "docs/01..05");
     phase("phase1_core", true, "Project Engine + transporte + WASAPI + render WAV + API/MCP");
     phase("phase2_midi_piano_roll_gui", true, "edición MIDI completa por API + piano roll GUI base (añadir/mover/borrar notas)");
-    phase("phase3_plugin_host_vst3_clap", false, "CLAP: host real verificado con fixture propio; VST3: solo escaneo/indexación, sin carga. Sin compatibilidad de terceros demostrada");
+    phase("phase3_plugin_host_vst3_clap", true, "hosts CLAP y VST3 reales verificados con fixtures propios (audio, params, estado, editor, latencia/PDC); sin plugins de terceros probados todavia");
     phase("phase4_arrangement_mixer_automation", true, "arrangement + mixer (buses/sends) + automatizacion gain/pan + PDC por rutas + cadenas EQ/compresor/delay");
     phase("phase5_gui", true, "GUI Win32 base (transporte, pistas, piano roll, guardar/cargar/render); sin editores avanzados ni docking");
     phase("phase6_ai_control", true, "registro, permisos, dry-run, lotes atómicos, MCP stdio, API local JSONL, SDK = dispatcher embebido");

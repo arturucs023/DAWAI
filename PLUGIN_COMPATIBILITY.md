@@ -4,9 +4,9 @@
 
 | Formato | Hoy | Evidencia |
 |---|---|---|
-| CLAP 1.2.11 (headers MIT vendorizados) | Host funcional contra **fixture propio** | scan instancia y lista params; render con gain 0/0.2/1.0 cambia el audio en proporción; params persisten en el proyecto |
-| VST3 | **Solo indexación de archivos** (`loadable:false`) | `plugin.scan` |
-| VST2 | No | — |
+| CLAP 1.2.11 (headers MIT vendorizados) | Host como instrumento **y** como efecto en cadena, contra **fixture propio** | scan instancia y lista params; gain 0/0.2/1.0 cambia el audio; params persisten |
+| VST3 (SDK 3.8 MIT vendorizado) | **Host real**: carga, audio, parámetros, estado IBStream, editor nativo, latencia a PDC — contra **fixture propio** | scan por clases; impulso retardado exactamente 256 muestras; estado restaurado (gain 0.3); editor abierto/cerrado por comando |
+| VST2 | No (sin SDK legal) | — |
 | Nexus 2 | No probado: no está instalado en esta máquina | Ver §3 |
 
 En esta máquina no hay ningún plugin de terceros instalado

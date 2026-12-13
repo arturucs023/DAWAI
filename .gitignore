@@ -4,6 +4,7 @@
 /build/*
 !/build/verify_subprocess.py
 !/build/debug_stem.py
+!/build/verify_editor.py
 /build-cmake/
 cmake-build-*/
 out/
