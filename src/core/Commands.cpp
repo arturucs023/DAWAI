@@ -2020,7 +2020,10 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 if (off != 0 && rem == off) continue; // ya balanceada con este %
                 if (rem != 0) continue;               // fuera de rejilla: no tocar
                 int64_t idx = n.startTick / grid;
-                if (idx % 2 != 0) { n.startTick += off; ++swung; }
+                if (idx % 2 != 0 && n.startTick + off + n.lengthTicks <= c->lengthTicks) {
+                    n.startTick += off;
+                    ++swung;
+                }
             }
             for (const auto& n : c->notes)
                 if (auto v = validate(n, c->lengthTicks)) return errOut(*v);
