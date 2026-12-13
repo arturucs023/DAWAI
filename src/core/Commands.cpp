@@ -17,6 +17,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <set>
 
 namespace daw::core {
@@ -582,6 +583,41 @@ std::vector<CommandSpec> buildSpecs() {
         S("midi.swing_notes", "Aplica swing: retrasa las notas en pasos impares de la rejilla.", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
            P{"gridTicks", "integer", true, ">0"}, P{"swingPercent", "integer", true, "0..75"}}),
+        S("midi.generate_chords", "Genera acordes de una progresion (simbolos: C, Am, F, G7...).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"progression", "array", true, "simbolos de acorde"}, P{"startTick", "integer", false, "defecto 0"},
+           P{"ticksPerChord", "integer", false, "defecto 3840"}, P{"rootPitch", "integer", false, "defecto 48 (C)"},
+           P{"velocity", "integer", false, "defecto 90"}, P{"durationPercent", "integer", false, "defecto 90"}}),
+        S("midi.generate_melody", "Genera una melodia aleatoria acotada a una tonalidad (semilla fija = reproducible).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"key", "string", false, "defecto C"}, P{"scale", "string", false, "major|minor|pentatonic"},
+           P{"seed", "integer", false, "defecto 1"}, P{"bars", "integer", false, "defecto 2"},
+           P{"stepTicks", "integer", false, "defecto 480"}, P{"densityPercent", "integer", false, "defecto 70"},
+           P{"lowPitch", "integer", false, "defecto 60"}, P{"highPitch", "integer", false, "defecto 84"},
+           P{"startTick", "integer", false, "defecto 0"}, P{"velocity", "integer", false, "defecto 100"}}),
+        S("midi.generate_bass", "Genera un patron de bajo (root|octave|fifth|walk).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"rootPitch", "integer", false, "defecto 41"}, P{"pattern", "string", false, "defecto octave"},
+           P{"bars", "integer", false, "defecto 2"}, P{"stepTicks", "integer", false, "defecto 480"},
+           P{"velocity", "integer", false, "defecto 100"}, P{"startTick", "integer", false, "defecto 0"}}),
+        S("midi.generate_drums", "Genera un patron de bateria GM (four-floor|basic|halftime).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"pattern", "string", false, "defecto basic"}, P{"bars", "integer", false, "defecto 2"},
+           P{"velocity", "integer", false, "defecto 100"}, P{"startTick", "integer", false, "defecto 0"}}),
+        S("midi.arpeggiate", "Arpegia acordes (pitches dados o el primer acorde del clip).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"pitches", "array", false, "defecto: primer acorde del clip"}, P{"gridTicks", "integer", false, "defecto 240"},
+           P{"bars", "integer", false, "defecto 1"}, P{"pattern", "string", false, "up|down|updown"},
+           P{"octaves", "integer", false, "defecto 1"}, P{"startTick", "integer", false, "defecto 0"},
+           P{"velocity", "integer", false, "defecto 90"}}),
+        S("midi.humanize", "Humaniza inicios y velocidades (semilla fija).", "edit", false, true,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""},
+           P{"timingTicks", "integer", false, "defecto 20"}, P{"velocityAmount", "integer", false, "defecto 15"},
+           P{"seed", "integer", false, "defecto 1"}}),
+        S("midi.detect_key", "Detecta tonalidad probable del clip (histograma de clases).", "read", false, false,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}}),
+        S("midi.detect_chords", "Detecta acordes por grupos de inicio simultaneo.", "read", false, false,
+          {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}}),
         S("clip.list", "Lista clips (MIDI y audio) de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
         S("clip.set_fades", "Fades de entrada/salida de un clip de audio (ticks).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"clipId", "integer", true, ""}, P{"kind", "string", true, "audio"},
@@ -2016,6 +2052,343 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                        p.groups.end());
         Value j = Value::object();
         j.set("deletedGroupId", Value::integer(gid));
+        return okOut(std::move(j));
+    }
+    if (name == "midi.generate_chords" || name == "midi.generate_melody" || name == "midi.generate_bass" ||
+        name == "midi.generate_drums" || name == "midi.arpeggiate" || name == "midi.humanize" ||
+        name == "midi.detect_key" || name == "midi.detect_chords") {
+        int64_t tid = 0, cid = 0;
+        if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+        if (auto e = reqInt(params, "clipId", cid, *spec)) return errOut(*e);
+        Track* t = nullptr;
+        if (auto o = needTrack(tid, t)) return *o;
+        MidiClip* c = p.findMidiClip(*t, cid);
+        if (!c) return errOut("NOT_FOUND", "clip MIDI no encontrado", "clipId");
+        auto rootPcOf = [](const std::string& s, int& pc) -> bool {
+            if (s.empty()) return false;
+            static const int base[7] = {0, 2, 4, 5, 7, 9, 11}; // C D E F G A B
+            char L = s[0];
+            int idx = (L >= 'A' && L <= 'G') ? (L - 'A') : -1;
+            if (idx < 0) return false;
+            // A=9,B=11,C=0,D=2,E=4,F=5,G=7
+            static const int byLetter[7] = {9, 11, 0, 2, 4, 5, 7};
+            pc = byLetter[idx];
+            if (s.size() > 1 && s[1] == '#') pc += 1;
+            else if (s.size() > 1 && s[1] == 'b') pc -= 1;
+            pc = ((pc % 12) + 12) % 12;
+            (void)base;
+            return true;
+        };
+        auto chordIntervals = [](const std::string& quality) -> std::vector<int> {
+            if (quality.empty() || quality == "maj") return {0, 4, 7};
+            if (quality == "m") return {0, 3, 7};
+            if (quality == "dim") return {0, 3, 6};
+            if (quality == "aug") return {0, 4, 8};
+            if (quality == "7") return {0, 4, 7, 10};
+            if (quality == "maj7") return {0, 4, 7, 11};
+            if (quality == "m7") return {0, 3, 7, 10};
+            if (quality == "m7b5") return {0, 3, 6, 10};
+            if (quality == "sus4") return {0, 5, 7};
+            if (quality == "sus2") return {0, 2, 7};
+            return {};
+        };
+        auto chordNameOf = [&](const std::vector<int>& pitches) -> std::string {
+            bool present[12] = {};
+            for (int pp : pitches) present[((pp % 12) + 12) % 12] = true;
+            int distinct = 0;
+            for (bool b : present) if (b) ++distinct;
+            if (distinct < 3 || distinct > 4) return "";
+            struct Q2 { const char* suffix; std::vector<int> iv; };
+            static const Q2 quals[] = {{"", {0, 4, 7}}, {"m", {0, 3, 7}}, {"dim", {0, 3, 6}},
+                                       {"aug", {0, 4, 8}}, {"maj7", {0, 4, 7, 11}}, {"m7", {0, 3, 7, 10}},
+                                       {"m7b5", {0, 3, 6, 10}}, {"7", {0, 4, 7, 10}}};
+            static const char* rn[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+            for (int root = 0; root < 12; ++root) {
+                if (!present[root]) continue;
+                for (const auto& q : quals) {
+                    if (static_cast<int>(q.iv.size()) != distinct) continue;
+                    bool ok = true;
+                    for (int iv : q.iv)
+                        if (!present[((root + iv) % 12 + 12) % 12]) ok = false;
+                    if (ok) return std::string(rn[root]) + q.suffix;
+                }
+            }
+            return "";
+        };
+        if (name == "midi.detect_chords") {
+            std::map<int64_t, std::vector<int>> byStart;
+            for (const auto& n : c->notes) byStart[n.startTick].push_back(n.pitch);
+            Value arr = Value::array();
+            for (const auto& kv : byStart) {
+                if (kv.second.size() < 3) continue;
+                Value j = Value::object();
+                j.set("tick", Value::integer(kv.first));
+                std::string nm = chordNameOf(kv.second);
+                j.set("chord", Value::str(nm.empty() ? std::string("?") : nm));
+                Value ps = Value::array();
+                for (int pp : kv.second) ps.push(Value::integer(pp));
+                j.set("pitches", std::move(ps));
+                arr.push(std::move(j));
+            }
+            return okOut(arr);
+        }
+        if (name == "midi.detect_key") {
+            double hist[12] = {};
+            double total = 0;
+            for (const auto& n : c->notes) {
+                hist[((n.pitch % 12) + 12) % 12] += static_cast<double>(n.lengthTicks);
+                total += static_cast<double>(n.lengthTicks);
+            }
+            if (total <= 0) return errOut("CONFLICT", "el clip no tiene notas", "clipId");
+            static const int maj[7] = {0, 2, 4, 5, 7, 9, 11};
+            static const int minv[7] = {0, 2, 3, 5, 7, 8, 10};
+            static const char* rn[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+            double bestScore = -1e30;
+            int bestRoot = 0;
+            bool bestMinor = false;
+            double bestIn = 0;
+            for (int root = 0; root < 12; ++root) {
+                for (int mode = 0; mode < 2; ++mode) {
+                    const int* scale = mode == 0 ? maj : minv;
+                    double in = 0;
+                    for (int si = 0; si < 7; ++si) in += hist[((root + scale[si]) % 12 + 12) % 12];
+                    double score = in - 0.5 * (total - in);
+                    if (score > bestScore) { bestScore = score; bestRoot = root; bestMinor = mode == 1; bestIn = in; }
+                }
+            }
+            Value j = Value::object();
+            j.set("key", Value::str(rn[bestRoot]));
+            j.set("scale", Value::str(bestMinor ? "minor" : "major"));
+            j.set("confidence", Value::number(bestIn / total));
+            return okOut(std::move(j));
+        }
+        if (name == "midi.humanize") {
+            int64_t timing = 20, velAmt = 15, seed = 1;
+            if (auto e = optInt(params, "timingTicks", timing)) return errOut(*e);
+            if (auto e = optInt(params, "velocityAmount", velAmt)) return errOut(*e);
+            if (auto e = optInt(params, "seed", seed)) return errOut(*e);
+            if (timing < 0 || velAmt < 0) return errOut("VALIDATION_OUT_OF_RANGE", "timing/velocidad negativos", "timingTicks");
+            std::mt19937 rng(static_cast<uint32_t>(seed));
+            std::uniform_int_distribution<int64_t> dtDist(-timing, timing);
+            std::uniform_int_distribution<int64_t> dvDist(-velAmt, velAmt);
+            std::vector<MidiNote> copies = c->notes;
+            for (auto& n : copies) {
+                int64_t ns = n.startTick + dtDist(rng);
+                ns = std::max<int64_t>(0, std::min(ns, std::max<int64_t>(0, c->lengthTicks - n.lengthTicks)));
+                n.startTick = ns;
+                n.velocity = static_cast<int>(std::max<int64_t>(1, std::min<int64_t>(127, n.velocity + dvDist(rng))));
+            }
+            for (const auto& n : copies)
+                if (auto v = validate(n, c->lengthTicks)) return errOut(*v);
+            c->notes = std::move(copies);
+            Value j = Value::object();
+            j.set("id", Value::integer(c->id));
+            j.set("noteCount", Value::integer(static_cast<int64_t>(c->notes.size())));
+            return okOut(std::move(j));
+        }
+        // Generacion: acumular en temporal y validar antes de insertar.
+        std::vector<MidiNote> fresh;
+        int skipped = 0;
+        auto pushNote = [&](int pitch, int64_t start, int64_t len, int vel) {
+            if (pitch < 0 || pitch > 127 || start < 0 || len <= 0 || start + len > c->lengthTicks) {
+                ++skipped;
+                return;
+            }
+            MidiNote n;
+            n.pitch = pitch;
+            n.startTick = start;
+            n.lengthTicks = len;
+            n.velocity = std::max(1, std::min(127, vel));
+            fresh.push_back(n);
+        };
+        int64_t barTicks = 960LL * std::max(1, p.timeSigNumerator) * 4 / std::max(1, p.timeSigDenominator);
+        if (name == "midi.generate_chords") {
+            const Value* prog = params.find("progression");
+            if (!prog || !prog->isArray() || prog->asArray().empty())
+                return errOut("VALIDATION_MISSING_FIELD", "progression (array no vacio) requerida", "progression");
+            int64_t startTick = 0, perChord = barTicks, rootPitch = 48, velocity = 90, durPct = 90;
+            optInt(params, "startTick", startTick);
+            optInt(params, "ticksPerChord", perChord);
+            optInt(params, "rootPitch", rootPitch);
+            optInt(params, "velocity", velocity);
+            optInt(params, "durationPercent", durPct);
+            if (perChord <= 0) return errOut("VALIDATION_OUT_OF_RANGE", "ticksPerChord debe ser >0", "ticksPerChord");
+            int64_t idx = 0;
+            for (const auto& sv : prog->asArray()) {
+                if (!sv.isString()) return errOut("VALIDATION_INVALID_TYPE", "progression debe contener textos", "progression");
+                std::string sym = sv.asString();
+                int pc = 0;
+                if (sym.empty() || !rootPcOf(sym, pc))
+                    return errOut("VALIDATION_OUT_OF_RANGE", "simbolo de acorde invalido: " + sym, "progression");
+                size_t rootLen = 1 + (sym.size() > 1 && (sym[1] == '#' || sym[1] == 'b') ? 1 : 0);
+                auto ivs = chordIntervals(sym.substr(rootLen));
+                if (ivs.empty()) return errOut("VALIDATION_OUT_OF_RANGE", "calidad de acorde no soportada: " + sym, "progression");
+                int rootBase = static_cast<int>(rootPitch) + ((pc - (static_cast<int>(rootPitch) % 12) + 12) % 12);
+                if (static_cast<int>(rootPitch) % 12 > pc) rootBase -= 12;
+                int64_t len = std::max<int64_t>(60, perChord * durPct / 100);
+                for (int iv : ivs) pushNote(rootBase + iv, startTick + idx * perChord, len, static_cast<int>(velocity));
+                ++idx;
+            }
+        } else if (name == "midi.generate_melody") {
+            std::string keyName = "C", scaleName = "major";
+            optStr(params, "key", keyName);
+            optStr(params, "scale", scaleName);
+            int rootPc = 0;
+            if (!rootPcOf(keyName, rootPc)) return errOut("VALIDATION_OUT_OF_RANGE", "key invalida: " + keyName, "key");
+            std::vector<int> scaleIv;
+            if (scaleName == "major") scaleIv = {0, 2, 4, 5, 7, 9, 11};
+            else if (scaleName == "minor") scaleIv = {0, 2, 3, 5, 7, 8, 10};
+            else if (scaleName == "pentatonic") scaleIv = {0, 2, 4, 7, 9};
+            else return errOut("VALIDATION_OUT_OF_RANGE", "scale debe ser major|minor|pentatonic", "scale");
+            int64_t seed = 1, bars = 2, stepTicks = 480, density = 70, lowP = 60, highP = 84, startTick = 0, velocity = 100;
+            optInt(params, "seed", seed);
+            optInt(params, "bars", bars);
+            optInt(params, "stepTicks", stepTicks);
+            optInt(params, "densityPercent", density);
+            optInt(params, "lowPitch", lowP);
+            optInt(params, "highPitch", highP);
+            optInt(params, "startTick", startTick);
+            optInt(params, "velocity", velocity);
+            if (bars < 1 || stepTicks <= 0 || lowP > highP)
+                return errOut("VALIDATION_OUT_OF_RANGE", "parametros de melodia invalidos", "bars");
+            std::vector<int> options;
+            for (int64_t pp = lowP; pp <= highP; ++pp) {
+                int pc = static_cast<int>(((pp % 12) + 12) % 12);
+                for (int iv : scaleIv)
+                    if (((rootPc + iv) % 12) == pc) { options.push_back(static_cast<int>(pp)); break; }
+            }
+            if (options.empty()) return errOut("CONFLICT", "ninguna nota de la escala en el rango", "lowPitch");
+            std::mt19937 rng(static_cast<uint32_t>(seed));
+            std::uniform_int_distribution<int> stepDist(-2, 2);
+            std::uniform_int_distribution<int> pctDist(0, 99);
+            std::uniform_int_distribution<int> velDist(-10, 10);
+            int cur = static_cast<int>(options.size() / 2);
+            int64_t totalSteps = bars * barTicks / stepTicks;
+            for (int64_t si = 0; si < totalSteps; ++si) {
+                cur += stepDist(rng);
+                if (cur < 0) cur = 0;
+                if (cur >= static_cast<int>(options.size())) cur = static_cast<int>(options.size()) - 1;
+                if (pctDist(rng) >= density) continue;
+                pushNote(options[static_cast<size_t>(cur)], startTick + si * stepTicks,
+                         std::max<int64_t>(60, stepTicks * 9 / 10),
+                         static_cast<int>(velocity) + velDist(rng));
+            }
+        } else if (name == "midi.generate_bass") {
+            int64_t rootPitch = 41, bars = 2, stepTicks = 480, velocity = 100, startTick = 0;
+            std::string pattern = "octave";
+            optInt(params, "rootPitch", rootPitch);
+            optStr(params, "pattern", pattern);
+            optInt(params, "bars", bars);
+            optInt(params, "stepTicks", stepTicks);
+            optInt(params, "velocity", velocity);
+            optInt(params, "startTick", startTick);
+            if (bars < 1 || stepTicks <= 0) return errOut("VALIDATION_OUT_OF_RANGE", "parametros de bajo invalidos", "bars");
+            static const int kWalk[8] = {0, 3, 5, 7, 5, 3, 0, 2};
+            static const int kFifth[8] = {0, 0, 7, 0, 0, 0, 7, 10};
+            int64_t stepsPerBar = std::max<int64_t>(1, barTicks / stepTicks);
+            for (int64_t b = 0; b < bars; ++b) {
+                for (int64_t si = 0; si < stepsPerBar; ++si) {
+                    int64_t i = si % 8;
+                    int off = 0;
+                    if (pattern == "root") off = 0;
+                    else if (pattern == "octave") off = (si % 2) ? 12 : 0;
+                    else if (pattern == "fifth") off = kFifth[i];
+                    else if (pattern == "walk") off = kWalk[i];
+                    else return errOut("VALIDATION_OUT_OF_RANGE", "pattern debe ser root|octave|fifth|walk", "pattern");
+                    pushNote(static_cast<int>(rootPitch) + off, startTick + b * barTicks + si * stepTicks,
+                             std::max<int64_t>(60, stepTicks * 9 / 10), static_cast<int>(velocity));
+                }
+            }
+        } else if (name == "midi.generate_drums") {
+            std::string pattern = "basic";
+            optStr(params, "pattern", pattern);
+            int64_t bars = 2, velocity = 100, startTick = 0;
+            optInt(params, "bars", bars);
+            optInt(params, "velocity", velocity);
+            optInt(params, "startTick", startTick);
+            if (bars < 1) return errOut("VALIDATION_OUT_OF_RANGE", "bars invalido", "bars");
+            int64_t beat = barTicks / 4;
+            for (int64_t b = 0; b < bars; ++b) {
+                int64_t base = startTick + b * barTicks;
+                auto hit = [&](int pitch, int64_t off, int64_t len, int vel) {
+                    pushNote(pitch, base + off, len, vel);
+                };
+                int velI = static_cast<int>(velocity);
+                if (pattern == "four-floor") {
+                    for (int k = 0; k < 4; ++k) hit(36, k * beat, beat / 2, velI);
+                    for (int k = 0; k < 4; ++k) hit(42, k * beat + beat / 2, 120, velI * 2 / 3);
+                    hit(38, beat, 240, velI); hit(38, 3 * beat, 240, velI);
+                } else if (pattern == "basic") {
+                    hit(36, 0, 240, velI); hit(36, 2 * beat, 240, velI);
+                    hit(38, beat, 240, velI); hit(38, 3 * beat, 240, velI);
+                    for (int64_t s2 = 0; s2 < barTicks; s2 += beat / 2) hit(42, s2, 120, velI * 2 / 3);
+                } else if (pattern == "halftime") {
+                    hit(36, 0, 240, velI);
+                    hit(38, 2 * beat, 300, velI);
+                    for (int64_t s2 = 0; s2 < barTicks; s2 += beat / 2) hit(42, s2, 120, velI * 2 / 3);
+                } else {
+                    return errOut("VALIDATION_OUT_OF_RANGE", "pattern debe ser four-floor|basic|halftime", "pattern");
+                }
+            }
+        } else if (name == "midi.arpeggiate") {
+            std::vector<int> src;
+            if (const Value* pv = params.find("pitches")) {
+                if (!pv->isArray()) return errOut("VALIDATION_INVALID_TYPE", "pitches debe ser array", "pitches");
+                for (const auto& v : pv->asArray()) src.push_back(static_cast<int>(v.asInt()));
+            }
+            if (src.empty()) {
+                int64_t firstTick = -1;
+                for (const auto& n : c->notes)
+                    if (firstTick < 0 || n.startTick < firstTick) firstTick = n.startTick;
+                if (firstTick >= 0)
+                    for (const auto& n : c->notes)
+                        if (n.startTick == firstTick) src.push_back(n.pitch);
+                std::sort(src.begin(), src.end());
+                src.erase(std::unique(src.begin(), src.end()), src.end());
+            }
+            if (src.empty()) return errOut("CONFLICT", "sin pitches ni notas fuente en el clip", "pitches");
+            int64_t grid = 240, bars = 1, octaves = 1, startTick = 0, velocity = 90;
+            std::string pattern = "up";
+            optInt(params, "gridTicks", grid);
+            optInt(params, "bars", bars);
+            optInt(params, "octaves", octaves);
+            optStr(params, "pattern", pattern);
+            optInt(params, "startTick", startTick);
+            optInt(params, "velocity", velocity);
+            if (grid <= 0 || bars < 1 || octaves < 1 || octaves > 4)
+                return errOut("VALIDATION_OUT_OF_RANGE", "parametros de arpegio invalidos", "gridTicks");
+            std::vector<int> seq;
+            for (int64_t o = 0; o < octaves; ++o)
+                for (int pp : src) seq.push_back(pp + static_cast<int>(o * 12));
+            if (pattern == "down") std::reverse(seq.begin(), seq.end());
+            else if (pattern != "up" && pattern != "updown")
+                return errOut("VALIDATION_OUT_OF_RANGE", "pattern debe ser up|down|updown", "pattern");
+            int64_t total = bars * barTicks / grid;
+            for (int64_t si = 0; si < total; ++si) {
+                int64_t idx = si;
+                if (pattern == "updown" && seq.size() > 1) {
+                    int64_t period = 2 * static_cast<int64_t>(seq.size()) - 2;
+                    int64_t m = si % period;
+                    idx = m < static_cast<int64_t>(seq.size()) ? m : period - m;
+                } else {
+                    idx = si % static_cast<int64_t>(seq.size());
+                }
+                pushNote(seq[static_cast<size_t>(idx)], startTick + si * grid,
+                         std::max<int64_t>(60, grid * 9 / 10), static_cast<int>(velocity));
+            }
+        }
+        int added = 0;
+        for (auto& fn : fresh) {
+            fn.id = p.allocId();
+            if (auto v = validate(fn, c->lengthTicks)) { ++skipped; continue; }
+            c->notes.push_back(fn);
+            ++added;
+        }
+        Value j = Value::object();
+        j.set("id", Value::integer(c->id));
+        j.set("added", Value::integer(added));
+        j.set("skipped", Value::integer(skipped));
+        j.set("noteCount", Value::integer(static_cast<int64_t>(c->notes.size())));
         return okOut(std::move(j));
     }
     if (name == "midi.quantize" || name == "midi.transpose" || name == "midi.scale_velocity" ||

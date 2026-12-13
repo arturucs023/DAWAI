@@ -2262,6 +2262,152 @@ static void testPluginStateCommands() {
           "plugin.presets responde (vacia en este fixture, sin inventar)");
 }
 
+static void testComposition() {
+    g_current = "composition";
+    auto freshClip = [&](Dispatcher& d, int64_t len) {
+        auto tr = exec(d, "track.create", R"({"kind":"midi","name":"Comp"})");
+        int64_t tid = trackIdOf(tr);
+        auto cl = exec(d, "midi.create_clip", "{\"trackId\":" + std::to_string(tid) +
+                                                ",\"lengthTicks\":" + std::to_string(len) + "}");
+        return std::pair<int64_t, int64_t>{tid, clipIdOf(cl)};
+    };
+    auto getNotes = [&](Dispatcher& d, int64_t tid, int64_t cid) {
+        auto gc = exec(d, "midi.get_clip",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+        return gc.result.find("notes")->asArray();
+    };
+
+    // Acordes: progresion C Am F G
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto [tid, cid] = freshClip(d, 7680);
+        auto gen = exec(d, "midi.generate_chords",
+                        "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                            ",\"progression\":[\"C\",\"Am\",\"F\",\"G\"],\"ticksPerChord\":960,\"rootPitch\":48}");
+        CHECK(gen.ok && gen.result.find("added")->asInt() == 12, "generate_chords crea 12 notas");
+        auto notes = getNotes(d, tid, cid);
+        CHECK(notes.size() == 12 && notes[0].find("pitch")->asInt() == 48 &&
+                  notes[1].find("pitch")->asInt() == 52 && notes[2].find("pitch")->asInt() == 55 &&
+                  notes[3].find("startTick")->asInt() == 960,
+              "primer acorde C (48,52,55) en 0");
+    }
+    // Melodia: determinista con la misma semilla y dentro de la escala
+    {
+        auto runMelody = [&]() {
+            Dispatcher d;
+            d.allowDir(g_tmp.string());
+            auto [tid, cid] = freshClip(d, 7680);
+            exec(d, "midi.generate_melody",
+                 "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                     ",\"key\":\"C\",\"scale\":\"major\",\"seed\":42,\"bars\":2,\"stepTicks\":480,\"densityPercent\":100}");
+            auto notes = getNotes(d, tid, cid);
+            std::vector<std::pair<int64_t, int64_t>> seq;
+            for (const auto& n : notes) seq.push_back({n.find("startTick")->asInt(), n.find("pitch")->asInt()});
+            return seq;
+        };
+        auto s1 = runMelody();
+        auto s2 = runMelody();
+        CHECK(!s1.empty() && s1 == s2, "melodia determinista con semilla fija");
+        bool inScale = true;
+        for (const auto& pr : s1) {
+            int pc = static_cast<int>(((pr.second % 12) + 12) % 12);
+            if (!(pc == 0 || pc == 2 || pc == 4 || pc == 5 || pc == 7 || pc == 9 || pc == 11)) inScale = false;
+        }
+        CHECK(inScale, "melodia dentro de C mayor");
+    }
+    // Bajo y bateria
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto [tid, cid] = freshClip(d, 3840);
+        auto gb = exec(d, "midi.generate_bass",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                           ",\"rootPitch\":41,\"pattern\":\"octave\",\"bars\":1}");
+        CHECK(gb.ok, "generate_bass ok");
+        auto notes = getNotes(d, tid, cid);
+        CHECK(notes.size() >= 2 && notes[0].find("pitch")->asInt() == 41 &&
+                  notes[1].find("pitch")->asInt() == 53,
+              "bajo octave: 41 -> 53");
+        auto [tid2, cid2] = freshClip(d, 3840);
+        auto gd = exec(d, "midi.generate_drums",
+                       "{\"trackId\":" + std::to_string(tid2) + ",\"clipId\":" + std::to_string(cid2) +
+                           ",\"pattern\":\"basic\",\"bars\":1}");
+        CHECK(gd.ok, "generate_drums ok");
+        bool kick0 = false, snare960 = false;
+        for (const auto& n : getNotes(d, tid2, cid2)) {
+            if (n.find("pitch")->asInt() == 36 && n.find("startTick")->asInt() == 0) kick0 = true;
+            if (n.find("pitch")->asInt() == 38 && n.find("startTick")->asInt() == 960) snare960 = true;
+        }
+        CHECK(kick0 && snare960, "bateria basic: bombo en 0, caja en 960");
+    }
+    // Arpegio explicito
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto [tid, cid] = freshClip(d, 3840);
+        auto ga = exec(d, "midi.arpeggiate",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                           ",\"pitches\":[60,64,67],\"gridTicks\":240,\"bars\":1,\"pattern\":\"up\"}");
+        CHECK(ga.ok, "arpeggiate ok");
+        auto notes = getNotes(d, tid, cid);
+        CHECK(notes.size() >= 3 && notes[0].find("pitch")->asInt() == 60 &&
+                  notes[1].find("pitch")->asInt() == 64 && notes[1].find("startTick")->asInt() == 240 &&
+                  notes[2].find("pitch")->asInt() == 67,
+              "arpegio up: 60@0 64@240 67@480");
+    }
+    // Humanizar: desplazamientos acotados
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto [tid, cid] = freshClip(d, 3840);
+        for (int i = 0; i < 4; ++i)
+            exec(d, "midi.add_note",
+                 "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                     ",\"pitch\":60,\"startTick\":" + std::to_string(i * 480) +
+                     ",\"lengthTicks\":240,\"velocity\":100}");
+        auto hu = exec(d, "midi.humanize",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                           ",\"timingTicks\":100,\"velocityAmount\":15,\"seed\":7}");
+        CHECK(hu.ok, "humanize ok");
+        bool bounded = true;
+        auto notes = getNotes(d, tid, cid);
+        for (size_t i = 0; i < notes.size(); ++i) {
+            int64_t orig = static_cast<int64_t>(i) * 480;
+            int64_t st = notes[i].find("startTick")->asInt();
+            int vel = static_cast<int>(notes[i].find("velocity")->asInt());
+            if (st < std::max<int64_t>(0, orig - 100) || st > orig + 100 || vel < 85 || vel > 115) bounded = false;
+        }
+        CHECK(bounded, "humanize acotado (+/-100 ticks, +/-15 vel)");
+    }
+    // Detectar tonalidad y acordes
+    {
+        Dispatcher d;
+        d.allowDir(g_tmp.string());
+        auto [tid, cid] = freshClip(d, 7680);
+        const int scaleNotes[7] = {60, 62, 64, 65, 67, 69, 71};
+        for (int i = 0; i < 7; ++i)
+            exec(d, "midi.add_note",
+                 "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) +
+                     ",\"pitch\":" + std::to_string(scaleNotes[i]) + ",\"startTick\":" +
+                     std::to_string(i * 960) + ",\"lengthTicks\":900,\"velocity\":100}");
+        auto dk = exec(d, "midi.detect_key",
+                       "{\"trackId\":" + std::to_string(tid) + ",\"clipId\":" + std::to_string(cid) + "}");
+        CHECK(dk.ok && dk.result.find("key")->asString() == "C" && dk.result.find("scale")->asString() == "major",
+              "detect_key: C mayor");
+        auto [tid2, cid2] = freshClip(d, 3840);
+        for (int pp : {48, 52, 55})
+            exec(d, "midi.add_note",
+                 "{\"trackId\":" + std::to_string(tid2) + ",\"clipId\":" + std::to_string(cid2) +
+                     ",\"pitch\":" + std::to_string(pp) +
+                     ",\"startTick\":0,\"lengthTicks\":960,\"velocity\":100}");
+        auto dc = exec(d, "midi.detect_chords",
+                       "{\"trackId\":" + std::to_string(tid2) + ",\"clipId\":" + std::to_string(cid2) + "}");
+        CHECK(dc.ok && !dc.result.asArray().empty() && dc.result.asArray()[0].find("chord")->asString() == "C",
+              "detect_chords: C");
+    }
+}
+
 static void testNativeEffects() {
     g_current = "native-effects";
     auto hfEnergy = [](const daw::audio::WavData& w) {
@@ -2748,6 +2894,7 @@ static const SuiteCase kSuites[] = {
     {"learning", "integration", "core,commands,ai-mcp", testLearnTutor},
     {"native-instruments", "integration", "audio,render,commands", testNativeInstruments},
     {"native-effects", "integration", "audio-effects,render,audio", testNativeEffects},
+    {"composition", "integration", "core,commands,audio", testComposition},
 };
 
 static int levelRank(const std::string& lvl) {
