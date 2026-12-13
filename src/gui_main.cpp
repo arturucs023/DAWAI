@@ -85,6 +85,36 @@ static void roundRectFill(HDC hdc, const RECT& rc, int radius, COLORREF fill, CO
     DeleteObject(br);
     DeleteObject(pen);
 }
+// Doble bufer para pintado sin parpadeo: dibujar en memDC y BitBlt al final.
+struct DoubleBuffer {
+    HDC mem = nullptr;
+    HBITMAP bmp = nullptr;
+    HGDIOBJ oldBmp = nullptr;
+    bool active = false;
+    void begin(HDC scr, const RECT& rc) {
+        int w = std::max(1, static_cast<int>(rc.right - rc.left));
+        int h = std::max(1, static_cast<int>(rc.bottom - rc.top));
+        mem = CreateCompatibleDC(scr);
+        if (!mem) { mem = scr; return; }
+        bmp = CreateCompatibleBitmap(scr, w, h);
+        if (!bmp) { DeleteDC(mem); mem = scr; return; }
+        oldBmp = SelectObject(mem, bmp);
+        active = true;
+    }
+    void blit(HDC scr) {
+        if (!active) return;
+        BITMAP bm{};
+        GetObjectA(bmp, sizeof(bm), &bm);
+        BitBlt(scr, 0, 0, bm.bmWidth, bm.bmHeight, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, oldBmp);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        active = false;
+        mem = nullptr;
+        bmp = nullptr;
+    }
+};
+
 static HFONT g_font = nullptr;
 static HFONT g_fontBold = nullptr;
 static HFONT g_fontTiny = nullptr;
@@ -146,6 +176,7 @@ static ExecResult exec(const std::string& cmd, json::Value params) {
 }
 static json::Value obj() { return json::Value::object(); }
 static void setStatus(const std::string& s) {
+    if (s == g_statusText) return; // sin cambios: no repintar (anti-parpadeo)
     g_statusText = s;
     if (g_status) InvalidateRect(g_status, nullptr, FALSE);
 }
@@ -182,8 +213,10 @@ static void refreshTransportLabel() {
         char tb[64];
         std::snprintf(tb, sizeof(tb), "%.0f BPM BAR %lld.%lld", r.result.find("tempoBpm")->asDouble(),
                       static_cast<long long>(bar), static_cast<long long>(beat));
-        g_tempoText = tb;
-        InvalidateRect(g_tempoLcd, nullptr, FALSE);
+        if (g_tempoText != tb) {
+            g_tempoText = tb;
+            InvalidateRect(g_tempoLcd, nullptr, FALSE);
+        }
     }
 }
 
@@ -418,9 +451,14 @@ static void applyVelocityFromY(HWND hwnd, int my, const RECT& rc) {
     (void)laneTop;
 }
 static LRESULT CALLBACK rollWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
+        HDC scrDc = BeginPaint(hwnd, &ps);
+        RECT rcSafe; GetClientRect(hwnd, &rcSafe);
+        DoubleBuffer dbuf;
+        dbuf.begin(scrDc, rcSafe);
+        HDC hdc = dbuf.mem;
         RECT rc;
         GetClientRect(hwnd, &rc);
         HBRUSH bg = CreateSolidBrush(pal().bg);
@@ -602,7 +640,7 @@ static LRESULT CALLBACK rollWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SelectObject(hdc, ob);
             DeleteObject(pb);
         }
-        EndPaint(hwnd, &ps);
+        { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
         return 0;
     }
     if (msg == WM_KEYDOWN && wp == VK_DELETE && g_selNote != 0) {
@@ -909,10 +947,15 @@ static void applyPanDrag(int mx) {
     setStatus(buf);
 }
 static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
     const int rowH = g_arrRowH;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
+        HDC scrDc = BeginPaint(hwnd, &ps);
+        RECT rcSafe; GetClientRect(hwnd, &rcSafe);
+        DoubleBuffer dbuf;
+        dbuf.begin(scrDc, rcSafe);
+        HDC hdc = dbuf.mem;
         RECT rc;
         GetClientRect(hwnd, &rc);
         arrClampScroll(rc);
@@ -1248,7 +1291,7 @@ static LRESULT CALLBACK arrWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 roundRectFill(hdc, th, 5, pal().accent, pal().accent, 1);
             }
         }
-        EndPaint(hwnd, &ps);
+        { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
         return 0;
     }
     if (msg == WM_SETCURSOR) {
@@ -1695,10 +1738,15 @@ static std::vector<float> g_peakHoldDb;
 static int g_mixDragTrack = -1;
 static bool g_mixDragPan = false;
 static LRESULT CALLBACK mixWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
     const int stripW = 112;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
+        HDC scrDc = BeginPaint(hwnd, &ps);
+        RECT rcSafe; GetClientRect(hwnd, &rcSafe);
+        DoubleBuffer dbuf;
+        dbuf.begin(scrDc, rcSafe);
+        HDC hdc = dbuf.mem;
         RECT rc;
         GetClientRect(hwnd, &rc);
         HBRUSH bg = CreateSolidBrush(pal().bg);
@@ -1869,7 +1917,7 @@ static LRESULT CALLBACK mixWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
         if (oldFont) SelectObject(hdc, oldFont);
-        EndPaint(hwnd, &ps);
+        { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
         return 0;
     }
     if (msg == WM_LBUTTONDOWN) {
@@ -1985,10 +2033,15 @@ static void refreshRackCache() {
 
 static const int kRackHeadW = 190;
 static LRESULT CALLBACK rackWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
     const int rowH = 38;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
+        HDC scrDc = BeginPaint(hwnd, &ps);
+        RECT rcSafe; GetClientRect(hwnd, &rcSafe);
+        DoubleBuffer dbuf;
+        dbuf.begin(scrDc, rcSafe);
+        HDC hdc = dbuf.mem;
         RECT rc;
         GetClientRect(hwnd, &rc);
         HBRUSH bg = CreateSolidBrush(pal().bg);
@@ -2050,7 +2103,7 @@ static LRESULT CALLBACK rackWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             TextOutA(hdc, 12, 60, t, static_cast<int>(std::strlen(t)));
         }
         if (oldF) SelectObject(hdc, oldF);
-        EndPaint(hwnd, &ps);
+        { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
         return 0;
     }
     if (msg == WM_LBUTTONDOWN) {
@@ -2140,9 +2193,14 @@ static void autoRangeFor(const json::Value& lane, double& lo, double& hi) {
     }
 }
 static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
+        HDC scrDc = BeginPaint(hwnd, &ps);
+        RECT rcSafe; GetClientRect(hwnd, &rcSafe);
+        DoubleBuffer dbuf;
+        dbuf.begin(scrDc, rcSafe);
+        HDC hdc = dbuf.mem;
         RECT rc;
         GetClientRect(hwnd, &rc);
         HBRUSH bg = CreateSolidBrush(pal().bg);
@@ -2152,7 +2210,7 @@ static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetTextColor(hdc, pal().text);
         if (g_selLaneIdx < 0 || g_selLaneIdx >= static_cast<int>(g_autoLanes.asArray().size())) {
             TextOutA(hdc, 16, 16, "Selecciona o crea una lane (boton Nueva lane).", 45);
-            EndPaint(hwnd, &ps);
+            { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
             return 0;
         }
         const auto& lane = g_autoLanes.asArray()[static_cast<size_t>(g_selLaneIdx)];
@@ -2197,7 +2255,7 @@ static LRESULT CALLBACK autoWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         char label[128];
         std::snprintf(label, sizeof(label), "lane %s (tick 0..%lld)", target.c_str(), static_cast<long long>(maxTick));
         TextOutA(hdc, 20, 4, label, static_cast<int>(std::strlen(label)));
-        EndPaint(hwnd, &ps);
+        { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
         return 0;
     }
     if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) {
@@ -2410,9 +2468,14 @@ static LRESULT CALLBACK welcomeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // Medidor MASTER de la barra superior (maximo de picos por pista, en vivo).
 static LRESULT CALLBACK masterMeterProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(hwnd, &ps);
+        HDC scrDc = BeginPaint(hwnd, &ps);
+        RECT rcSafe; GetClientRect(hwnd, &rcSafe);
+        DoubleBuffer dbuf;
+        dbuf.begin(scrDc, rcSafe);
+        HDC dc = dbuf.mem;
         RECT rc;
         GetClientRect(hwnd, &rc);
         HBRUSH bg = CreateSolidBrush(RGB(10, 10, 14));
@@ -2447,7 +2510,7 @@ static LRESULT CALLBACK masterMeterProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         }
         SetTextColor(dc, pal().text);
         if (of) SelectObject(dc, of);
-        EndPaint(hwnd, &ps);
+        { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
         return 0;
     }
     return DefWindowProcA(hwnd, msg, wp, lp);
@@ -2455,9 +2518,14 @@ static LRESULT CALLBACK masterMeterProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 
 // Pantalla LCD del transporte (inserto oscuro, texto mono naranja).
 static LRESULT CALLBACK lcdProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
-        HDC dc = BeginPaint(hwnd, &ps);
+        HDC scrDc = BeginPaint(hwnd, &ps);
+        RECT rcSafe; GetClientRect(hwnd, &rcSafe);
+        DoubleBuffer dbuf;
+        dbuf.begin(scrDc, rcSafe);
+        HDC dc = dbuf.mem;
         RECT rc;
         GetClientRect(hwnd, &rc);
         HBRUSH bg = CreateSolidBrush(RGB(10, 10, 14));
@@ -2483,7 +2551,7 @@ static LRESULT CALLBACK lcdProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             TextOutA(dc, 8, 4, g_statusText.c_str(), static_cast<int>(g_statusText.size()));
         }
         SelectObject(dc, of);
-        EndPaint(hwnd, &ps);
+        { if (dbuf.active) dbuf.blit(scrDc); } EndPaint(hwnd, &ps);
         return 0;
     }
     return DefWindowProcA(hwnd, msg, wp, lp);
@@ -2614,6 +2682,14 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_DRAWITEM) {
         DRAWITEMSTRUCT* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+HDC origDc = dis->hDC;
+            RECT itemRc = dis->rcItem;
+            DoubleBuffer dbuf;
+            dbuf.begin(origDc, itemRc);
+            if (dbuf.active) {
+                dis->hDC = dbuf.mem;
+                SetViewportOrgEx(dbuf.mem, -itemRc.left, -itemRc.top, nullptr);
+            }
         if (dis->CtlType == ODT_LISTBOX) {
             RECT rc = dis->rcItem;
             bool selected = (dis->itemState & ODS_SELECTED) != 0;
@@ -2646,7 +2722,7 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             TextOutA(dis->hDC, rc.left + 6, textY, txt, static_cast<int>(std::strlen(txt)));
             SetTextColor(dis->hDC, pal().text);
             if (of3) SelectObject(dis->hDC, of3);
-            return TRUE;
+            goto wmDrawDone;
         }
         if (dis->CtlType == ODT_BUTTON) {
             RECT rc = dis->rcItem;
@@ -2750,8 +2826,19 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (isTab || id == IDC_PLAY || id == IDC_STOP || id == IDC_RECORD) trc.left += 16;
             DrawTextA(dis->hDC, txt, -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(dis->hDC, of2);
-            return TRUE;
+            goto wmDrawDone;
         }
+wmDrawDone:
+        if (dbuf.active) {
+            SetViewportOrgEx(dbuf.mem, 0, 0, nullptr);
+            BitBlt(origDc, itemRc.left, itemRc.top, itemRc.right - itemRc.left,
+                   itemRc.bottom - itemRc.top, dbuf.mem, 0, 0, SRCCOPY);
+            SelectObject(dbuf.mem, dbuf.oldBmp);
+            DeleteObject(dbuf.bmp);
+            DeleteDC(dbuf.mem);
+        }
+        dis->hDC = origDc;
+        return TRUE;
     }
     if (msg == WM_TIMER) {
         refreshTransportLabel();
@@ -2771,9 +2858,15 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 else g_peakHoldDb[i] = std::max(-60.0f, g_peakHoldDb[i] - 1.5f);
             }
         }
-        if (g_arrCanvas && g_wsActive == 0) InvalidateRect(g_arrCanvas, nullptr, FALSE);
-        if (g_rackCanvas && g_wsActive == 1) InvalidateRect(g_rackCanvas, nullptr, FALSE);
-        if (g_roll && g_wsActive == 2) InvalidateRect(g_roll, nullptr, FALSE);
+        // Anti-parpadeo: la Playlist/Rack/Piano solo se repintan si el playhead se mueve.
+        static int64_t lastPos = -1;
+        bool posChanged = (g_posTick != lastPos);
+        lastPos = g_posTick;
+        if (posChanged) {
+            if (g_arrCanvas && g_wsActive == 0) InvalidateRect(g_arrCanvas, nullptr, FALSE);
+            if (g_rackCanvas && g_wsActive == 1) InvalidateRect(g_rackCanvas, nullptr, FALSE);
+            if (g_roll && g_wsActive == 2) InvalidateRect(g_roll, nullptr, FALSE);
+        }
         if (g_mixCanvas && g_wsActive == 3) InvalidateRect(g_mixCanvas, nullptr, FALSE);
         if (g_masterMeter) InvalidateRect(g_masterMeter, nullptr, FALSE);
         return 0;
