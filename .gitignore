@@ -5,6 +5,8 @@
 !/build/verify_subprocess.py
 !/build/debug_stem.py
 !/build/verify_editor.py
+!/build/gen_phase6.py
+!/build/validate_phase6.py
 /build-cmake/
 cmake-build-*/
 out/
