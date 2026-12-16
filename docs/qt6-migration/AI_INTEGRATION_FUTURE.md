@@ -1,7 +1,8 @@
 # Integración futura de IA (LLM) en DAWAI Studio — documentación de diseño
 
-- **Estado:** documentación para una fase futura. **No implementado en la Fase 1** ni previsto en las Fases 2–8 salvo lo indicado (el panel AI Producer de la Fase 7 usa el tutor local basado en reglas y comandos reales del dispatcher, no un LLM).
-- **Motivo:** DAWAI es un DAW *AI-Native*: el objetivo a medio plazo no es una pestaña de chat añadida, sino un asistente que entiende el proyecto, propone cambios verificables y los ejecuta con el mismo contrato seguro que la UI/MCP/API.
+- **Estado:** documentación para una fase futura. **No implementado en la Fase 1 ni en la Fase 2** ni previsto en las Fases 2–8 salvo lo indicado (el panel AI Producer de la Fase 7 usa el tutor local basado en reglas y comandos reales del dispatcher, no un LLM).
+- **Carácter opcional (Model-Agnostic):** la integración nativa de proveedores LLM no será una dependencia obligatoria; el núcleo, la GUI, MCP/API/SDK y la producción funcionan sin proveedor ni modelo LLM. Cualquier proveedor externo o local es un adaptador opcional que consume las mismas herramientas del dispatcher (ver `PRODUCT_ARCHITECTURE_PRINCIPLES.md`).
+- **Motivo:** DAWAI es una infraestructura *AI-Native*: el objetivo a medio plazo no es una pestaña de chat añadida, sino un asistente que entiende el proyecto, propone cambios verificables y los ejecuta con el mismo contrato seguro que la UI/MCP/API.
 
 ## 1. Estado actual (para no confundir)
 

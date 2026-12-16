@@ -1,0 +1,17 @@
+********* Start testing of BridgeTest *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : BridgeTest::initTestCase()
+PASS   : BridgeTest::roundTripAndThreadAffinity()
+PASS   : BridgeTest::requestBeforeStartAndAfterCloseFailGracefully()
+PASS   : BridgeTest::errorsAndValidation()
+PASS   : BridgeTest::permissionsConfirmationAndSimulate()
+PASS   : BridgeTest::allowDirAndUserConfirmation()
+PASS   : BridgeTest::coalescingBurstConverges()
+PASS   : BridgeTest::cancelPendingSettlesCallbacksAndKeepsWorkerHealthy()
+PASS   : BridgeTest::cleanShutdownWithQueuedBurst()
+PASS   : BridgeTest::editorHookNoDeadlockAndWaitHelper()
+PASS   : BridgeTest::concurrentAsyncMutationsStayConsistent()
+PASS   : BridgeTest::permissionPolicyDirect()
+PASS   : BridgeTest::cleanupTestCase()
+Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 783ms
+********* Finished testing of BridgeTest *********

@@ -1,0 +1,17 @@
+********* Start testing of qml_shell *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : qml_shell::ComponentsQml::initTestCase()
+PASS   : qml_shell::ComponentsQml::test_buttonClicksAndStates()
+PASS   : qml_shell::ComponentsQml::test_faderDragAndDoubleClick()
+PASS   : qml_shell::ComponentsQml::test_faderKeyboardAndWheel()
+PASS   : qml_shell::ComponentsQml::test_knobKeyboardAndMeterProps()
+PASS   : qml_shell::ComponentsQml::test_searchFieldClear()
+PASS   : qml_shell::ComponentsQml::test_themeTokens()
+PASS   : qml_shell::ComponentsQml::test_toastEmptyPanelStatusDialog()
+PASS   : qml_shell::ComponentsQml::cleanupTestCase()
+PASS   : qml_shell::ShellQml::initTestCase()
+PASS   : qml_shell::ShellQml::test_galleryInstantiatesFromCompiledModule()
+PASS   : qml_shell::ShellQml::test_moduleTypesRegistered()
+PASS   : qml_shell::ShellQml::cleanupTestCase()
+Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 101ms
+********* Finished testing of qml_shell *********

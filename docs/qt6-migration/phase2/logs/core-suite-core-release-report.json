@@ -1,0 +1,141 @@
+{
+  "mode": "level=full",
+  "level": "full",
+  "changedFiles": [],
+  "selectedSuites": [
+    "json",
+    "validation",
+    "transport",
+    "midi-crud",
+    "batch",
+    "persistence",
+    "render-wav",
+    "audio-clip",
+    "mcp",
+    "acceptance",
+    "automation-buses",
+    "midi-processing",
+    "stems-analysis",
+    "clap-host",
+    "backup-stress",
+    "library",
+    "effects",
+    "delay-echo",
+    "pdc",
+    "loudness",
+    "mp3",
+    "recording",
+    "vst3-host",
+    "vst3-integration",
+    "activity-events",
+    "jobs",
+    "extensions",
+    "mcp-acceptance",
+    "plugin-state",
+    "learning",
+    "native-instruments",
+    "native-effects",
+    "composition",
+    "advanced-audio",
+    "music-eval",
+    "sound-intel",
+    "project-publish"
+  ],
+  "skippedSuites": [],
+  "shards": [
+    {
+      "suites": [
+        "backup-stress",
+        "loudness",
+        "batch",
+        "mcp",
+        "stems-analysis",
+        "delay-echo",
+        "activity-events",
+        "native-effects",
+        "sound-intel"
+      ],
+      "exitCode": 0,
+      "durationMs": 19811,
+      "cached": false,
+      "checksPassed": 99,
+      "checksFailed": 0,
+      "stdoutTail": " [lufs] mono 1kHz amp0.5 -> -9.0242 LUFS (esperado -9.04)\n  [lufs] gate relativo (-50 seguido de -23) -> -23.0588 LUFS (esperado ~-23)\n  [lufs] truepeak fs/4 fase60 -> -5.94699 dBTP (muestra: -7.26999, esperado ~-6.02)\n  [lufs] LRA (-36/-18) -> 18 LU (esperado ~18)\n  [lufs] 200ms -23dBFS -> -22.9939 LUFS\nactivity-events native-effects sound-intel \n suites ejecutadas: 9\n\nRESULTADO: 99 ok, 0 fallos\n"
+    },
+    {
+      "suites": [
+        "extensions",
+        "json",
+        "transport",
+        "render-wav",
+        "automation-buses",
+        "library",
+        "mp3",
+        "learning",
+        "advanced-audio"
+      ],
+      "exitCode": 0,
+      "durationMs": 1800,
+      "cached": false,
+      "checksPassed": 144,
+      "checksFailed": 0,
+      "stdoutTail": "temp tests: C:\\Users\\artur\\AppData\\Local\\Temp\\daw_phase1_tests_5616\nnivel: full suites: json transport render-wav automation-buses library mp3   [mp3] bytes=13824 frames=27 bitrateDeclarado=192 kbps\nextensions learning advanced-audio \n suites ejecutadas: 9\n\nRESULTADO: 144 ok, 0 fallos\n[daw-serve] API local JSONL lista en stdin/stdout.\n"
+    },
+    {
+      "suites": [
+        "jobs",
+        "validation",
+        "midi-crud",
+        "audio-clip",
+        "midi-processing",
+        "effects",
+        "vst3-host",
+        "native-instruments",
+        "music-eval"
+      ],
+      "exitCode": 0,
+      "durationMs": 2120,
+      "cached": false,
+      "checksPassed": 131,
+      "checksFailed": 0,
+      "stdoutTail": "ne' lat=0 editor=1 instr=1 loadErr='' params=1\n  [vst3] clase 1A2B3C43111122223333444455556677 'DAW Test Latency' lat=256 editor=1 instr=0 loadErr='' params=1\n  [vst3] sine peak=0.8 err=\n  [vst3] gain restaurado=0.3 (esperado 0.3)\n  [vst3] impulso: peakIdx=256 val=0.8\njobs   [jobs] cancelacion estado final=cancelled\nnative-instruments music-eval \n suites ejecutadas: 9\n\nRESULTADO: 131 ok, 0 fallos\n"
+    },
+    {
+      "suites": [
+        "recording"
+      ],
+      "exitCode": 0,
+      "durationMs": 1386,
+      "cached": false,
+      "checksPassed": 23,
+      "checksFailed": 0,
+      "stdoutTail": "temp tests: C:\\Users\\artur\\AppData\\Local\\Temp\\daw_phase1_tests_7284\nnivel: full suites: recording   [rec] monitor sintetico peak=0.353553 (esperado ~0.3536)\n  [rec] dispositivos de entrada: 1\n  [rec] toma frames=15360 path=C:\\Users\\artur\\AppData\\Local\\Temp\\daw_phase1_tests_7284\\recordings\\Voz-take1.wav\n\n suites ejecutadas: 1\n\nRESULTADO: 23 ok, 0 fallos\n"
+    },
+    {
+      "suites": [
+        "vst3-integration",
+        "mcp-acceptance",
+        "persistence",
+        "acceptance",
+        "clap-host",
+        "pdc",
+        "plugin-state",
+        "composition",
+        "project-publish"
+      ],
+      "exitCode": 0,
+      "durationMs": 416,
+      "cached": false,
+      "checksPassed": 119,
+      "checksFailed": 0,
+      "stdoutTail": "temp tests: C:\\Users\\artur\\AppData\\Local\\Temp\\daw_phase1_tests_4800\nnivel: full suites: persistence acceptance clap-host pdc vst3-integration   [vst3] auto fxParam first=0.0603943 last=0.663635\n  [vst3] PDC xl=281 xr=281\nmcp-acceptance plugin-state composition project-publish \n suites ejecutadas: 9\n\nRESULTADO: 119 ok, 0 fallos\n"
+    }
+  ],
+  "checksPassed": 516,
+  "checksFailed": 0,
+  "wallSeconds": 19.82,
+  "cpuSecondsApprox": 25.53,
+  "parallelJobs": 4,
+  "exe": "build\\core-release\\Release\\daw_tests.exe",
+  "exeSha256": "19e5567cae9a841a"
+}

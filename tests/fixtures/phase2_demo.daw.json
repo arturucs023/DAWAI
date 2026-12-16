@@ -1,0 +1,1179 @@
+{
+  "formatVersion": 7,
+  "project": {
+    "id": 1,
+    "name": "Demo Fase 2",
+    "nextId": 123,
+    "tempoBpm": 128.0,
+    "timeSignature": {
+      "numerator": 4,
+      "denominator": 4
+    },
+    "sampleRate": 48000,
+    "ppq": 960,
+    "loopEndTick": 0,
+    "pdcEnabled": true,
+    "masterGainDb": 0.0,
+    "tracks": [
+      {
+        "id": 2,
+        "kind": "midi",
+        "name": "Bateria",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "sends": [],
+        "midiClips": [
+          {
+            "id": 3,
+            "name": "Beat principal",
+            "startTick": 0,
+            "lengthTicks": 7680,
+            "notes": [
+              {
+                "id": 4,
+                "pitch": 36,
+                "startTick": 0,
+                "lengthTicks": 240,
+                "velocity": 112,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 5,
+                "pitch": 38,
+                "startTick": 480,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 6,
+                "pitch": 36,
+                "startTick": 960,
+                "lengthTicks": 240,
+                "velocity": 104,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 7,
+                "pitch": 38,
+                "startTick": 1440,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 8,
+                "pitch": 36,
+                "startTick": 1920,
+                "lengthTicks": 240,
+                "velocity": 104,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 9,
+                "pitch": 38,
+                "startTick": 2400,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 10,
+                "pitch": 36,
+                "startTick": 2880,
+                "lengthTicks": 240,
+                "velocity": 104,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 11,
+                "pitch": 38,
+                "startTick": 3360,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 12,
+                "pitch": 42,
+                "startTick": 0,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 13,
+                "pitch": 42,
+                "startTick": 240,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 14,
+                "pitch": 42,
+                "startTick": 480,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 15,
+                "pitch": 42,
+                "startTick": 720,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 16,
+                "pitch": 42,
+                "startTick": 960,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 17,
+                "pitch": 42,
+                "startTick": 1200,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 18,
+                "pitch": 42,
+                "startTick": 1440,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 19,
+                "pitch": 42,
+                "startTick": 1680,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 20,
+                "pitch": 42,
+                "startTick": 1920,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 21,
+                "pitch": 42,
+                "startTick": 2160,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 22,
+                "pitch": 42,
+                "startTick": 2400,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 23,
+                "pitch": 42,
+                "startTick": 2640,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 24,
+                "pitch": 42,
+                "startTick": 2880,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 25,
+                "pitch": 42,
+                "startTick": 3120,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 26,
+                "pitch": 42,
+                "startTick": 3360,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 27,
+                "pitch": 42,
+                "startTick": 3600,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 28,
+                "pitch": 36,
+                "startTick": 3840,
+                "lengthTicks": 240,
+                "velocity": 112,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 29,
+                "pitch": 38,
+                "startTick": 4320,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 30,
+                "pitch": 36,
+                "startTick": 4800,
+                "lengthTicks": 240,
+                "velocity": 104,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 31,
+                "pitch": 38,
+                "startTick": 5280,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 32,
+                "pitch": 36,
+                "startTick": 5760,
+                "lengthTicks": 240,
+                "velocity": 104,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 33,
+                "pitch": 38,
+                "startTick": 6240,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 34,
+                "pitch": 36,
+                "startTick": 6720,
+                "lengthTicks": 240,
+                "velocity": 104,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 35,
+                "pitch": 38,
+                "startTick": 7200,
+                "lengthTicks": 240,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 36,
+                "pitch": 42,
+                "startTick": 3840,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 37,
+                "pitch": 42,
+                "startTick": 4080,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 38,
+                "pitch": 42,
+                "startTick": 4320,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 39,
+                "pitch": 42,
+                "startTick": 4560,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 40,
+                "pitch": 42,
+                "startTick": 4800,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 41,
+                "pitch": 42,
+                "startTick": 5040,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 42,
+                "pitch": 42,
+                "startTick": 5280,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 43,
+                "pitch": 42,
+                "startTick": 5520,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 44,
+                "pitch": 42,
+                "startTick": 5760,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 45,
+                "pitch": 42,
+                "startTick": 6000,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 46,
+                "pitch": 42,
+                "startTick": 6240,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 47,
+                "pitch": 42,
+                "startTick": 6480,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 48,
+                "pitch": 42,
+                "startTick": 6720,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 49,
+                "pitch": 42,
+                "startTick": 6960,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 50,
+                "pitch": 42,
+                "startTick": 7200,
+                "lengthTicks": 120,
+                "velocity": 72,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 51,
+                "pitch": 42,
+                "startTick": 7440,
+                "lengthTicks": 120,
+                "velocity": 64,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 52,
+        "kind": "midi",
+        "name": "Percusion",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "sends": [],
+        "midiClips": [
+          {
+            "id": 53,
+            "name": "Clave",
+            "startTick": 0,
+            "lengthTicks": 3840,
+            "notes": [
+              {
+                "id": 54,
+                "pitch": 75,
+                "startTick": 240,
+                "lengthTicks": 180,
+                "velocity": 98,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 55,
+                "pitch": 76,
+                "startTick": 840,
+                "lengthTicks": 180,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 56,
+                "pitch": 75,
+                "startTick": 1440,
+                "lengthTicks": 180,
+                "velocity": 92,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 57,
+                "pitch": 76,
+                "startTick": 2040,
+                "lengthTicks": 180,
+                "velocity": 88,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 58,
+                "pitch": 75,
+                "startTick": 2640,
+                "lengthTicks": 180,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 59,
+                "pitch": 76,
+                "startTick": 3240,
+                "lengthTicks": 180,
+                "velocity": 84,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 60,
+        "kind": "midi",
+        "name": "Bajo",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "sends": [],
+        "midiClips": [
+          {
+            "id": 61,
+            "name": "Bajo 01",
+            "startTick": 0,
+            "lengthTicks": 7680,
+            "notes": [
+              {
+                "id": 62,
+                "pitch": 33,
+                "startTick": 0,
+                "lengthTicks": 720,
+                "velocity": 108,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 63,
+                "pitch": 33,
+                "startTick": 960,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 64,
+                "pitch": 36,
+                "startTick": 1440,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 65,
+                "pitch": 33,
+                "startTick": 1920,
+                "lengthTicks": 720,
+                "velocity": 108,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 66,
+                "pitch": 33,
+                "startTick": 2880,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 67,
+                "pitch": 31,
+                "startTick": 3360,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 68,
+                "pitch": 33,
+                "startTick": 3840,
+                "lengthTicks": 720,
+                "velocity": 108,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 69,
+                "pitch": 33,
+                "startTick": 4800,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 70,
+                "pitch": 36,
+                "startTick": 5280,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 71,
+                "pitch": 38,
+                "startTick": 5760,
+                "lengthTicks": 720,
+                "velocity": 108,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 72,
+                "pitch": 36,
+                "startTick": 6240,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 73,
+                "pitch": 33,
+                "startTick": 6720,
+                "lengthTicks": 720,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 74,
+        "kind": "midi",
+        "name": "Armonia",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "sends": [],
+        "midiClips": [
+          {
+            "id": 75,
+            "name": "Acordes",
+            "startTick": 0,
+            "lengthTicks": 7680,
+            "notes": [
+              {
+                "id": 76,
+                "pitch": 57,
+                "startTick": 0,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 77,
+                "pitch": 60,
+                "startTick": 0,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 78,
+                "pitch": 64,
+                "startTick": 0,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 79,
+                "pitch": 60,
+                "startTick": 960,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 80,
+                "pitch": 64,
+                "startTick": 960,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 81,
+                "pitch": 67,
+                "startTick": 960,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 82,
+                "pitch": 64,
+                "startTick": 1920,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 83,
+                "pitch": 67,
+                "startTick": 1920,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 84,
+                "pitch": 71,
+                "startTick": 1920,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 85,
+                "pitch": 55,
+                "startTick": 2880,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 86,
+                "pitch": 59,
+                "startTick": 2880,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 87,
+                "pitch": 62,
+                "startTick": 2880,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 88,
+                "pitch": 57,
+                "startTick": 3840,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 89,
+                "pitch": 60,
+                "startTick": 3840,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 90,
+                "pitch": 64,
+                "startTick": 3840,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 91,
+                "pitch": 60,
+                "startTick": 4800,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 92,
+                "pitch": 64,
+                "startTick": 4800,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 93,
+                "pitch": 67,
+                "startTick": 4800,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 94,
+                "pitch": 64,
+                "startTick": 5760,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 95,
+                "pitch": 67,
+                "startTick": 5760,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 96,
+                "pitch": 71,
+                "startTick": 5760,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 97,
+                "pitch": 55,
+                "startTick": 6720,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 98,
+                "pitch": 59,
+                "startTick": 6720,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 99,
+                "pitch": 62,
+                "startTick": 6720,
+                "lengthTicks": 840,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 100,
+        "kind": "midi",
+        "name": "Melodia",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "sends": [],
+        "midiClips": [
+          {
+            "id": 101,
+            "name": "Lead",
+            "startTick": 0,
+            "lengthTicks": 7680,
+            "notes": [
+              {
+                "id": 102,
+                "pitch": 76,
+                "startTick": 0,
+                "lengthTicks": 360,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 103,
+                "pitch": 79,
+                "startTick": 480,
+                "lengthTicks": 240,
+                "velocity": 90,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 104,
+                "pitch": 81,
+                "startTick": 720,
+                "lengthTicks": 360,
+                "velocity": 102,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 105,
+                "pitch": 79,
+                "startTick": 1200,
+                "lengthTicks": 240,
+                "velocity": 88,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 106,
+                "pitch": 76,
+                "startTick": 1440,
+                "lengthTicks": 360,
+                "velocity": 92,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 107,
+                "pitch": 74,
+                "startTick": 1920,
+                "lengthTicks": 480,
+                "velocity": 98,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 108,
+                "pitch": 76,
+                "startTick": 2400,
+                "lengthTicks": 360,
+                "velocity": 90,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 109,
+                "pitch": 72,
+                "startTick": 2880,
+                "lengthTicks": 720,
+                "velocity": 94,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 110,
+                "pitch": 76,
+                "startTick": 3840,
+                "lengthTicks": 360,
+                "velocity": 94,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 111,
+                "pitch": 79,
+                "startTick": 4320,
+                "lengthTicks": 240,
+                "velocity": 88,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 112,
+                "pitch": 81,
+                "startTick": 4560,
+                "lengthTicks": 360,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 113,
+                "pitch": 79,
+                "startTick": 5040,
+                "lengthTicks": 240,
+                "velocity": 86,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 114,
+                "pitch": 76,
+                "startTick": 5280,
+                "lengthTicks": 360,
+                "velocity": 90,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 115,
+                "pitch": 74,
+                "startTick": 5760,
+                "lengthTicks": 480,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 116,
+                "pitch": 76,
+                "startTick": 6240,
+                "lengthTicks": 360,
+                "velocity": 88,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 117,
+                "pitch": 72,
+                "startTick": 6720,
+                "lengthTicks": 720,
+                "velocity": 92,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 118,
+        "kind": "midi",
+        "name": "Voz guia",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "sends": [],
+        "midiClips": [
+          {
+            "id": 119,
+            "name": "Voz",
+            "startTick": 0,
+            "lengthTicks": 3840,
+            "notes": [
+              {
+                "id": 120,
+                "pitch": 69,
+                "startTick": 480,
+                "lengthTicks": 1200,
+                "velocity": 84,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 121,
+                "pitch": 71,
+                "startTick": 1920,
+                "lengthTicks": 720,
+                "velocity": 84,
+                "channel": 0,
+                "probability": 100
+              },
+              {
+                "id": 122,
+                "pitch": 72,
+                "startTick": 2880,
+                "lengthTicks": 840,
+                "velocity": 84,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      }
+    ],
+    "markers": [],
+    "automationLanes": [],
+    "regions": [],
+    "groups": []
+  }
+}

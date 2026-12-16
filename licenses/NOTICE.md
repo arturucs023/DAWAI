@@ -35,13 +35,16 @@ sustituirlas o volver a enlazarlas.
 No se usan módulos de Qt con licencia exclusiva GPL/comercial (Qt Graphs,
 Qt Quick 3D, Qt Quick Timeline, Qt Virtual Keyboard, Qt Qml Compiler, etc.).
 
-## Activos de diseño previstos (Fase 2)
+## Activos de diseño incluidos (Fase 2)
 
-- **Inter** (tipografía) — SIL Open Font License 1.1; se incluirá `OFL.txt`
-  junto con las fuentes en `src/ui/assets/fonts/`.
-- **Lucide** (iconos SVG) — ISC License; el subconjunto derivado de Feather se
-  rige además por MIT License; se incluirá `LICENSE` junto a los iconos en
-  `src/ui/assets/icons/lucide/`.
+- **Inter** (tipografía, `InterVariable.ttf`) — SIL Open Font License 1.1.
+  Texto de licencia: `licenses/Inter-OFL.txt`. Se distribuye sin modificar
+  junto a la aplicación y se incrusta en los recursos del módulo QML.
+- **Lucide** (subconjunto de iconos SVG, 48 iconos) — ISC License; los iconos
+  derivados de Feather se rigen además por MIT License.
+  Texto de licencia: `licenses/Lucide-LICENSE.txt`. Los SVG se recolorean en
+  tiempo de ejecución (sin modificar el archivo original salvo la sustitución
+  de `currentColor` al rasterizar).
 
 ## Componentes existentes del repositorio
 

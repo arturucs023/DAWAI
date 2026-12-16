@@ -156,6 +156,91 @@ if(DAWAI_QT_UI_ENABLED)
     qt_standard_project_setup(REQUIRES 6.12)
 
     set(DAWAI_STUDIO_VERSION "${PROJECT_VERSION}")
+    set(DAWAI_UI_QML_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/qml")
+    set(DAWAI_UI_QML_REL
+        Main.qml
+        theme/Theme.qml
+        components/DButton.qml
+        components/DIconButton.qml
+        components/DTab.qml
+        components/DPanel.qml
+        components/DSectionHeader.qml
+        components/DSplitView.qml
+        components/DFader.qml
+        components/DKnob.qml
+        components/DMeter.qml
+        components/DToast.qml
+        components/DToastLayer.qml
+        components/DSearchField.qml
+        components/DDialog.qml
+        components/DTooltip.qml
+        components/DStatusBar.qml
+        components/DEmptyState.qml
+        dev/ComponentGallery.qml
+    )
+    set(DAWAI_UI_QML_ABS "")
+    foreach(_rel IN LISTS DAWAI_UI_QML_REL)
+        set(_abs "${DAWAI_UI_QML_ROOT}/${_rel}")
+        get_filename_component(_base "${_rel}" NAME)
+        set_source_files_properties("${_abs}" PROPERTIES QT_RESOURCE_ALIAS "${_base}")
+        list(APPEND DAWAI_UI_QML_ABS "${_abs}")
+    endforeach()
+    set_source_files_properties("${DAWAI_UI_QML_ROOT}/theme/Theme.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+    # Recursos del modulo: fuentes Inter (OFL 1.1), iconos Lucide (ISC) y licencias.
+    file(GLOB _dawai_icons RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/assets/icons/lucide/*.svg")
+    set(DAWAI_UI_ASSETS_REL
+        assets/fonts/InterVariable.ttf
+        assets/fonts/OFL.txt
+        assets/icons/lucide/LICENSE
+        ${_dawai_icons}
+    )
+    set(DAWAI_UI_ASSETS_ABS "")
+    foreach(_rel IN LISTS DAWAI_UI_ASSETS_REL)
+        set(_abs "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/${_rel}")
+        set_source_files_properties("${_abs}" PROPERTIES QT_RESOURCE_ALIAS "${_rel}")
+        list(APPEND DAWAI_UI_ASSETS_ABS "${_abs}")
+    endforeach()
+
+    # Libreria estatica con el puente, modelos, controladores, items Scene Graph
+    # y el modulo QML Dawai.Studio (compartida por dawai-studio y los tests Qt).
+    qt_add_library(dawai_studio_ui STATIC
+        src/ui/bridge/PermissionPolicy.cpp
+        src/ui/bridge/PluginEditorTypes.cpp
+        src/ui/bridge/ControlWorker.cpp
+        src/ui/bridge/DispatcherClient.cpp
+        src/ui/app/PluginEditorBridge.cpp
+        src/ui/app/StudioResources.cpp
+        src/ui/app/WorkspaceState.cpp
+        src/ui/app/MeterBridge.cpp
+        src/ui/app/TransportController.cpp
+        src/ui/app/ProjectController.cpp
+        src/ui/app/AppController.cpp
+        src/ui/models/TrackListModel.cpp
+        src/ui/models/ClipListModel.cpp
+        src/ui/models/MidiNoteModel.cpp
+        src/ui/models/ToastModel.cpp
+    )
+    qt_add_qml_module(dawai_studio_ui
+        URI Dawai.Studio
+        VERSION 1.0
+        OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Dawai/Studio"
+        QML_FILES ${DAWAI_UI_QML_ABS}
+        SOURCES
+            src/ui/items/SvgIconItem.hpp
+            src/ui/items/SvgIconItem.cpp
+        RESOURCES ${DAWAI_UI_ASSETS_ABS}
+    )
+    set_target_properties(dawai_studio_ui PROPERTIES AUTOMOC ON AUTORCC ON)
+    target_include_directories(dawai_studio_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    # El codigo generado de registro QML incluye las cabeceras de tipos por su nombre base.
+    target_include_directories(dawai_studio_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/items")
+    target_link_libraries(dawai_studio_ui PUBLIC
+        dawlib
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg
+    )
+
     qt_add_executable(dawai-studio WIN32
         src/ui/main.cpp
     )
@@ -163,14 +248,8 @@ if(DAWAI_QT_UI_ENABLED)
         DAWAI_STUDIO_VERSION="${DAWAI_STUDIO_VERSION}"
         DAWAI_QT_BUILD_VERSION="${Qt6_VERSION}"
     )
-    set_source_files_properties(src/ui/qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS "Main.qml")
-    qt_add_qml_module(dawai-studio
-        URI Dawai.Studio
-        VERSION 1.0
-        QML_FILES
-            src/ui/qml/Main.qml
-    )
     target_link_libraries(dawai-studio PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg
     )
 
@@ -198,28 +277,47 @@ if(DAWAI_QT_UI_ENABLED)
         install(DIRECTORY licenses/ DESTINATION licenses)
     endif()
 
-    # --- Pruebas Qt (solo cuando el preset Qt esta habilitado) ---
+    # --- Pruebas Qt ---
     qt_add_executable(tst_studio_smoke tests/qt/tst_studio_smoke.cpp)
     target_compile_definitions(tst_studio_smoke PRIVATE
-        DAWAI_UI_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/ui/qml"
         DAWAI_QT_EXPECTED_VERSION="${Qt6_VERSION}"
     )
-    target_link_libraries(tst_studio_smoke PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
-    add_test(NAME tst_studio_smoke COMMAND tst_studio_smoke)
+    target_link_libraries(tst_studio_smoke PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
 
     qt_add_executable(tst_qml_shell tests/qt/quicktest_main.cpp)
     target_compile_definitions(tst_qml_shell PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/qml"
     )
-    target_link_libraries(tst_qml_shell PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::QuickTest)
+    target_link_libraries(tst_qml_shell PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test Qt6::QuickTest
+    )
+
+    qt_add_executable(tst_bridge tests/qt/tst_bridge.cpp)
+    target_link_libraries(tst_bridge PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+
+    qt_add_executable(tst_models tests/qt/tst_models.cpp)
+    target_link_libraries(tst_models PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+
+    add_test(NAME tst_studio_smoke COMMAND tst_studio_smoke)
     add_test(NAME tst_qml_shell COMMAND tst_qml_shell)
-
-    # Los tests son aplicaciones de consola para que CTest capture la salida de Qt Test.
-    set_target_properties(tst_studio_smoke tst_qml_shell PROPERTIES WIN32_EXECUTABLE FALSE)
-
+    add_test(NAME tst_bridge COMMAND tst_bridge)
+    add_test(NAME tst_models COMMAND tst_models)
     add_test(NAME dawai_studio_smoke COMMAND dawai-studio --smoke-test)
 
-    foreach(_t tst_studio_smoke tst_qml_shell dawai_studio_smoke)
+    # Los tests son aplicaciones de consola para que CTest capture la salida de Qt Test.
+    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models PROPERTIES WIN32_EXECUTABLE FALSE)
+
+    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models dawai_studio_smoke)
         set_tests_properties(${_t} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"

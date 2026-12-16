@@ -1,7 +1,7 @@
 # MIGRATION_PLAN — Reconstrucción de la interfaz de DAWAI Studio con Qt 6 + QML
 
 - **Fecha:** 2026-12-16 · **Base:** `docs/qt6-migration/PHASE_0_AUDIT.md` (commit `0791cb1`)
-- **Estado:** Fase 0 aprobada. **Fase 1 ejecutada** (rama `feature/qt6-migration`; resultados en `docs/qt6-migration/PHASE_1_REPORT.md`). Actualización: se incorpora la **Fase 2A — Visual Design & UX** antes de la Fase 3, la revisión de riesgos técnicos del puente Qt (§2.9) y el diseño de integración futura de IA (`AI_INTEGRATION_FUTURE.md`). Las Fases 2/2A en adelante no están iniciadas.
+- **Estado:** Fases 0 y 1 aprobadas. **Fase 1 y Fase 2 ejecutadas** en la rama `feature/qt6-migration` (resultados en `docs/qt6-migration/PHASE_1_REPORT.md` y `docs/qt6-migration/PHASE_2_REPORT.md`). La Fase 2 incorpora el puente C++/QML real, modelos reactivos, sistema de diseño y validaciones de concurrencia/cierre; **no implementa vistas definitivas**. Actualizaciones estratégicas de Fase 2: principios definitivos del producto, evaluación del proyecto compartido entre clientes (ver `PRODUCT_ARCHITECTURE_PRINCIPLES.md` y `COMMUNICATION_DIAGRAM.md`), evolución genre-agnostic, inteligencia de recursos e identidad provisional. **La Fase 2A — Visual Design & UX no está iniciada** y requiere aprobación del usuario.
 - **Objetivo:** sustituir progresivamente la GUI Win32 por una UI Qt Quick/QML de calidad profesional, conservando íntegro el núcleo C++20 (WASAPI, VST3, CLAP, MIDI, DSP, PDC, dispatcher, MCP, API, SDK y formato de proyecto).
 
 ---
@@ -16,6 +16,19 @@
 6. **Licencias revisadas antes de elegir dependencias** (§9): Qt 6.12.1 LTS, solo módulos LGPLv3/comercial (o licencia comercial), activos Inter (OFL 1.1) y Lucide (ISC/MIT) con sus textos.
 7. **Metodología por fases:** en cada fase: compilar con CMake, ejecutar suite del núcleo + pruebas nuevas, ejecutar la app real, capturar pantallazos reales y verificar rendimiento/accesibilidad. No se declara una fase completada con errores funcionales o visuales abiertos.
 8. **Calidad visual como criterio de aceptación independiente:** ninguna vista definitiva (Fase 3+) se implementa antes de que el usuario apruebe una dirección visual salida de la **Fase 2A — Visual Design & UX**. La migración no busca reproducir la GUI Win32 en QML; busca una interfaz profesional moderna con identidad propia (§5, Fase 2A).
+9. **Filosofía definitiva del producto (aprobada para Fase 2):** DAWAI es una infraestructura de producción musical operable completamente por agentes de IA, con una GUI profesional para control manual. Principios: **AI-Native, Model-Agnostic, Genre-Agnostic, Resource-Aware, Fully Editable, Headless-First y Local-First**. La integración nativa de proveedores LLM será opcional y nunca una dependencia obligatoria. Desarrollo completo en `PRODUCT_ARCHITECTURE_PRINCIPLES.md`.
+10. **Arquitectura compartida e identidad provisional:** GUI Qt, MCP, API JSONL, CLI y SDK son vías de acceso al mismo núcleo musical; la Fase 2 constata que hoy cada proceso tiene su propio `Dispatcher` y que **no existe aún proyecto vivo compartido entre GUI y un cliente MCP externo**; las alternativas (daemon local headless recomendado) se documentan en `COMMUNICATION_DIAGRAM.md` y cualquier cambio de núcleo requiere aprobación. El nombre DAWAI es provisional y no se cambia; la identidad se centraliza para un futuro renombrado sin romper contratos (`PRODUCT_ARCHITECTURE_PRINCIPLES.md` §3).
+
+### 1.1 Decisiones estratégicas incorporadas (Fase 2)
+
+| Decisión | Documento | Implicación para la migración |
+|---|---|---|
+| Filosofía AI-Native / Model-Agnostic / Genre-Agnostic / Resource-Aware / Fully Editable / Headless-First / Local-First | `PRODUCT_ARCHITECTURE_PRINCIPLES.md` | La UI Qt es un cliente de presentación sin lógica musical; el núcleo y la compilación `core-only` siguen siendo la base; cualquier función nueva nace como comando del dispatcher con pruebas; el LLM es opcional |
+| Evaluación del proyecto compartido entre GUI y MCP/API externos | `PRODUCT_ARCHITECTURE_PRINCIPLES.md` §2, `COMMUNICATION_DIAGRAM.md` | Estado actual: **no compartido** (procesos independientes); alternativas (A daemon local headless recomendado, B servidor embebido en GUI, C archivos, D statu quo) y solicitud de aprobación antes de tocar el núcleo; la Fase 2 no lo simula |
+| Evolución genre-agnostic desde el productor de reggaetón (PoC/banco de pruebas) | `GENRE_AGNOSTIC_EVOLUTION.md` | Línea independiente de la migración gráfica; herramientas musicales universales parametrizables; sin productores por género, datasets ni KB gigantes obligatorias; no implementado en Fase 2 |
+| Inteligencia sobre recursos locales | `RESOURCE_INTELLIGENCE_ARCHITECTURE.md` | Índice local futuro de samples/loops, instrumentos, plugins VST3/CLAP, presets, efectos, MIDI, rasgos acústicos y capacidades; consultas selectivas y top-K compacto; nunca bibliotecas completas al contexto LLM; no implementado en Fase 2 |
+| Identidad provisional centralizada | `PRODUCT_ARCHITECTURE_PRINCIPLES.md` §3 | No cambiar el nombre; separar nombre visible de contratos estables (proyecto, comandos, SDK, DB de biblioteca, claves de entorno); centralizar literales en Fase 3+ |
+| Integración opcional de LLM | `AI_INTEGRATION_FUTURE.md` | Fuera de alcance de Fases 1–8; proveedores externos/locales opcionales, tool calling sobre dispatcher, propuestas/dry-run/undo/costes/credenciales seguras; el tutor actual por reglas no es un LLM |
 
 ---
 
@@ -240,6 +253,10 @@ Esta revisión se incorpora al plan tras la aprobación de Fase 1. Ninguno de es
 
 ---
 
+### 2.10 Estado del puente tras la Fase 2 (resumen)
+
+La Fase 2 implementó la capa de presentación en `src/ui/` sin modificar `dawlib`: `ControlWorker` (dueño de `Dispatcher` + `WasapiEngine` + hooks en un `QThread` de control), `DispatcherClient` (solicitudes asíncronas con cola priorizada, coalescencia, cancelación de pendientes, contadores y callbacks en el hilo GUI), `PermissionPolicy` (permisos mínimos; `delete`+`confirm` solo tras aprobación explícita), `ProjectController`/`TransportController`/`AppController`, modelos `TrackListModel`/`ClipListModel`/`MidiNoteModel`/`ToastModel`, `WorkspaceState` (QSettings), `MeterBridge` (caída 12 dB/s + peak-hold 800 ms desde telemetría atómica), `PluginEditorBridge` (invocación encolada al hilo GUI con timeout, sin `BlockingQueuedConnection`), `SvgIconItem` (Scene Graph + Lucide) y el módulo QML `Dawai.Studio` con `Theme` (Inter + tokens), 16 componentes reutilizables, shell de validación (`Main.qml`) y galería de desarrollo (`--dev-gallery`). Las pruebas `tst_bridge`, `tst_models`, `tst_studio_smoke`, `tst_qml_shell` y `dawai_studio_smoke` cubren hilo de control, errores, permisos/confirmación, `allowDir`, coalescencia, cancelación, cierre limpio, hook de editor sin deadlock, mutaciones concurrentes, refresco incremental, toasts, transporte sin audio, `MeterBridge`, `WorkspaceState` y componentes QML. Detalle y límites en `PHASE_2_REPORT.md`.
+
 ## 3. Estructura de archivos propuesta
 
 ```
@@ -333,8 +350,9 @@ Cada fase termina con: **compilación CMake limpia + suite del núcleo + tests n
   5. Verificar licencias: incluir textos LGPLv3/GPLv3 y `licenses/NOTICE.md`; pantalla de créditos completa en Fase 2.
 - **Pruebas/DoD:** CMake limpio en Release y Debug; `daw_tests` 516 ok; `dawai-studio.exe` arranca y muestra ventana vacía (captura), `daw-gui.exe` legacy sigue arrancando; CI verde con Qt; `windeployqt` produce carpeta ejecutable desde cero; sin cambios en `dawlib`/core.
 
-### Fase 2 — Puente C++/QML y sistema de diseño
+### Fase 2 — Puente C++/QML y sistema de diseño (EJECUTADA)
 
+- **Estado:** completada; evidencia y límites en `docs/qt6-migration/PHASE_2_REPORT.md`. No se implementaron vistas definitivas (Arrangement, Piano Roll, Mixer, Channel Rack, AI Producer quedan para después de la Fase 2A).
 - **Objetivo:** cimientos del puente y del design system, con datos reales. **No implementa vistas definitivas**: solo componentes base, galería de desarrollo y una pantalla de validación del circuito QML↔controller↔dispatcher. Las vistas de producto llegan tras la Fase 2A y la aprobación de dirección visual.
 - **Trabajo:**
   1. `ControlWorker` + `DispatcherClient` + `ProjectController` + `TransportController` + `PermissionPolicy` + hooks centralizados (publish/play/stop/position/seek/devices/preview/editor). Arranque con `DAWAI_LIBRARY_DB`/`DAWAI_LEARN_PROGRESS` en AppData. Cola priorizada, serialización, timeouts/errores.
@@ -505,12 +523,13 @@ Instrumentación: `QSG_RENDER_TIMING=1`, QML Profiler/Qt Creator, `QElapsedTimer
 
 - **Fase 0:** aprobada (documentos `PHASE_0_AUDIT.md` y este plan, commit de Fase 0 en la rama `feature/qt6-migration`).
 - **Fase 1:** ejecutada y documentada en `docs/qt6-migration/PHASE_1_REPORT.md` (rama `feature/qt6-migration`, commit independiente de Fase 1). Decisiones aplicadas: Qt 6.12.1 MSVC 2022 x64 bajo LGPLv3 con enlace dinámico; instalación reproducible desde el repositorio oficial (`scripts/install_qt.py`); CMake + `CMakePresets.json` con presets `windows-core-{release,debug}` y `windows-qt-{release,debug}`; `scripts/build.ps1` wrapper de CMake; `dawai-studio.exe` con QML module `Dawai.Studio` mínimo; `windeployqt` con carpeta limpia verificada; CI para ambos modos; `licenses/` con LGPLv3/GPLv3/NOTICE; pruebas Qt (`tst_studio_smoke`, `tst_qml_shell`, `dawai_studio_smoke`); núcleo sin modificaciones y GUI Win32 conservada.
-- **Siguiente paso:** a la espera de aprobación del usuario. El orden previsto es **Fase 2** (puente C++/QML y componentes base, sin vistas definitivas) → **Fase 2A — Visual Design & UX** (tres propuestas visuales, identidad, prototipos de Arrangement/Piano Roll/Mixer/Channel Rack/AI Producer, guía de estilo y aprobación de dirección visual) → **Fase 3** (vistas definitivas solo tras la aprobación).
+- **Fase 2:** ejecutada y documentada en `docs/qt6-migration/PHASE_2_REPORT.md` (commit independiente en la rama `feature/qt6-migration`). Implementa el puente C++/QML (`ControlWorker`, `DispatcherClient`, `PermissionPolicy`, `ProjectController`, `TransportController`, `AppController`, modelos, `MeterBridge`, `WorkspaceState`, `PluginEditorBridge`, `SvgIconItem`), el módulo QML `Dawai.Studio` (tema Inter/tokens, Lucide vía Scene Graph, 16 componentes, shell de validación y galería dev), pruebas Qt/QuickTest y documentación estratégica. **Núcleo sin modificar; sin vistas definitivas; sin proyecto compartido entre procesos (evaluado y documentado con alternativas y solicitud de aprobación).**
+- **Siguiente paso:** a la espera de aprobación del usuario para **Fase 2A — Visual Design & UX** (tres propuestas visuales diferenciadas, identidad propia, prototipos de Arrangement/Piano Roll/Mixer/Channel Rack/AI Producer, workspaces, estados/diálogos/notificaciones, adaptación 1280×720/1920×1080/2560×1440 y aprobación de dirección visual). Solo tras esa aprobación se implementan las vistas definitivas (Fase 3+). Cualquier cambio de núcleo para el proyecto compartido (daemon/IPC/eventos) o herramientas universales/índice de recursos requiere aprobación separada de su plan técnico.
 
 ---
 
-## 12. Integración futura de IA (LLM) — fuera de alcance de la Fase 1
+## 12. Integración futura de IA (LLM) — fuera de alcance de las Fases 1 y 2
 
-El tutor actual (`tutor.ask` / `tutor.apply`) es un **motor de reglas local y determinista**, no un LLM; la Fase 7 construye el panel AI Producer sobre ese tutor y comandos reales del dispatcher. La integración real con modelos de lenguaje (proveedores externos por API, modelos locales, selección de proveedor/modelo, *tool calling* sobre el dispatcher, contexto musical/proyecto, propuestas antes de ejecutar, dry-run y aprobación, undo de acciones de agentes, historial de acciones de IA, control de permisos/costes y almacenamiento seguro de credenciales) está documentada como fase futura en **`docs/qt6-migration/AI_INTEGRATION_FUTURE.md`**. **No se implementa en la Fase 1** ni en las fases 2–8; solo se fija su contrato para no hipotecar la arquitectura.
+El tutor actual (`tutor.ask` / `tutor.apply`) es un **motor de reglas local y determinista**, no un LLM; la Fase 7 construye el panel AI Producer sobre ese tutor y comandos reales del dispatcher. La integración real con modelos de lenguaje (proveedores externos por API, modelos locales, selección de proveedor/modelo, *tool calling* sobre el dispatcher, contexto musical/proyecto, propuestas antes de ejecutar, dry-run y aprobación, undo de acciones de agentes, historial de acciones de IA, control de permisos/costes y almacenamiento seguro de credenciales) está documentada como fase futura en **`docs/qt6-migration/AI_INTEGRATION_FUTURE.md`**. Es **opcional** y coherente con Model-Agnostic: el producto y el núcleo funcionan sin proveedor ni modelo LLM. **No se implementa en la Fase 1 ni en la Fase 2** ni en las fases 2–8; solo se fija su contrato para no hipotecar la arquitectura.
 
-> Este documento es un plan vivo; cada fase se reporta con compilación, tests, ejecución real y capturas. La Fase 1 ya está ejecutada; las demás no comienzan sin aprobación.
+> Este documento es un plan vivo; cada fase se reporta con compilación, tests, ejecución real y capturas. Las Fases 0, 1 y 2 están ejecutadas; la Fase 2A y siguientes no comienzan sin aprobación.

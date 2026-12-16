@@ -1,0 +1,1 @@
+SMOKE OK DAWAI Studio 0.1.0 (Qt 6.12.1, modulo QML Dawai.Studio, puente listo, shell Fase 2)

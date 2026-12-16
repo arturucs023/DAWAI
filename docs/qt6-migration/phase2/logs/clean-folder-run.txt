@@ -1,0 +1,7 @@
+﻿version exit=0: DAWAI Studio 0.1.0 (Qt 6.12.1, build Qt 6.12.1, MSVC 2022 x64)
+smoke exit=0: SMOKE OK DAWAI Studio 0.1.0 (Qt 6.12.1, modulo QML Dawai.Studio, puente listo, shell Fase 2)
+capturas finales (generadas desde esta carpeta limpia con PATH=System32): shell-1280x760.png, gallery-1280x860.png
+PATH usado: C:\WINDOWS\System32;C:\WINDOWS
+vc_redist: True
+licencias: GPL-3.0.txt, Inter-OFL.txt, LGPL-3.0.txt, Lucide-LICENSE.txt, NOTICE.md
+clean folder: files=119 MB=96.6
