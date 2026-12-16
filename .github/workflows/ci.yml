@@ -2,14 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/qt6-migration]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 jobs:
-  build-and-test-windows:
-    name: Build y tests (Windows x64, Release)
+  core-only:
+    name: Core-only (sin Qt, Release)
     runs-on: windows-latest
     timeout-minutes: 30
 
@@ -19,60 +19,153 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Mostrar herramientas
+      - name: Herramientas
         shell: pwsh
         run: |
           cmake --version
-          $cl = Get-Command cl -ErrorAction SilentlyContinue
-          if ($cl) { cmd /c "cl 2>&1" | Select-Object -First 2 }
-          else { Write-Host "cl no esta en PATH: CMake localizara MSVC al configurar" }
+          python --version
 
-      - name: Configurar CMake (generador del runner, x64)
+      - name: Configurar preset core-only (CMakePresets.json)
         shell: pwsh
         run: |
-          cmake -S . -B build -A x64 2>&1 | Tee-Object -FilePath ci-configure-output.txt
+          cmake --preset windows-core-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Compilar (Release)
-        shell: pwsh
-        run: cmake --build build --config Release --parallel
-
-      - name: Cache de resultados de tests (hash del binario)
-        if: github.event_name == 'pull_request'
-        uses: actions/cache@v4
-        with:
-          path: build/test-cache
-          key: dawai-testcache-${{ hashFiles('build/Release/daw_tests.exe', 'build/Release/daw-test.clap', 'build/Release/daw-test-vst.vst3', 'build/Release/daw.exe') }}
-          restore-keys: |
-            dawai-testcache-
-
-      - name: Ejecutar pruebas (selectivo en PR, FULL en push)
+      - name: Compilar core-only (Release)
         shell: pwsh
         run: |
-          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            python scripts/run_tests.py --exe build/Release/daw_tests.exe --changed $env:BASE_SHA --jobs 4 --use-cache --report build/test-report.json 2>&1 | Tee-Object -FilePath ci-test-output.txt
-          } else {
-            python scripts/run_tests.py --exe build/Release/daw_tests.exe --level full --jobs 4 --report build/test-report.json 2>&1 | Tee-Object -FilePath ci-test-output.txt
-          }
+          cmake --build --preset core-release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
-      - name: Smoke test daw.exe info
+      - name: Verificar que core-only no depende de Qt
         shell: pwsh
         run: |
-          & .\build\Release\daw.exe info > ci-info-output.json
+          $cache = Get-Content build/core-release/CMakeCache.txt -Raw
+          if ($cache -notmatch 'DAWAI_BUILD_QT_UI:STRING=OFF') { Write-Error 'DAWAI_BUILD_QT_UI no es OFF'; exit 1 }
+          if (Select-String -Path build/core-release/CMakeCache.txt -Pattern '^Qt6_DIR:|^Qt6Core_DIR:' -Quiet) { Write-Error 'CMakeCache contiene Qt en core-only'; exit 1 }
+          if (Test-Path build/core-release/Release/dawai-studio.exe) { Write-Error 'dawai-studio.exe no debe existir en core-only'; exit 1 }
+          Get-ChildItem build/core-release/Release | Select-Object Name, Length
+
+      - name: Tests del nucleo (FULL, runner selectivo en paralelo)
+        shell: pwsh
+        run: |
+          python scripts/run_tests.py --exe build/core-release/Release/daw_tests.exe --level full --jobs 4 --report build/core-release/test-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Content ci-info-output.json | Select-Object -First 5
+
+      - name: Smoke daw.exe info
+        shell: pwsh
+        run: |
+          & .\build\core-release\Release\daw.exe info > core-info-output.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content core-info-output.json | Select-Object -First 5
 
       - name: Publicar logs si hay fallo
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-failure-logs
+          name: ci-core-failure-logs
           path: |
-            ci-configure-output.txt
-            ci-test-output.txt
-            ci-info-output.json
-            build/test-report.json
+            build/core-release/test-report.json
+            core-info-output.json
+          if-no-files-found: ignore
+
+  qt-studio:
+    name: DAWAI Studio (Qt 6.12.1, Release)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache Qt 6.12.1 (repositorio oficial)
+        id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\Qt
+            ${{ env.LOCALAPPDATA }}\QtInstallerCache
+          key: qt-6.12.1-msvc2022_64-official-v1
+
+      - name: Instalar Qt 6.12.1 MSVC 2022 x64 (repositorio oficial, con SHA)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python scripts/install_qt.py --outputdir C:/Qt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verificar version real de Qt
+        shell: pwsh
+        run: |
+          $v = & 'C:\Qt\6.12.1\msvc2022_64\bin\qmake6.exe' -query QT_VERSION
+          Write-Host "Qt version: $v"
+          if ($v -ne '6.12.1') { Write-Error "Qt inesperado: $v"; exit 1 }
+
+      - name: Configurar preset Qt Studio
+        shell: pwsh
+        run: |
+          cmake --preset windows-qt-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compilar Qt Studio (Release)
+        shell: pwsh
+        run: |
+          cmake --build --preset qt-release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Tests del nucleo (FULL)
+        shell: pwsh
+        run: |
+          python scripts/run_tests.py --exe build/qt-release/Release/daw_tests.exe --level full --jobs 4 --report build/qt-release/test-report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Tests Qt (Qt Test + QuickTest + smoke del ejecutable)
+        shell: pwsh
+        run: |
+          ctest --test-dir build/qt-release -C Release -R "tst_|dawai_studio_smoke" --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Desplegar con windeployqt en carpeta limpia
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          if (-not (Test-Path $vcvars)) { Write-Error "vcvars64.bat no encontrado: $vcvars"; exit 1 }
+          cmd /c "call `"$vcvars`" >nul 2>&1 && cmake --install build/qt-release --config Release --prefix build/qt-release/clean"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem build/qt-release/clean/bin | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Verificar ejecucion desde carpeta limpia (sin Qt en PATH)
+        shell: pwsh
+        run: |
+          $clean = (Resolve-Path build/qt-release/clean/bin).Path
+          $exe = Join-Path $clean 'dawai-studio.exe'
+          if (-not (Test-Path $exe)) { Write-Error 'dawai-studio.exe no desplegado'; exit 1 }
+          if (-not (Test-Path (Join-Path $clean 'vc_redist.x64.exe'))) { Write-Error 'vc_redist.x64.exe no desplegado'; exit 1 }
+          Get-ChildItem Env: | Where-Object { $_.Name -like 'QT_*' } | Remove-Item -ErrorAction SilentlyContinue
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $out = Join-Path $env:RUNNER_TEMP 'studio-out.txt'
+          $err = Join-Path $env:RUNNER_TEMP 'studio-err.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList '--version' -WorkingDirectory $clean -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          Write-Host (Get-Content $out -Raw)
+          if ($p.ExitCode -ne 0) { Write-Error "version exit=$($p.ExitCode)"; exit 1 }
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $clean -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          Write-Host (Get-Content $out -Raw)
+          if ($p.ExitCode -ne 0) { Write-Error "smoke exit=$($p.ExitCode)"; Get-Content $err -Raw; exit 1 }
+
+      - name: Publicar logs si hay fallo
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-qt-failure-logs
+          path: |
+            build/qt-release/test-report.json
           if-no-files-found: ignore

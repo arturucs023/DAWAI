@@ -1,7 +1,7 @@
 # MIGRATION_PLAN — Reconstrucción de la interfaz de DAWAI Studio con Qt 6 + QML
 
 - **Fecha:** 2026-12-16 · **Base:** `docs/qt6-migration/PHASE_0_AUDIT.md` (commit `0791cb1`)
-- **Estado:** plan aprobable. **Nada de esto está implementado todavía**; la Fase 1 empieza tras revisar las decisiones abiertas de la auditoría (§11).
+- **Estado:** Fase 0 aprobada. **Fase 1 ejecutada** (rama `feature/qt6-migration`; resultados en `docs/qt6-migration/PHASE_1_REPORT.md`). Actualización: se incorpora la **Fase 2A — Visual Design & UX** antes de la Fase 3, la revisión de riesgos técnicos del puente Qt (§2.9) y el diseño de integración futura de IA (`AI_INTEGRATION_FUTURE.md`). Las Fases 2/2A en adelante no están iniciadas.
 - **Objetivo:** sustituir progresivamente la GUI Win32 por una UI Qt Quick/QML de calidad profesional, conservando íntegro el núcleo C++20 (WASAPI, VST3, CLAP, MIDI, DSP, PDC, dispatcher, MCP, API, SDK y formato de proyecto).
 
 ---
@@ -15,6 +15,7 @@
 5. **La GUI anterior no se elimina** hasta superar el gate de retirada (§11). `daw-gui.exe` (Win32) y `dawai-studio.exe` (Qt) conviven durante toda la migración.
 6. **Licencias revisadas antes de elegir dependencias** (§9): Qt 6.12.1 LTS, solo módulos LGPLv3/comercial (o licencia comercial), activos Inter (OFL 1.1) y Lucide (ISC/MIT) con sus textos.
 7. **Metodología por fases:** en cada fase: compilar con CMake, ejecutar suite del núcleo + pruebas nuevas, ejecutar la app real, capturar pantallazos reales y verificar rendimiento/accesibilidad. No se declara una fase completada con errores funcionales o visuales abiertos.
+8. **Calidad visual como criterio de aceptación independiente:** ninguna vista definitiva (Fase 3+) se implementa antes de que el usuario apruebe una dirección visual salida de la **Fase 2A — Visual Design & UX**. La migración no busca reproducir la GUI Win32 en QML; busca una interfaz profesional moderna con identidad propia (§5, Fase 2A).
 
 ---
 
@@ -208,6 +209,35 @@ Reglas: unidad base 4 px (4/8/12/16/24), radios 4 (controles) / 6 (cards) / 8 (p
 - **Rutas de datos:** en `main()` antes de crear el `Dispatcher`, fijar `DAWAI_LIBRARY_DB` y `DAWAI_LEARN_PROGRESS` a `QStandardPaths::AppDataLocation` si no vienen definidas por el entorno. Así se evita el fallo silencioso al instalar en `Program Files` sin tocar el núcleo. `WorkspaceState` usa `QSettings` (organización/app propias).
 - **MCP/API/SDK:** intactos. La app Qt es un cliente más del dispatcher en su proceso, igual que la GUI Win32; `daw.exe mcp/serve/render/info/script` no cambian. Se ejecutan sus suites existentes en cada fase como regresión de contrato.
 
+### 2.9 Riesgos técnicos del puente Qt: revisión obligatoria (Fase 1+)
+
+Esta revisión se incorpora al plan tras la aprobación de Fase 1. Ninguno de estos puntos se resuelve con optimizaciones invasivas del núcleo durante la migración; los que requieran cambio de núcleo se documentan y se abordan solo con aprobación y tests.
+
+1. **Interbloqueo de `BlockingQueuedConnection` en `PluginEditorBridge`.**
+   - *Riesgo:* si el hilo GUI llama al worker con `BlockingQueuedConnection` mientras el worker llama al GUI con `BlockingQueuedConnection` (o espera al GUI), ambos se bloquean; también si el hilo GUI se bloquea esperando al worker y el worker necesita al GUI para completar.
+   - *Diseño obligatorio:* prohibido GUI→worker bloqueante. El único cruce bloqueante permitido es worker→GUI para `openEditor/closeEditor`, y aun así el worker **no** usará `BlockingQueuedConnection` directo: enviará la petición con `QueuedConnection` y esperará en una condición/promesa con **timeout** (p. ej. 5 s), cancelable al apagar. El worker nunca tendrá locks del `Dispatcher`/motor tomados mientras espera al GUI. El hilo GUI debe tener el event loop activo (no bloquearlo en diálogos modales durante la apertura). Se cubre con test de hilo que simula editor lento y cierre de app simultáneo.
+   - *Riesgo específico de plugins:* `WasapiEngine::publish()` cierra editores del renderer anterior bajo lock; el editor abierto puede quedar destruido tras publicar. La UI debe tratar `plugin.open_editor/close_editor` como estado transitorio, cerrar/reabrir de forma segura y no asumir ventana viva tras una mutación.
+2. **Afinidad de hilos y ciclo de vida de objetos Qt.**
+   - `ControlWorker`, `Dispatcher` y `WasapiEngine` se crean **dentro** del `QThread` de control (slot `started`), no en el hilo GUI ni como miembros con parent cruzado; se destruyen en el mismo hilo antes de `quit()` (orden: detener jobs/timers → `WasapiEngine::stop()` → liberar `Dispatcher` → liberar worker). Los QObject de GUI pertenecen al hilo GUI y se destruyen antes de salir del event loop. Nada de `QObject` con parent entre hilos; conexiones con `Qt::QueuedConnection` y contextos válidos; `QPointer`/`QMetaObject::Connection` para callbacks a objetos posiblemente destruidos.
+3. **Seguridad durante el cierre de la aplicación.**
+   - Secuencia explícita en `Application`: (a) marcar `closing` y rechazar nuevas peticiones; (b) cancelar trabajos/Jobs cuando sea posible y dejar de emitir timers de UI/medidores; (c) pedir apagado del worker con timeout (si hay comando síncrono largo en curso, mostrar estado «cerrando» y esperar con límite; no `terminate()`); (d) el worker cierra editores de plugins, detiene motores WASAPI (join del hilo RT) y sale; (e) `QThread::wait` acotado; (f) destruir engine QML y controladores. Prohibido que callbacks tardíos del worker toquen modelos/QML destruidos: cada petición lleva `epoch` y el `DispatcherClient` descarta respuestas si el cliente está cerrado o el epoch cambió. Crash/cierre forzado no debe dejar archivos `.tmp` (el núcleo ya escribe atómico).
+4. **Sincronización de datos entre modelos GUI y el hilo de renderizado de Scene Graph.**
+   - Los `QAbstractItemModel` viven en el hilo GUI; el hilo de render de Qt Quick lee/actualiza `QSGNode` en `updatePaintNode`. **Está prohibido que `updatePaintNode` lea directamente modelos, vectores o `Dispatcher` mientras el hilo GUI los muta** (data race). Cada item Scene Graph mantiene un **snapshot inmutable propio** (vectores de notas/clips/puntos, waveform ya calculada) que se actualiza **solo en el hilo GUI** (`syncFromModel()` al cambiar modelo/estado) y se publica al hilo de render con `update()`; `updatePaintNode` solo consume ese snapshot (intercambio seguro con mutex corto o copia inmutable al marcar sucio; nunca locks durante el dibujo). Recursos GPU (geometría, texturas, atlas) se crean/destruyen solo en el hilo de render; al destruir el item, liberar nodos con `deleteLater`/patrón Qt. Misma regla para `DMeter`/`MeterBridge`: el hilo GUI actualiza el snapshot; el render solo dibuja.
+5. **Vida útil de `WasapiEngine` y acceso seguro a sus medidores.**
+   - El engine pertenece al worker y solo se crea/arranca/reinicia/detiene allí; el reinicio por cambio de dispositivo o por error reemplaza el estado dentro del worker. La GUI **nunca** guarda punteros crudos al engine ni lo llama: `TransportController`/`MeterBridge` consumen propiedades publicadas por el worker o atómicos leídos de forma explícita (`outputPeak()`, `positionSamples()` son atómicos; `trackPeaksSnapshot()` toma el mutex compartido con el hilo RT, por lo que se invoca en el worker a ritmo acotado —20–30 Hz— y se envía por señal, no desde QML ni por cada frame). Al cerrar o cambiar de dispositivo se invalida el epoch de métricas para no mezclar picos/posición de instancias distintas. Los medidores toleran ausencia de engine (`ready()==false` → 0/«sin dispositivo»).
+6. **Acumulación de solicitudes obsoletas en `DispatcherClient`.**
+   - *Riesgo:* arrastres, teclas repetidas, búsquedas o cambios de proyecto rápidos pueden encolar cientos de comandos; el `Dispatcher` es serial y cada mutación publica renderer, así que la cola crece y ejecuta trabajo inútil.
+   - *Diseño:* cola con prioridades y **claves de coalescencia** (`coalesceKey`, p. ej. `mixer.set_gain_db:17`): una solicitud nueva sustituye a otra pendiente no iniciada con la misma clave (se resuelve el callback anterior como cancelado). Búsquedas con debounce (≈200 ms). Previews de arrastre locales con commit al soltar. Las lecturas de refresco se marcan como «descartables» si llega otra más nueva del mismo dominio. `epoch` de proyecto: al hacer `project.load/create` se descartan respuestas y solicitudes de lectura pendientes de la sesión anterior. Límite de cola con error honesto (`BUSY`) y contadores de diagnóstico (encoladas/ejecutadas/descartadas). Test de ráfaga (1.000 solicitudes) verificando que la cola no crece sin control y que el estado final converge al último valor.
+7. **Coste de reconstrucción completa del renderer tras cada mutación.**
+   - `Dispatcher::afterMutation()` llama a `transport.publish(project)` en **cada** comando mutante y `WasapiEngine::publish()` construye un `BlockRenderer` nuevo (carga WAVs, instancia plugins). En el hilo de control esto puede tardar decenas/cientos de ms con proyectos grandes.
+   - *Mitigación en la UI (sin tocar el núcleo):* commit único al soltar, `system.batch` para ediciones múltiples, prohibido despachar en `onValueChanged` de arrastres, `jobs.*` para operaciones largas, indicador de ocupado real. *Mejora futura del núcleo (no en Fase 1):* publicación incremental / dirty-tracking / reutilización de renderer o renderer dedicado por comando interactivo, con pruebas de audio y de hilos; se deja documentado como deuda técnica priorizable tras la migración.
+8. **Permisos persistentes concedidos mediante `allowDir`.**
+   - `Dispatcher::allowDir()` añade directorios a una lista que **solo crece** durante la vida del proceso; no existe comando para revocar. Conceder el directorio padre de cada archivo elegido en diálogo es necesario para que `project.save/load`, `library.add`, `render.*` etc. funcionen (hoy la GUI falla fuera del cwd), pero amplía el conjunto de rutas permitidas para siempre (p. ej. tras abrir un proyecto en `D:\`, toda esa carpeta queda permitida en la sesión).
+   - *Reglas:* conceder solo el directorio estricto necesario tras una acción explícita del usuario (diálogo nativo o argumento CLI), nunca discos completos ni `..`; registrar en bitácora cada concesión; no reutilizar permisos de una sesión en otra; para el proyecto actual basta la carpeta del proyecto y la del archivo elegido. *Limitación conocida:* no hay revocación ni permisos por operación en el núcleo; si se requiere, será un cambio aditivo aprobado (p. ej. `allowDir` con alcance/expiración o comando de revocación) con tests. Se documenta en el informe de Fase 2.
+9. **Compatibilidad entre los diferentes clientes del Dispatcher.**
+   - GUI Qt, GUI Win32, CLI, `daw serve`, MCP, SDK y extensones comparten el mismo registro de 164 comandos y semántica (permisos, `confirm`, `simulate`, `stateVersion`, errores estables, bites atómicos). La UI no debe depender de comportamientos no documentados ni crear "atajos" internos: todo lo que ofrezca debe existir ya en el dispatcher (paridad) y las pruebas del núcleo/MCP/API/SDK (516 checks) se ejecutan en cada fase. Los campos nuevos de presentación (selección, zoom, workspace) no se añaden al formato de proyecto salvo decisión explícita; viven en `WorkspaceState`/QSettings. Cualquier extensión futura del contrato (p. ej. más `jobs.*`, escenas/patrones, revocación de `allowDir`) será aditiva, versionada y probada contra todos los clientes.
+10. **Rutas de datos de usuario y empaquetado.** `DAWAI_LIBRARY_DB` y `DAWAI_LEARN_PROGRESS` se fijan a `QStandardPaths::AppDataLocation` antes de crear el `Dispatcher` (respetando si el usuario ya definió esas variables de entorno). El despliegue incluye `vc_redist.x64.exe` (windeployqt `--compiler-runtime`) y `licenses/`; se verifica ejecutando desde carpeta limpia sin Qt en `PATH`.
+
 ---
 
 ## 3. Estructura de archivos propuesta
@@ -291,20 +321,21 @@ docs/qt6-migration/  PHASE_0_AUDIT.md MIGRATION_PLAN.md PHASE_1_REPORT.md ... ph
 
 Cada fase termina con: **compilación CMake limpia + suite del núcleo + tests nuevos + ejecución real + capturas en `docs/qt6-migration/phaseN/` + informe `PHASE_N_REPORT.md`**. Sin errores funcionales/visuales abiertos no se declara completada.
 
-### Fase 1 — Integración de Qt 6 con CMake
+### Fase 1 — Integración de Qt 6 con CMake (EJECUTADA)
 
+- **Estado:** completada; evidencia en `docs/qt6-migration/PHASE_1_REPORT.md` y `docs/qt6-migration/phase1/`.
 - **Objetivo:** toolchain Qt + CMake funcionando sin tocar el núcleo ni retirar la GUI Win32.
 - **Trabajo:**
-  1. Instalar Qt 6.12.1 MSVC 2022 x64 (módulos `qtbase`, `qtdeclarative`, `qtsvg`, `qttools` si se usa; sin módulos GPL-only). Documentar método (Online Installer o `aqtinstall` con verificación de integridad) y `CMAKE_PREFIX_PATH`.
+  1. Instalar Qt 6.12.1 MSVC 2022 x64 (módulos `qtbase`, `qtdeclarative`, `qtsvg`, `qttools` si se usa; sin módulos GPL-only). Documentar método (Online Installer o `aqtinstall` con verificación de integridad) y `CMAKE_PREFIX_PATH`. **Resultado real:** `aqtinstall 3.3.0` no soporta el nuevo layout de repositorio de Qt 6.12 (`qt6_6121/qt6_6121_msvc2022_64/Updates.xml`) y el Online Installer exige cuenta; se implementó `scripts/install_qt.py`, que descarga del repositorio oficial con verificación SHA-256/SHA-1 y extrae con 7-Zip/py7zr.
   2. CMake: `cmake_minimum_required(3.25)`, `CMakePresets.json` (Release/Debug Qt, variante `core-only` para entornos sin Qt), `find_package(Qt6 6.12 COMPONENTS ...)`, `qt_standard_project_setup(REQUIRES 6.12)`, target `dawai-studio` (`qt_add_executable` + `qt_add_qml_module` con `main.cpp` mínimo que abra una ventana vacía con `ApplicationWindow` + `Text` de versión), `windeployqt` en install, copia de licencias. `dawlib`, `daw`, `daw-gui` (legacy), fixtures y `daw_tests` intactos.
-  3. `scripts/build.ps1`: delegar en CMake (o wrapper claro) y actualizar `scripts/run_tests.py` (reglas para `src/ui/**`, `tests/qt/**`, `tests/qml/**`, `CMakeLists.txt`/presets → suite correspondiente; el núcleo sigue FULL).
-  4. CI: instalar Qt 6.12.1 (acción fijada a versión + caché), compilar ambos targets, ejecutar `daw_tests` + CTest (incluye smoke Qt) y publicar artefactos si falla. `QT_QPA_PLATFORM=offscreen` para tests sin ventana.
-  5. Verificar licencias: incluir textos LGPLv3/OFL/ISC y pantalla de créditos placeholder (se completa en Fase 2).
+  3. `scripts/build.ps1`: wrapper de CMake (conserva `-RunTests` y `-Full`; añade `-Mode core|qt|auto`, `-Preset`, `-Deploy`, `-Clean`) y actualizar `scripts/run_tests.py` (reglas para `src/ui/**`, `tests/qt/**`, `tests/qml/**`, `CMakeLists.txt`/presets → suite correspondiente; el núcleo sigue FULL).
+  4. CI: instalar Qt 6.12.1 (repositorio oficial + caché), compilar ambos presets, ejecutar `daw_tests` + CTest (Qt Test, QuickTest y smoke del ejecutable) y publicar artefactos si falla. `QT_QPA_PLATFORM=offscreen` para tests sin ventana.
+  5. Verificar licencias: incluir textos LGPLv3/GPLv3 y `licenses/NOTICE.md`; pantalla de créditos completa en Fase 2.
 - **Pruebas/DoD:** CMake limpio en Release y Debug; `daw_tests` 516 ok; `dawai-studio.exe` arranca y muestra ventana vacía (captura), `daw-gui.exe` legacy sigue arrancando; CI verde con Qt; `windeployqt` produce carpeta ejecutable desde cero; sin cambios en `dawlib`/core.
 
 ### Fase 2 — Puente C++/QML y sistema de diseño
 
-- **Objetivo:** cimientos del puente y del design system, con datos reales.
+- **Objetivo:** cimientos del puente y del design system, con datos reales. **No implementa vistas definitivas**: solo componentes base, galería de desarrollo y una pantalla de validación del circuito QML↔controller↔dispatcher. Las vistas de producto llegan tras la Fase 2A y la aprobación de dirección visual.
 - **Trabajo:**
   1. `ControlWorker` + `DispatcherClient` + `ProjectController` + `TransportController` + `PermissionPolicy` + hooks centralizados (publish/play/stop/position/seek/devices/preview/editor). Arranque con `DAWAI_LIBRARY_DB`/`DAWAI_LEARN_PROGRESS` en AppData. Cola priorizada, serialización, timeouts/errores.
   2. Modelos base: `TrackListModel`, `ClipListModel`, `MidiNoteModel` + actualización incremental por resultado de comando (tabla §2.4). `WorkspaceState` (QSettings). `MeterBridge` (timer 30 Hz, atómicos).
@@ -313,9 +344,26 @@ Cada fase termina con: **compilación CMake limpia + suite del núcleo + tests n
   5. Tests: `tst_bridge` (hilo de control, cola, errores, permisos, allowDir), `tst_models` (roles/actualización), `tst_theme`/`tst_components.qml` (QuickTest), captura real con `QQuickWindow::grabWindow`. Fixture `tests/fixtures/demo_project.daw.json` versionado (o generador reproducible).
 - **DoD:** QML no referencia `Dispatcher` directo; test de hilo de control (assert de afinidad); 516 ok + tests Qt verdes; galería/interfaz mínima capturada; contraste verificado; CI ejecuta QuickTest; sin regresiones de API/MCP.
 
-### Fase 3 — Ventana principal, navegación y transporte
+### Fase 2A — Visual Design & UX (obligatoria antes de la Fase 3)
 
-- **Objetivo:** shell profesional y paridad de transporte con Studio + extras reales (grabación, undo/redo, render con progreso).
+- **Objetivo:** definir y validar la calidad visual y la experiencia de DAWAI Studio **antes** de construir las vistas definitivas. La migración no es una reproducción QML de Win32: esta fase produce dirección de arte, prototipos navegables y un sistema de identidad aprobado por el usuario.
+- **Entregables:**
+  1. **Tres propuestas visuales diferenciadas** para DAWAI Studio (p. ej. dirección A «consola oscura de alta densidad», B «estudio modular con acento cromático funcional», C «mesa de edición minimalista cinematográfica»), cada una con racional, paleta, tipografía, tratamiento de iconos, profundidad/bordes, motion y referencias de calidad (Bitwig Studio, FL Studio, Logic Pro, Ableton Live) sin copiar ninguna interfaz.
+  2. **Propuesta de identidad visual propia:** logotipo/wordmark, marca de aplicación, paleta semántica, iconografía Lucide curada, ilustraciones/estados vacíos, tono de microcopy, sonido/feedback visual.
+  3. **Prototipos visuales de alta fidelidad** (HTML/QML estático o mockups interactivos; datos de demostración claramente marcados como «DEMO») de: **Arrangement**, **Piano Roll**, **Mixer**, **Channel Rack** y **AI Producer**, más shell/transporte como contexto. Los prototipos no se envían en el producto final.
+  4. **Distribución coherente de paneles y herramientas:** top bar de transporte, navegación/espacios de trabajo, browser lateral, paneles acoplables/plegables y redimensionables, barra de estado, toasts, menús contextuales, diálogos y estados vacíos/carga/error.
+  5. **Espacios de trabajo personalizables:** definición de layouts (p. ej. «Composición», «Mezcla», «Edición MIDI», «Producción IA»), guardado/restauración de paneles, tamaños y visibilidad; qué se persiste en `WorkspaceState` y cómo se restaura en 1280×720, 1920×1080 y 2560×1440.
+  6. **Controles profesionales especializados en producción musical:** faders de alta precisión con escala/ganancia, medidores segmentados con peak-hold y clipping, knobs/pan con doble clic y teclado, clip con waveform/mini-notas, edición de notas con velocity/probabilidad, lanes de automatización, step grid, browser con preview/audición, timeline con zoom/scroll/snap. Cada control define sus estados (hover, pressed, focus, active, disabled, loading, error), unidades y comportamiento de teclado.
+  7. **Diseño de estados vacíos, menús contextuales, diálogos y notificaciones:** textos, iconografía, acciones primarias/secundarias, confirmación de acciones destructivas, toasts con duración y accesibilidad, diálogo de render/guardado/carga/ajustes.
+  8. **Adaptación a 1280×720, 1920×1080 y 2560×1440:** densidad, tamaños mínimos, comportamiento de paneles (colapso/overflow/scroll), escalado DPI (100–200 %) y tipografía legible.
+  9. **Guía de estilo viva** (`docs/qt6-migration/design/`) con tokens finales (colores con contraste medido, tipografía Inter, rejilla de espaciado, radios, sombras/elevación, motion), inventario de componentes y reglas de composición; se convertirá en la base del `Theme`/componentes QML de Fase 3+.
+- **Criterios de calidad visual (evaluación independiente de compilación/tests):** evitar apariencia de aplicación administrativa, interfaces genéricas de Qt, botones excesivamente grandes, bordes innecesarios alrededor de todo, espacios vacíos sin propósito, texto diminuto o de bajo contraste, exceso de colores/decoración y copia de la distribución Win32 anterior. Priorizar alta densidad sin saturación, jerarquía Inter clara, iconografía Lucide coherente, controles compactos y precisos, waveforms/notas legibles, faders/medidores profesionales, paneles redimensionables/plegables, interacción rápida y fluida, e identidad reconocible.
+- **Reglas:** los prototipos pueden usar datos de demostración **claramente identificados**; la aplicación final no puede simular funcionalidades (solo comandos reales del dispatcher). No se implementan las vistas definitivas (Fase 3+) hasta que el usuario apruebe una dirección visual. La aprobación se registra en un informe `PHASE_2A_REPORT.md` con capturas de los prototipos en las tres resoluciones.
+- **DoD:** tres propuestas + identidad + prototipos de las cinco vistas + guía de estilo + distribución/workspaces/estados documentados y capturados en 1280×720, 1920×1080 y 2560×1440; revisión y aprobación explícita del usuario sobre una dirección (o fusión de elementos) antes de arrancar la Fase 3.
+
+### Fase 3 — Ventana principal, navegación y transporte (requiere aprobación de Fase 2A)
+
+- **Objetivo:** shell profesional y paridad de transporte con Studio + extras reales (grabación, undo/redo, render con progreso), implementando la dirección visual aprobada en Fase 2A.
 - **Trabajo:**
   1. `Main.qml`: barra superior de transporte, navegación entre vistas (Session/Clips, Arrangement, Piano Roll, Mixer, Rack, Automation, Library, AI Producer, Learn), paneles redimensionables persistidos, status bar, toasts, diálogos (confirmación destructiva, guardar/cargar, render, ajustes shell), menús (`File/Edit/View/Transport/Help`) y tabla de atajos.
   2. `TransportController` completo: play/stop/toggle (`transport.play/stop`), tempo (`transport.set_tempo` con edición numérica y ±), posición display bar/beat + tiempo, seek (`transport.set_position`), TEST SALIDA real, master output meter real (`outputPeak`), undo/redo (`history.*`, habilitado según profundidad), nuevo/guardar/cargar con `NativeDialogService` + `allowDir` y manejo de errores, render con `JobsModel`/`jobs.start` o busy honesto, grabación real (`recording.start/stop/cancel/status` + `recording.list_devices`; si no hay dispositivo, botón deshabilitado con motivo).
@@ -429,7 +477,7 @@ Instrumentación: `QSG_RENDER_TIMING=1`, QML Profiler/Qt Creator, `QElapsedTimer
 | Riesgo | Prob. | Impacto | Mitigación |
 |---|---|---|---|
 | Licencia Qt mal elegida o incumplida al distribuir | Media | Alto (legal) | Decisión explícita §8; build solo con módulos permitidos; auditoría de licencias en Fase 8; textos y fuentes incluidos; asesoría legal |
-| Qt no instalado / instalación con cuenta o versión LTS con parches limitados | Alta | Medio | Fase 1: instalación documentada (Online Installer o `aqtinstall` fijado a 6.12.1 con verificación); CI reproducible; evaluar licencia comercial para parches de seguridad LTS |
+| Qt no instalado / instalación con cuenta o versión LTS con parches limitados | Media | Medio | `scripts/install_qt.py`: descarga directa del repositorio oficial con verificación SHA-256/SHA-1 (aqtinstall 3.3.0 no soporta el layout de Qt 6.12 y el Online Installer exige cuenta); CI reproducible con caché; evaluar licencia comercial para parches de seguridad LTS |
 | Condiciones de carrera/dispatcher desde hilos | Media | Alto | `Dispatcher`/`WasapiEngine` solo en hilo de control; tests de afinidad; QML sin acceso al núcleo; no añadir concurrencia al motor; `publish` serializado |
 | Bloqueos del hilo GUI por comandos largos (`project.load`, `render.master`, `plugin.scan`, `library.scan`) | Alta | Medio | Worker dedicado; `jobs.*` para render/MP3/análisis; busy honesto; evaluar job aditivo para `render.master`; nunca ejecutar en QML |
 | Rendimiento QML (miles de delegates/bindings) | Alta | Alto | Scene Graph C++ para elementos densos, virtualización, caché LRU, benchmarks por fase, presupuestos §7, code review de QML |
@@ -438,7 +486,7 @@ Instrumentación: `QSG_RENDER_TIMING=1`, QML Profiler/Qt Creator, `QElapsedTimer
 | Huecos del modelo (escenas, patrones, loop, metrónomo, compás, mover clip entre pistas) | Alta | Medio | UI honesta (omitir/deshabilitar con motivo); no simular; extensiones aditivas del dispatcher solo con aprobación y tests |
 | Rutas/permisos (`PERMISSION_DENIED`) y escritura junto al `.exe` | Alta | Medio | `allowDir` tras diálogo nativo + tests; `DAWAI_*` a AppData; instalación en carpeta de usuario o con permisos correctos |
 | Regresiones del núcleo/API/MCP/SDK | Baja | Alto | No tocar `dawlib`; suites existentes en cada fase y CI; pruebas de contrato MCP/API |
-| CI sin Qt / tiempos de build | Media | Medio | `install-qt-action` fijado + caché; presets; jobs en paralelo; build `core-only` opcional mientras se integra |
+| CI sin Qt / tiempos de build | Media | Medio | CI con dos jobs (core-only y Qt Studio); Qt 6.12.1 instalado con `scripts/install_qt.py` + caché de `C:\Qt`; presets; tests del núcleo en paralelo; tests Qt con `ctest` y `QT_QPA_PLATFORM=offscreen` |
 | Deriva `build.ps1` vs CMake | Alta | Bajo/Medio | Unificar en CMake + `CMakePresets.json`; script wrapper; CI usa CMake |
 | Accesibilidad insuficiente en items Scene Graph | Media | Medio | Roles/nombres/foco, inspector alternativo por teclado, auditoría con herramientas y checklist en Fase 8 |
 | Diferencias de fuentes/DPI entre máquinas | Media | Bajo | Inter embebida, tamaños lógicos, pruebas 100–200 %, golden con tolerancia |
@@ -453,10 +501,16 @@ Instrumentación: `QSG_RENDER_TIMING=1`, QML Profiler/Qt Creator, `QElapsedTimer
 
 ---
 
-## 11. Próximo paso (inicio de Fase 1, tras aprobar la auditoría)
+## 11. Estado de ejecución y próximo paso
 
-1. Confirmar decisiones abiertas (§11 de `PHASE_0_AUDIT.md`): licencia Qt, versión 6.12.1 y método de instalación, política de huecos del núcleo, rutas AppData y nombre `dawai-studio`.
-2. Instalar Qt 6.12.1 MSVC 2022 x64 con los módulos acordados y verificar `Qt6Config.cmake`.
-3. Crear rama de trabajo y ejecutar el checklist de Fase 1 (CMake + preset + target Qt vacío + CI + deploy + licencias), sin modificar el núcleo ni retirar la GUI Win32.
+- **Fase 0:** aprobada (documentos `PHASE_0_AUDIT.md` y este plan, commit de Fase 0 en la rama `feature/qt6-migration`).
+- **Fase 1:** ejecutada y documentada en `docs/qt6-migration/PHASE_1_REPORT.md` (rama `feature/qt6-migration`, commit independiente de Fase 1). Decisiones aplicadas: Qt 6.12.1 MSVC 2022 x64 bajo LGPLv3 con enlace dinámico; instalación reproducible desde el repositorio oficial (`scripts/install_qt.py`); CMake + `CMakePresets.json` con presets `windows-core-{release,debug}` y `windows-qt-{release,debug}`; `scripts/build.ps1` wrapper de CMake; `dawai-studio.exe` con QML module `Dawai.Studio` mínimo; `windeployqt` con carpeta limpia verificada; CI para ambos modos; `licenses/` con LGPLv3/GPLv3/NOTICE; pruebas Qt (`tst_studio_smoke`, `tst_qml_shell`, `dawai_studio_smoke`); núcleo sin modificaciones y GUI Win32 conservada.
+- **Siguiente paso:** a la espera de aprobación del usuario. El orden previsto es **Fase 2** (puente C++/QML y componentes base, sin vistas definitivas) → **Fase 2A — Visual Design & UX** (tres propuestas visuales, identidad, prototipos de Arrangement/Piano Roll/Mixer/Channel Rack/AI Producer, guía de estilo y aprobación de dirección visual) → **Fase 3** (vistas definitivas solo tras la aprobación).
 
-> Este documento es un plan; la implementación comienza en Fase 1 y cada fase se reportará con compilación, tests, ejecución real y capturas.
+---
+
+## 12. Integración futura de IA (LLM) — fuera de alcance de la Fase 1
+
+El tutor actual (`tutor.ask` / `tutor.apply`) es un **motor de reglas local y determinista**, no un LLM; la Fase 7 construye el panel AI Producer sobre ese tutor y comandos reales del dispatcher. La integración real con modelos de lenguaje (proveedores externos por API, modelos locales, selección de proveedor/modelo, *tool calling* sobre el dispatcher, contexto musical/proyecto, propuestas antes de ejecutar, dry-run y aprobación, undo de acciones de agentes, historial de acciones de IA, control de permisos/costes y almacenamiento seguro de credenciales) está documentada como fase futura en **`docs/qt6-migration/AI_INTEGRATION_FUTURE.md`**. **No se implementa en la Fase 1** ni en las fases 2–8; solo se fija su contrato para no hipotecar la arquitectura.
+
+> Este documento es un plan vivo; cada fase se reporta con compilación, tests, ejecución real y capturas. La Fase 1 ya está ejecutada; las demás no comienzan sin aprobación.

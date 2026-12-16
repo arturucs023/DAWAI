@@ -13,21 +13,43 @@ misma superficie de operaciones que la interfaz gráfica (paridad interfaz/API).
 ## Arranque rápido (Windows)
 
 Requisitos: Visual Studio 2022 Build Tools con carga de trabajo
-«Desarrollo de escritorio con C++» (MSVC v143, Windows SDK, CMake).
+«Desarrollo de escritorio con C++» (MSVC v143, Windows SDK), CMake >= 3.25
+(`python -m pip install cmake==4.4.4`) y, solo para la interfaz Qt Studio,
+Qt 6.12.1 MSVC 2022 x64 (ver `docs/qt6-migration/`).
+
+La compilación está unificada en CMake + `CMakePresets.json`:
 
 ```powershell
-# Desde la raíz del repo, en una terminal de PowerShell:
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
-.\build\Release\daw.exe --help
-.\build\Release\daw_tests.exe
+# Core-only (sin Qt): CLI, GUI Win32 legacy, fixtures y tests
+cmake --preset windows-core-release
+cmake --build --preset core-release
+ctest --preset core-release
+.\build\core-release\Release\daw.exe --help
+
+# DAWAI Studio (Qt 6.12.1 + QML). Si Qt no esta, configure falla con mensaje claro.
+python .\scripts\install_qt.py --outputdir C:\Qt   # instalacion reproducible (repo oficial + SHA)
+cmake --preset windows-qt-release
+cmake --build --preset qt-release
+ctest --preset qt-release -R "tst_|dawai_studio_smoke"
+
+# Despliegue con windeployqt en carpeta limpia
+cmake --install build\qt-release --config Release --prefix build\qt-release\clean
+.\build\qt-release\clean\bin\dawai-studio.exe --version
 ```
 
-O con el script (detecta VS vía vswhere y compila con MSVC directamente):
+Wrapper compatible con CMake (sustituye al build artesanal; conserva `-RunTests` y `-Full`):
 
 ```powershell
-.\scripts\build.ps1
-.\build\daw_tests.exe
+.\scripts\build.ps1                      # auto: Qt si esta instalado; si no, core-only
+.\scripts\build.ps1 -Mode core -RunTests
+.\scripts\build.ps1 -Mode qt -RunTests
+.\scripts\build.ps1 -Mode qt -Deploy     # build + windeployqt en build\qt-release\clean
+```
+
+Documentación de la migración Qt: `docs/qt6-migration/` (auditoría, plan, riesgos,
+informe de Fase 1 y diseño futuro de IA).
+
+```powershell
 python .\examples\agents.py   # agentes especializados end-to-end
 ```
 
@@ -47,8 +69,11 @@ python .\examples\agents.py   # agentes especializados end-to-end
 # Info del sistema / capacidades
 .\build\daw.exe info
 
-# GUI base (Win32): transporte, pistas, piano roll, guardar/cargar/render
-.\build\daw-gui.exe
+# GUI Win32 legacy (se conserva hasta superar el gate de retirada)
+.\build\core-release\Release\daw-gui.exe
+
+# Nueva interfaz Qt 6 / QML (Fase 1: andamiaje; vistas definitivas tras Fase 2A)
+.\build\qt-release\Release\dawai-studio.exe
 ```
 
 Formato de comandos (API local y ejemplo para `tools/call` de MCP):

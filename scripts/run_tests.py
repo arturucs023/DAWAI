@@ -51,6 +51,11 @@ MODULE_RULES = [
     ("src/ai/", {"ai-mcp"}),
     ("src/main.cpp", {"commands", "ai-mcp"}),
     ("src/gui_main.cpp", set()),          # la GUI no tiene suite propia: suelo smoke
+    ("src/ui/", {"qt-studio"}),            # UI Qt: la cubren los tests Qt (ctest); nucleo -> suelo smoke
+    ("tests/qt/", {"qt-studio"}),
+    ("tests/qml/", {"qt-studio"}),
+    ("licenses/", set()),
+    ("scripts/install_qt.py", set()),
     ("tests/clap_test_plugin.cpp", {"plugins-clap"}),
     ("tests/vst3_test_plugin.cpp", {"plugins-vst3"}),
     ("tests/", None),                      # monolith: cualquier cambio en tests -> FULL
@@ -60,6 +65,7 @@ MODULE_RULES = [
     ("examples/extensions/", {"extensions"}),
     ("examples/", {"extensions", "scripting"}),
     ("CMakeLists.txt", None),
+    ("CMakePresets.json", None),
     ("scripts/build.ps1", None),
     (".github/", None),
     ("docs/", set()),

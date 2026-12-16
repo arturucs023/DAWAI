@@ -1,0 +1,131 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "displayName": "Windows x64 (Visual Studio 17 2022)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "windows-core-release",
+      "inherits": "windows-base",
+      "displayName": "Core-only Release (sin Qt)",
+      "binaryDir": "${sourceDir}/build/core-release",
+      "cacheVariables": {
+        "DAWAI_BUILD_QT_UI": "OFF"
+      }
+    },
+    {
+      "name": "windows-core-debug",
+      "inherits": "windows-base",
+      "displayName": "Core-only Debug (sin Qt)",
+      "binaryDir": "${sourceDir}/build/core-debug",
+      "cacheVariables": {
+        "DAWAI_BUILD_QT_UI": "OFF"
+      }
+    },
+    {
+      "name": "windows-qt-release",
+      "inherits": "windows-base",
+      "displayName": "DAWAI Studio Qt 6.12.1 Release",
+      "binaryDir": "${sourceDir}/build/qt-release",
+      "cacheVariables": {
+        "DAWAI_BUILD_QT_UI": "ON"
+      }
+    },
+    {
+      "name": "windows-qt-debug",
+      "inherits": "windows-base",
+      "displayName": "DAWAI Studio Qt 6.12.1 Debug",
+      "binaryDir": "${sourceDir}/build/qt-debug",
+      "cacheVariables": {
+        "DAWAI_BUILD_QT_UI": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "core-release",
+      "configurePreset": "windows-core-release",
+      "configuration": "Release"
+    },
+    {
+      "name": "core-debug",
+      "configurePreset": "windows-core-debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "qt-release",
+      "configurePreset": "windows-qt-release",
+      "configuration": "Release"
+    },
+    {
+      "name": "qt-debug",
+      "configurePreset": "windows-qt-debug",
+      "configuration": "Debug"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "core-release",
+      "configurePreset": "windows-core-release",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "core-debug",
+      "configurePreset": "windows-core-debug",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "qt-release",
+      "configurePreset": "windows-qt-release",
+      "configuration": "Release",
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "qt-debug",
+      "configurePreset": "windows-qt-debug",
+      "configuration": "Debug",
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}

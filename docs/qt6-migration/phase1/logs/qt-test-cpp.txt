@@ -1,0 +1,10 @@
+********* Start testing of StudioSmokeTest *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : StudioSmokeTest::initTestCase()
+PASS   : StudioSmokeTest::qtVersionMatchesExpected()
+QWARN  : StudioSmokeTest::loadsMainQmlWithoutWarnings() QFontDatabase: Cannot find font directory C:/Qt/6.12.1/msvc2022_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+PASS   : StudioSmokeTest::loadsMainQmlWithoutWarnings()
+PASS   : StudioSmokeTest::cleanupTestCase()
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 62ms
+********* Finished testing of StudioSmokeTest *********

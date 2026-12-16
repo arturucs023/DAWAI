@@ -1,0 +1,6 @@
+﻿version exit=0: DAWAI Studio 0.1.0 (Qt 6.12.1, build Qt 6.12.1, MSVC 2022 x64)
+smoke exit=0: SMOKE OK DAWAI Studio 0.1.0 (Qt 6.12.1, modulo QML Dawai.Studio cargado)
+screenshot exit=0: SCREENSHOT OK C:/Users/artur/Documents/projects/DAW/docs/qt6-migration/phase1/clean-folder-screenshot.png 1120x700
+PATH usado: C:\WINDOWS\System32;C:\WINDOWS
+vc_redist: True
+licencias: GPL-3.0.txt, LGPL-3.0.txt, NOTICE.md
