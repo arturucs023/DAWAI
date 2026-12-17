@@ -207,3 +207,15 @@ Evidencia: `phase2b2/perf_results.json` (daemon/SDK, `scripts/phase2b2_bench.py`
 ## 8. Solicitud de aprobacion
 
 Se solicita revision y aprobacion de la Fase 2B.2 antes de iniciar la Fase 2B.3 (Live Agent Follow). No se ha iniciado ningun trabajo de 2B.3, grafos 2B.4-2B.8, aprobaciones 2B.9/2B.10 ni Fase 3. No se requiere nueva dependencia externa ni reescritura mayor; los cambios de nucleo fueron aditivos/correctivos y documentados (historial undo, Float32 WAV, transporte `waitReadable`/cierre).
+
+
+---
+
+## Addendum 2B.3 - Correccion de evidencia de capturas 2B.2
+
+Durante 2B.3 se investigaron dos problemas de evidencia de 2B.2:
+
+1. `studio_reopen_persisted.png` mostraba una sesion cerrada/vacia al reabrir Studio con `--connect --session <sid>`. Causa real: `QGuiApplication` consume opciones con guion simple/estilo X11 y mutaba `argc/argv` antes del parser de `dawai-studio`, de modo que `--session` llegaba vacio al worker IPC (`SESSION_NOT_FOUND` / "faltan sessionId o sessionToken para adjuntar"). Corregido en `src/ui/main.cpp` copiando los argumentos originales antes de construir `QGuiApplication`; cubierto por `tests/python/test_live_follow_studio.py` y por la demo 2B.2 regenerada.
+2. `studio_live_mcp_updates.png` no mostraba notas porque la shell 2B.2 no seguia automaticamente el clip/notas creados por MCP. Con Live Follow (2B.3) la shell selecciona y muestra el Piano Roll con las notas reales.
+
+Ambas capturas se regeneraron con `scripts/phase2b2_studio_process_demo.py` el 2026-12-17 (evidencia en `phase2b2/` y log `phase2b3/phase2b2_screenshot_fix.log` / `phase2b3/logs/phase2b2-studio-demo-rerun.txt`). Las capturas 2B.3 de la nueva shell muestran el mismo caso en `phase2b3/live_follow_midi_notes.png` y `phase2b3/reconnect_restored_project.png`.

@@ -1,0 +1,4 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/phase2b3_opencode_check.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\qt-release\Release --out-dir C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b3 --timeout 105
+[opencode] attempted=True ok=True tracks=['OpenCode Track']
+
+[exit=0 wall=10.32s]

@@ -1,8 +1,7 @@
-// DAWAI Studio - Shell de validación de la Fase 2 (puente C++/QML).
+// DAWAI Studio - Shell de validacion (Fase 2B.3: Live Agent Follow).
 // NO es una vista definitiva de producto: Arrangement, Piano Roll, Mixer,
-// Channel Rack y AI Producer se diseñan en la Fase 2A y se implementan desde
-// la Fase 3. Todos los datos y acciones de esta pantalla son reales y pasan
-// por DispatcherClient (salvo las etiquetas de estado del propio puente).
+// Channel Rack, Device Rack y AI Producer se disenan en Fase 2A/3. Todos los
+// datos y acciones de esta pantalla son reales y pasan por DispatcherClient.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -23,6 +22,8 @@ ApplicationWindow {
     property string qtVersion: ""
     property string buildQtVersion: ""
     property string buildArch: ""
+    property int highlightTick: 0
+    property string expandedGroupId: ""
 
     function bridgeStateLabel() {
         if (!app || !app.client) return "sin puente"
@@ -38,6 +39,35 @@ ApplicationWindow {
     }
     function clipKindLabel(kind) { return kind === "midi" ? "MIDI" : "AUDIO" }
     function dbText(db) { return db <= -99 ? "-inf dB" : db.toFixed(1) + " dB" }
+    function kindColor(kind) {
+        if (kind === "created") return Theme.green
+        if (kind === "deleted" || kind === "conflict") return Theme.red
+        if (kind === "pending") return Theme.yellow
+        if (kind === "selected") return Theme.blue
+        return Theme.accent
+    }
+    function hl(entityType, entityId) {
+        var tick = highlightTick
+        if (!app || !app.agentActivity || !entityId) return { found: false }
+        return app.agentActivity.highlightFor(entityType, entityId)
+    }
+    function severityColor(sev) {
+        if (sev === "error") return Theme.red
+        if (sev === "warning") return Theme.accent
+        if (sev === "info") return Theme.blue
+        if (sev === "muted") return Theme.textSecondary
+        return Theme.green
+    }
+    function compactSessionId(id) {
+        if (!id) return "—"
+        return id.length > 14 ? id.substring(0, 11) + "…" : id
+    }
+
+    Connections {
+        target: app.agentActivity.highlights
+        function onHighlightChanged() { window.highlightTick++ }
+        function onCountChanged() { window.highlightTick++ }
+    }
 
     Rectangle {
         id: topBar
@@ -75,7 +105,7 @@ ApplicationWindow {
                     border.width: 1
                     implicitWidth: phaseBadge.implicitWidth + 12
                     implicitHeight: 20
-                    Text { id: phaseBadge; anchors.centerIn: parent; text: "FASE 2 · PUENTE C++/QML"; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.6 }
+                    Text { id: phaseBadge; anchors.centerIn: parent; text: "FASE 2B.3 · LIVE FOLLOW"; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.6 }
                 }
             }
 
@@ -93,6 +123,7 @@ ApplicationWindow {
                     tooltip: app.transport.playing ? "Detener (transport.stop)" : "Reproducir (transport.play)"
                     accessibleName: app.transport.playing ? "Detener reproduccion" : "Reproducir"
                     onClicked: {
+                        app.agentActivity.notifyManualInteraction("transporte")
                         if (app.transport.playing) app.transport.stop()
                         else app.transport.play()
                     }
@@ -105,7 +136,10 @@ ApplicationWindow {
                     enabled: app.client.ready && !app.client.closing
                     tooltip: "Detener (transport.stop)"
                     accessibleName: "Detener"
-                    onClicked: app.transport.stop()
+                    onClicked: {
+                        app.agentActivity.notifyManualInteraction("transporte")
+                        app.transport.stop()
+                    }
                 }
                 Column {
                     Layout.leftMargin: 4
@@ -131,17 +165,17 @@ ApplicationWindow {
 
             Rectangle { width: 1; height: 22; color: Theme.line }
 
-            // Medidor de salida real (MeterBridge desde atomicos del WasapiEngine)
+            // Medidor de salida real
             RowLayout {
                 spacing: 6
                 DMeter {
                     id: outputMeter
                     orientation: Qt.Horizontal
-                    implicitWidth: 84
-                    Layout.preferredWidth: 84
+                    implicitWidth: 72
+                    Layout.preferredWidth: 72
                     Layout.preferredHeight: 8
                     Layout.alignment: Qt.AlignVCenter
-                    segments: 14
+                    segments: 12
                     levelDb: app.transport.outputPeakDb
                     holdDb: app.transport.peakHoldDb
                     accessibleName: "Medidor de salida real"
@@ -152,7 +186,7 @@ ApplicationWindow {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeMicro
                     font.features: ({ "tnum": 1 })
-                    Layout.preferredWidth: 48
+                    Layout.preferredWidth: 46
                 }
             }
 
@@ -174,7 +208,7 @@ ApplicationWindow {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeCaption
                     elide: Text.ElideRight
-                    Layout.maximumWidth: 210
+                    Layout.maximumWidth: 175
                     ToolTip.visible: audioStatusMouse.containsMouse && app.client.audioError.length > 0
                     ToolTip.text: app.client.audioError
                     ToolTip.delay: 300
@@ -182,7 +216,7 @@ ApplicationWindow {
                 }
             }
 
-            // Estado de conexion (standalone / sesion compartida)
+            // Estado de conexion real (standalone / sesion compartida)
             RowLayout {
                 spacing: 6
                 Rectangle {
@@ -206,23 +240,10 @@ ApplicationWindow {
                     MouseArea { id: connStatusMouse; anchors.fill: parent; hoverEnabled: true }
                 }
             }
-
-            Text {
-                text: "v" + app.client.stateVersion
-                color: Theme.textSecondary
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeCaption
-                font.weight: Font.DemiBold
-                font.features: ({ "tnum": 1 })
-                ToolTip.visible: hoveredVersion.hovered
-                ToolTip.text: "stateVersion del Dispatcher (monotonico por mutacion)"
-                ToolTip.delay: 300
-                HoverHandler { id: hoveredVersion }
-            }
         }
     }
 
-    // Cuerpo principal: tres paneles redimensionables (SplitView)
+    // Cuerpo principal: proyecto (izq) + Live Follow contextual (centro) + actividad/diagnostico (der)
     DSplitView {
         id: mainSplit
         anchors.left: parent.left
@@ -234,13 +255,13 @@ ApplicationWindow {
         // ---------------- Panel izquierdo: proyecto y pistas reales ----------------
         Rectangle {
             SplitView.minimumWidth: 200
-            SplitView.preferredWidth: 264
+            SplitView.preferredWidth: 228
             color: Theme.bg1
             border.color: "transparent"
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 12
+                anchors.margins: 10
                 spacing: 8
 
                 DSectionHeader { text: "Proyecto"; meta: window.bridgeStateLabel() }
@@ -248,13 +269,13 @@ ApplicationWindow {
                     text: app.project.projectName
                     color: Theme.text
                     font.family: Theme.fontFamily
-                    font.pixelSize: 16
+                    font.pixelSize: 15
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
                 Text {
-                    text: app.project.trackCount + " pistas  ·  " + app.project.clipCount + " clips  ·  " + app.project.noteCount + " notas"
+                    text: app.project.trackCount + " pistas · " + app.project.clipCount + " clips · " + app.project.noteCount + " notas"
                     color: Theme.textSecondary
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeCaption
@@ -280,21 +301,22 @@ ApplicationWindow {
                         delegate: Rectangle {
                             id: trackRow
                             width: ListView.view ? ListView.view.width : 200
-                            height: 38
+                            height: 44
                             radius: Theme.radiusControl
                             property bool isSelected: model.trackId === app.project.selectedTrackId
+                            property var trHl: window.hl("track", model.trackId)
                             color: isSelected ? Theme.panel2 : (trackMouse.containsMouse ? Theme.panel : "transparent")
                             border.width: 1
-                            border.color: isSelected ? Theme.accent : "transparent"
+                            border.color: trHl.found ? window.kindColor(trHl.kind) : (isSelected ? Theme.accent : "transparent")
                             Accessible.role: Accessible.ListItem
                             Accessible.name: model.name + ", " + model.kind + ", " + model.midiClipCount + " clips MIDI, " + model.audioClipCount + " clips de audio"
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 8
                                 anchors.rightMargin: 8
-                                spacing: 8
+                                spacing: 7
                                 Rectangle {
-                                    width: 3; height: 22; radius: 1.5
+                                    width: 3; height: 24; radius: 1.5
                                     color: Theme.trackColor(model.trackIndex)
                                     Layout.alignment: Qt.AlignVCenter
                                 }
@@ -320,6 +342,16 @@ ApplicationWindow {
                                     }
                                 }
                                 Text {
+                                    visible: trHl.found === true
+                                    text: trHl.found ? (trHl.symbol + " " + trHl.kindLabel) : ""
+                                    color: trHl.found ? window.kindColor(trHl.kind) : Theme.textSecondary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 9
+                                    font.weight: Font.DemiBold
+                                    Layout.maximumWidth: 58
+                                    elide: Text.ElideRight
+                                }
+                                Text {
                                     text: model.midiClipCount + "M " + model.audioClipCount + "A"
                                     color: Theme.textSecondary
                                     font.family: Theme.fontFamily
@@ -332,314 +364,356 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: app.project.selectTrack(model.trackId)
+                                onClicked: {
+                                    app.agentActivity.notifyManualInteraction("seleccion de pista")
+                                    app.project.selectTrack(model.trackId)
+                                }
                             }
                         }
                     }
 
                     DEmptyState {
                         anchors.centerIn: parent
-                        width: Math.min(220, parent.width)
+                        width: Math.min(200, parent.width)
                         visible: app.project.trackCount === 0
                         iconName: "layers"
-                        title: "Proyecto vacío"
-                        description: "Carga un archivo .daw.json por línea de comandos o crea una pista MIDI para validar el puente."
+                        title: "Proyecto vacio"
+                        description: "Carga un proyecto .daw.json o deja que un agente externo cree una pista en la sesion compartida."
                     }
                 }
 
                 DButton {
                     Layout.fillWidth: true
-                    text: "Añadir pista MIDI"
+                    text: "Anadir pista MIDI"
                     iconName: "plus"
                     variant: "secondary"
                     compact: true
                     enabled: app.client.ready && !app.client.closing
                     tooltip: "Ejecuta track.create (midi) por el Dispatcher"
-                    onClicked: app.project.createTrack("midi", "Pista MIDI")
+                    onClicked: {
+                        app.agentActivity.notifyManualInteraction("crear pista")
+                        app.project.createTrack("midi", "Pista MIDI")
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Shell de validacion 2B.3. No es la UI final de producto."
+                    color: Theme.textDisabled
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 9
+                    wrapMode: Text.WordWrap
                 }
             }
         }
 
-        // ---------------- Panel central: clips y notas reales ----------------
-        Rectangle {
+        // ---------------- Panel central: Live Agent Follow ----------------
+        FollowValidationSurface {
             SplitView.fillWidth: true
             SplitView.minimumWidth: 420
-            color: Theme.bg0
-
-            DSplitView {
-                anchors.fill: parent
-                orientation: Qt.Vertical
-
-                // Clips de la pista seleccionada
-                Item {
-                    SplitView.minimumHeight: 140
-                    SplitView.preferredHeight: 210
-                    SplitView.fillWidth: true
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 8
-
-                        DSectionHeader {
-                            text: "Clips de la pista"
-                            meta: app.project.selectedTrackId !== 0 ? (app.project.trackClips.count + " clips") : "sin pista seleccionada"
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-
-                            ListView {
-                                id: clipList
-                                anchors.fill: parent
-                                clip: true
-                                spacing: 2
-                                model: app.project.trackClips
-                                visible: count > 0
-                                delegate: Rectangle {
-                                    width: ListView.view ? ListView.view.width : 400
-                                    height: 34
-                                    radius: Theme.radiusControl
-                                    property bool isSelected: model.clipId === app.project.selectedClipId
-                                    color: isSelected ? Theme.panel2 : (clipMouse.containsMouse ? Theme.panel : "transparent")
-                                    border.width: 1
-                                    border.color: isSelected ? Theme.blue : "transparent"
-                                    Accessible.role: Accessible.ListItem
-                                    Accessible.name: model.name + ", " + window.clipKindLabel(model.kind)
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 8
-                                        anchors.rightMargin: 8
-                                        spacing: 8
-                                        Rectangle {
-                                            width: 42; height: 18; radius: 3
-                                            color: model.kind === "midi" ? Qt.rgba(0.32, 0.64, 0.94, 0.16) : Qt.rgba(0.35, 0.80, 0.51, 0.16)
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: window.clipKindLabel(model.kind)
-                                                color: model.kind === "midi" ? Theme.blue : Theme.green
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: 9
-                                                font.weight: Font.DemiBold
-                                                font.letterSpacing: 0.6
-                                            }
-                                        }
-                                        Text {
-                                            text: model.name
-                                            color: Theme.text
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: 12
-                                            font.weight: Font.Medium
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
-                                        }
-                                        Text {
-                                            text: "inicio " + model.startTick + "  ·  " + model.lengthTicks + " ticks" + (model.kind === "midi" ? "  ·  " + model.noteCount + " notas" : "")
-                                            color: Theme.textSecondary
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSizeMicro
-                                            font.features: ({ "tnum": 1 })
-                                        }
-                                    }
-                                    MouseArea {
-                                        id: clipMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: app.project.selectClip(model.clipId)
-                                    }
-                                }
-                            }
-
-                            DEmptyState {
-                                anchors.centerIn: parent
-                                width: Math.min(360, parent.width - 32)
-                                visible: app.project.selectedTrackId === 0
-                                iconName: "list-music"
-                                title: "Selecciona una pista"
-                                description: "Elige una pista en el panel izquierdo para ver sus clips reales."
-                            }
-                            DEmptyState {
-                                anchors.centerIn: parent
-                                width: Math.min(360, parent.width - 32)
-                                visible: app.project.selectedTrackId !== 0 && app.project.trackClips.count === 0
-                                iconName: "folder"
-                                title: "Sin clips en esta pista"
-                                description: "La pista seleccionada aún no tiene clips MIDI ni de audio."
-                            }
-                        }
-                    }
-                }
-
-                // Notas del clip MIDI seleccionado
-                Item {
-                    SplitView.fillHeight: true
-                    SplitView.minimumHeight: 160
-                    SplitView.fillWidth: true
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 8
-
-                        DSectionHeader {
-                            text: app.project.selectedClipId !== 0
-                                  ? ("Notas · " + app.project.selectedClipName)
-                                  : "Notas del clip"
-                            meta: app.project.selectedClipId !== 0 && app.project.selectedClipKind === "midi"
-                                  ? (app.project.noteCount + " notas") : ""
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-
-                            ListView {
-                                id: noteList
-                                anchors.fill: parent
-                                clip: true
-                                spacing: 1
-                                model: app.project.notes
-                                visible: app.project.selectedClipKind === "midi" && app.project.noteCount > 0
-                                delegate: Rectangle {
-                                    width: ListView.view ? ListView.view.width : 400
-                                    height: 26
-                                    radius: 3
-                                    color: noteMouse.containsMouse ? Theme.panel : "transparent"
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 8
-                                        anchors.rightMargin: 8
-                                        spacing: 10
-                                        Text {
-                                            text: window.pitchName(model.pitch)
-                                            color: Theme.blue
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: 11
-                                            font.weight: Font.DemiBold
-                                            Layout.preferredWidth: 34
-                                        }
-                                        Text {
-                                            text: "pitch " + model.pitch
-                                            color: Theme.text
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSizeCaption
-                                            font.features: ({ "tnum": 1 })
-                                            Layout.preferredWidth: 58
-                                        }
-                                        Text {
-                                            text: "inicio " + model.startTick + "  ·  dur " + model.lengthTicks
-                                            color: Theme.textSecondary
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSizeCaption
-                                            font.features: ({ "tnum": 1 })
-                                            Layout.fillWidth: true
-                                            elide: Text.ElideRight
-                                        }
-                                        Rectangle {
-                                            width: 64; height: 5; radius: 2.5; color: Theme.panel2
-                                            Layout.alignment: Qt.AlignVCenter
-                                            Rectangle {
-                                                width: parent.width * Math.max(0, Math.min(1, model.velocity / 127))
-                                                height: parent.height; radius: 2.5; color: Theme.accent
-                                            }
-                                        }
-                                        Text {
-                                            text: String(model.velocity)
-                                            color: Theme.textSecondary
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSizeMicro
-                                            font.features: ({ "tnum": 1 })
-                                            Layout.preferredWidth: 24
-                                            horizontalAlignment: Text.AlignRight
-                                        }
-                                    }
-                                    MouseArea { id: noteMouse; anchors.fill: parent; hoverEnabled: true }
-                                }
-                            }
-
-                            DEmptyState {
-                                anchors.centerIn: parent
-                                width: Math.min(360, parent.width - 32)
-                                visible: app.project.selectedClipId === 0
-                                iconName: "piano"
-                                title: "Selecciona un clip MIDI"
-                                description: "Las notas del clip se cargan con midi.get_clip a través del puente."
-                            }
-                            DEmptyState {
-                                anchors.centerIn: parent
-                                width: Math.min(360, parent.width - 32)
-                                visible: app.project.selectedClipId !== 0 && app.project.selectedClipKind === "audio"
-                                iconName: "audio-lines"
-                                title: "Clip de audio"
-                                description: "Los clips de audio no contienen notas MIDI."
-                            }
-                            DEmptyState {
-                                anchors.centerIn: parent
-                                width: Math.min(360, parent.width - 32)
-                                visible: app.project.selectedClipId !== 0 && app.project.selectedClipKind === "midi" && app.project.noteCount === 0
-                                iconName: "piano"
-                                title: "Clip sin notas"
-                                description: "El clip MIDI seleccionado no tiene notas."
-                            }
-                        }
-                    }
-                }
-            }
         }
 
-        // ---------------- Panel derecho: diagnóstico del puente ----------------
+        // ---------------- Panel derecho: actividad real + diagnostico compacto ----------------
         Rectangle {
-            SplitView.minimumWidth: 230
-            SplitView.preferredWidth: 300
+            SplitView.minimumWidth: 280
+            SplitView.preferredWidth: 330
             color: Theme.bg1
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 12
-                spacing: 8
+                anchors.margins: 10
+                spacing: 6
 
-                DSectionHeader { text: "Puente C++ / QML"; meta: window.bridgeStateLabel() }
-
-                ColumnLayout {
+                DSectionHeader {
                     Layout.fillWidth: true
-                    spacing: 6
+                    text: "Actividad reciente"
+                    meta: app.agentActivity.activityFilter.count + " / " + app.agentActivity.activity.count
+                }
+
+                // Filtros reales: cliente, tipo de operacion, resultado
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    columnSpacing: 6
+                    rowSpacing: 4
+
+                    ComboBox {
+                        id: clientFilterCombo
+                        Layout.fillWidth: true
+                        Layout.columnSpan: 2
+                        implicitHeight: 26
+                        model: app.agentActivity.activityClientFilterOptions
+                        textRole: "label"
+                        valueRole: "value"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeMicro
+                        background: Rectangle { color: Theme.panel2; border.color: clientFilterCombo.hovered ? Theme.lineStrong : Theme.line; border.width: 1; radius: Theme.radiusControl }
+                        contentItem: Text { leftPadding: 8; rightPadding: 20; text: clientFilterCombo.displayText; color: Theme.text; font: clientFilterCombo.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+                        indicator: SvgIcon { x: clientFilterCombo.width - width - 6; y: (clientFilterCombo.height - height) / 2; name: "chevron-down"; color: Theme.textSecondary; width: 12; height: 12 }
+                        delegate: ItemDelegate {
+                            width: clientFilterCombo.width
+                            height: 24
+                            contentItem: Text { text: model.label; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeMicro; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+                            background: Rectangle { color: highlighted ? Theme.panel3 : Theme.panel2 }
+                        }
+                        onActivated: app.agentActivity.activityFilter.clientFilter = currentValue
+                    }
+                    ComboBox {
+                        id: kindFilterCombo
+                        Layout.fillWidth: true
+                        implicitHeight: 26
+                        model: app.agentActivity.activityKindFilterOptions
+                        textRole: "label"
+                        valueRole: "value"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeMicro
+                        background: Rectangle { color: Theme.panel2; border.color: kindFilterCombo.hovered ? Theme.lineStrong : Theme.line; border.width: 1; radius: Theme.radiusControl }
+                        contentItem: Text { leftPadding: 6; rightPadding: 18; text: kindFilterCombo.displayText; color: Theme.text; font: kindFilterCombo.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+                        indicator: SvgIcon { x: kindFilterCombo.width - width - 5; y: (kindFilterCombo.height - height) / 2; name: "chevron-down"; color: Theme.textSecondary; width: 11; height: 11 }
+                        delegate: ItemDelegate {
+                            width: 220
+                            height: 24
+                            contentItem: Text { text: model.label; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeMicro; verticalAlignment: Text.AlignVCenter }
+                            background: Rectangle { color: highlighted ? Theme.panel3 : Theme.panel2 }
+                        }
+                        onActivated: app.agentActivity.activityFilter.operationFilter = currentValue
+                    }
+                    ComboBox {
+                        id: resultFilterCombo
+                        Layout.fillWidth: true
+                        implicitHeight: 26
+                        model: app.agentActivity.activityResultFilterOptions
+                        textRole: "label"
+                        valueRole: "value"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeMicro
+                        background: Rectangle { color: Theme.panel2; border.color: resultFilterCombo.hovered ? Theme.lineStrong : Theme.line; border.width: 1; radius: Theme.radiusControl }
+                        contentItem: Text { leftPadding: 6; rightPadding: 18; text: resultFilterCombo.displayText; color: Theme.text; font: resultFilterCombo.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+                        indicator: SvgIcon { x: resultFilterCombo.width - width - 5; y: (resultFilterCombo.height - height) / 2; name: "chevron-down"; color: Theme.textSecondary; width: 11; height: 11 }
+                        delegate: ItemDelegate {
+                            width: 220
+                            height: 24
+                            contentItem: Text { text: model.label; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSizeMicro; verticalAlignment: Text.AlignVCenter }
+                            background: Rectangle { color: highlighted ? Theme.panel3 : Theme.panel2 }
+                        }
+                        onActivated: app.agentActivity.activityFilter.resultFilter = currentValue
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 180
+                    color: Theme.bg0
+                    radius: Theme.radiusControl
+                    border.color: Theme.line
+                    border.width: 1
+                    clip: true
+
+                    ListView {
+                        id: activityList
+                        anchors.fill: parent
+                        anchors.margins: 4
+                        clip: true
+                        spacing: 4
+                        model: app.agentActivity.activityFilter
+                        function scrollToLatest() {
+                            if (app.agentActivity.followMode !== "free_navigation" && count > 0)
+                                positionViewAtEnd()
+                        }
+                        onCountChanged: Qt.callLater(scrollToLatest)
+                        onHeightChanged: Qt.callLater(scrollToLatest)
+                        Component.onCompleted: Qt.callLater(scrollToLatest)
+                        delegate: Rectangle {
+                            id: actRow
+                            width: ListView.view ? ListView.view.width : 300
+                            height: actCol.implicitHeight + 12
+                            radius: Theme.radiusControl
+                            property bool expanded: window.expandedGroupId === String(model.groupId)
+                            color: actMouse.containsMouse ? Theme.panel : Theme.bg1
+                            border.width: 1
+                            border.color: (model.result === "error" || model.result === "conflict") ? Theme.red
+                                          : (model.result === "simulated" ? Qt.rgba(0.93, 0.78, 0.31, 0.55) : Theme.line)
+                            opacity: model.historical ? 0.80 : 1.0
+                            ColumnLayout {
+                                id: actCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.leftMargin: 7
+                                anchors.rightMargin: 7
+                                anchors.topMargin: 6
+                                spacing: 2
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Text {
+                                        text: model.timeLabel
+                                        color: Theme.textSecondary
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 9
+                                        font.features: ({ "tnum": 1 })
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: model.clientLabel
+                                        color: model.isLocal ? Theme.textSecondary : Theme.text
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideRight
+                                    }
+                                    Rectangle {
+                                        radius: 2
+                                        color: Qt.rgba(0, 0, 0, 0.18)
+                                        border.color: window.severityColor(model.severity)
+                                        border.width: 1
+                                        implicitHeight: 15
+                                        implicitWidth: resultLabelText.implicitWidth + 8
+                                        Text {
+                                            id: resultLabelText
+                                            anchors.centerIn: parent
+                                            text: model.resultSymbol + " " + model.resultLabel
+                                            color: window.severityColor(model.severity)
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: 8
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Rectangle {
+                                        visible: model.batch === true
+                                        radius: 2
+                                        color: Theme.accentMuted
+                                        border.color: Theme.accent
+                                        border.width: 1
+                                        implicitHeight: 14
+                                        implicitWidth: batchText.implicitWidth + 6
+                                        Text { id: batchText; anchors.centerIn: parent; text: "LOTE x" + model.batchItems; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: 8; font.weight: Font.DemiBold }
+                                    }
+                                    Rectangle {
+                                        visible: model.historical === true
+                                        radius: 2
+                                        color: Theme.panel2
+                                        border.color: Theme.line
+                                        border.width: 1
+                                        implicitHeight: 14
+                                        implicitWidth: histText.implicitWidth + 6
+                                        Text { id: histText; anchors.centerIn: parent; text: "HISTORIAL"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 8; font.weight: Font.DemiBold }
+                                    }
+                                    Rectangle {
+                                        visible: model.isLocal === true
+                                        radius: 2
+                                        color: Theme.panel2
+                                        border.color: Theme.line
+                                        border.width: 1
+                                        implicitHeight: 14
+                                        implicitWidth: localText.implicitWidth + 6
+                                        Text { id: localText; anchors.centerIn: parent; text: "LOCAL"; color: Theme.textSecondary; font.family: Theme.fontFamily; font.pixelSize: 8; font.weight: Font.DemiBold }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: "rev " + model.revision + " · seq " + model.eventSeq
+                                        color: Theme.textDisabled
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: 8
+                                        font.features: ({ "tnum": 1 })
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: model.description
+                                    color: (model.result === "error" || model.result === "conflict") ? Theme.red : Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: model.kindLabel + " · " + (model.operation.length > 0 ? model.operation : "—")
+                                    color: Theme.textSecondary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 9
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    visible: actRow.expanded
+                                    text: model.detail + (model.errorCode.length > 0 ? "\nError: " + model.errorCode : "") + (model.batchId.length > 0 ? "\nbatchId: " + model.batchId : "") + (model.opId.length > 0 ? "\nopId: " + model.opId : "")
+                                    color: Theme.textSecondary
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 9
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                            MouseArea {
+                                id: actMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var id = String(model.groupId)
+                                    window.expandedGroupId = (window.expandedGroupId === id) ? "" : id
+                                }
+                            }
+                            ToolTip.visible: actHover.hovered
+                            ToolTip.text: model.description + "\n" + model.detail + "\nClic para " + (actRow.expanded ? "ocultar" : "ver") + " detalle"
+                            ToolTip.delay: 500
+                            HoverHandler { id: actHover }
+                        }
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: app.agentActivity.activityFilter.count === 0
+                        text: app.connectedMode ? "Sin actividad registrada aun para este filtro" : "Conecta a una sesion compartida para ver actividad de agentes"
+                        color: Theme.textSecondary
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeCaption
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        width: Math.min(240, parent.width - 24)
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+
+                DSectionHeader { Layout.fillWidth: true; text: "Puente"; meta: "rev " + app.client.revision + " · evSeq " + app.client.eventSeq }
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    columnSpacing: 8
+                    rowSpacing: 2
                     Repeater {
                         model: [
-                            { label: "Estado", value: window.bridgeStateLabel() },
                             { label: "Modo", value: app.connectedMode ? "sesion compartida" : "standalone" },
-                            { label: "Sesion", value: app.client.sessionId.length > 0 ? app.client.sessionId : "—" },
+                            { label: "Sesion", value: window.compactSessionId(app.client.sessionId) },
                             { label: "Perfil", value: app.client.profile.length > 0 ? app.client.profile : "—" },
-                            { label: "Actor", value: app.client.actor.length > 0 ? app.client.actor : "—" },
                             { label: "Revision", value: String(app.client.revision) },
                             { label: "EventSeq", value: String(app.client.eventSeq) },
-                            { label: "stateVersion", value: String(app.client.stateVersion) },
-                            { label: "Pendientes", value: String(app.client.pendingCount) },
-                            { label: "Coalescidas", value: String(app.client.coalescedCount) },
-                            { label: "Completadas", value: String(app.client.completedCount) },
-                            { label: "Audio", value: app.client.audioReady ? "activo" : (app.client.audioError.length > 0 ? "error" : (app.client.ready ? "sin audio" : "—")) },
-                            { label: "Dispositivo", value: app.client.audioReady ? app.client.deviceName : (app.client.audioError.length > 0 ? app.client.audioError : "—") },
-                            { label: "Frecuencia", value: app.transport.sampleRate > 0 ? (app.transport.sampleRate + " Hz") : "—" },
-                            { label: "Reproduciendo", value: app.transport.playing ? "sí" : "no" },
-                            { label: "Refrescos", value: String(app.project.refreshCount) }
+                            { label: "Audio", value: app.client.audioReady ? "activo" : (app.client.audioError.length > 0 ? "error" : (app.client.ready ? "sin audio" : "—")) }
                         ]
                         delegate: RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            Layout.columnSpan: 2
+                            spacing: 6
                             Text {
                                 text: modelData.label
                                 color: Theme.textSecondary
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontSizeCaption
-                                Layout.preferredWidth: 104
+                                font.pixelSize: 9
+                                Layout.preferredWidth: 60
                             }
                             Text {
                                 text: modelData.value
                                 color: Theme.text
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontSizeCaption
-                                font.weight: Font.Medium
+                                font.pixelSize: 9
                                 font.features: ({ "tnum": 1 })
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -648,68 +722,51 @@ ApplicationWindow {
                     }
                 }
 
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
-
-                DSectionHeader { text: "Validación" }
-                DButton {
+                GridLayout {
                     Layout.fillWidth: true
-                    text: "Recargar proyecto"
-                    iconName: "rotate-ccw"
-                    variant: "secondary"
-                    compact: true
-                    enabled: app.client.ready && !app.client.closing
-                    tooltip: "Ejecuta project.get y reconstruye los modelos"
-                    onClicked: app.project.refreshAll()
-                }
-                DButton {
-                    Layout.fillWidth: true
-                    text: "Resincronizar"
-                    iconName: "refresh-cw"
-                    variant: "secondary"
-                    compact: true
-                    enabled: app.client.ready && !app.client.closing
-                    tooltip: "Solicita snapshot coherente de la sesion (IPC) o recarga el proyecto"
-                    onClicked: app.requestResync()
-                }
-                DButton {
-                    Layout.fillWidth: true
-                    text: "Reconectar"
-                    iconName: "plug"
-                    variant: "secondary"
-                    compact: true
-                    enabled: app.connectedMode && !app.client.closing
-                    tooltip: "Reconecta con el daemon usando la identidad logica (resumeToken)"
-                    onClicked: app.reconnectDaemon()
-                }
-                DButton {
-                    Layout.fillWidth: true
-                    text: "Cerrar sesion"
-                    iconName: "power"
-                    variant: "secondary"
-                    compact: true
-                    enabled: app.connectedMode && app.client.ready && !app.client.closing
-                    tooltip: "Cierra la sesion en el daemon (requiere owner)"
-                    onClicked: app.closeRemoteSession()
-                }
-
-                Item { Layout.fillHeight: true }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Pantalla de validación de la Fase 2. No es una vista definitiva: las vistas de producto se diseñan en la Fase 2A y se implementan después. Los datos mostrados provienen del Dispatcher real."
-                    color: Theme.textSecondary
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeMicro
-                    lineHeight: 1.25
-                    wrapMode: Text.WordWrap
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: "Qt " + (window.qtVersion.length > 0 ? window.qtVersion : "—") + " · " + (window.buildArch.length > 0 ? window.buildArch : "—")
-                    color: Theme.textDisabled
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeMicro
-                    font.features: ({ "tnum": 1 })
+                    columns: 2
+                    columnSpacing: 6
+                    rowSpacing: 4
+                    DButton {
+                        Layout.fillWidth: true
+                        text: "Recargar"
+                        iconName: "rotate-ccw"
+                        variant: "secondary"
+                        compact: true
+                        enabled: app.client.ready && !app.client.closing
+                        tooltip: "Ejecuta project.get y reconstruye los modelos"
+                        onClicked: app.project.refreshAll()
+                    }
+                    DButton {
+                        Layout.fillWidth: true
+                        text: "Resincronizar"
+                        iconName: "refresh-cw"
+                        variant: "secondary"
+                        compact: true
+                        enabled: app.client.ready && !app.client.closing
+                        tooltip: "Solicita snapshot coherente de la sesion (IPC) o recarga el proyecto"
+                        onClicked: app.requestResync()
+                    }
+                    DButton {
+                        Layout.fillWidth: true
+                        text: "Reconectar"
+                        iconName: "plug"
+                        variant: "secondary"
+                        compact: true
+                        enabled: app.connectedMode && !app.client.closing
+                        tooltip: "Reconecta con el daemon usando la identidad logica (resumeToken)"
+                        onClicked: app.reconnectDaemon()
+                    }
+                    DButton {
+                        Layout.fillWidth: true
+                        text: "Cerrar sesion"
+                        iconName: "power"
+                        variant: "secondary"
+                        compact: true
+                        enabled: app.connectedMode && app.client.ready && !app.client.closing
+                        tooltip: "Cierra la sesion en el daemon (requiere owner)"
+                        onClicked: app.closeRemoteSession()
+                    }
                 }
             }
         }
@@ -720,8 +777,13 @@ ApplicationWindow {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        leftText: (app.connectedMode ? ("Sesion: " + window.bridgeStateLabel() + (app.client.sessionId.length > 0 ? " [" + app.client.sessionId + "]" : "")) : ("Puente: " + window.bridgeStateLabel())) + "  ·  rev " + app.client.revision + "  ·  v" + app.client.stateVersion + "  ·  " + app.project.projectName + "  ·  " + (app.transport.playing ? "REPRODUCIENDO" : "DETENIDO") + "  ·  " + app.transport.positionTicks + " ticks"
-        rightText: "Fase 2 · validación del puente · diseño visual pendiente (Fase 2A)"
+        leftText: (app.connectedMode ? ("Sesion: " + window.bridgeStateLabel() + (app.client.sessionId.length > 0 ? " [" + app.client.sessionId + "]" : "")) : ("Puente: " + window.bridgeStateLabel()))
+                 + "  ·  rev " + app.client.revision
+                 + "  ·  " + app.project.projectName
+                 + "  ·  " + app.agentActivity.followModeLabel
+                 + (app.agentActivity.suspended ? " (pausa visual)" : "")
+                 + "  ·  " + (app.transport.playing ? "REPRODUCIENDO" : "DETENIDO") + " " + app.transport.positionTicks + " ticks"
+        rightText: "Fase 2B.3 · Live Agent Follow · shell de validacion (no UI final)"
     }
 
     DToastLayer {

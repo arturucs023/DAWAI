@@ -1,0 +1,185 @@
+{
+  "steps": [
+    {
+      "step": 1,
+      "title": "Arrancar daemon dawai-core real con audio de sesion habilitado"
+    },
+    {
+      "step": 2,
+      "title": "Arrancar dawai-studio.exe real y crear sesion compartida (Live Follow)"
+    },
+    {
+      "step": 3,
+      "title": "Arrancar agente MCP autorizado (daw.exe mcp --connect)"
+    },
+    {
+      "step": 4,
+      "title": "Arrancar segundo cliente SDK/API real y verificar presencia"
+    },
+    {
+      "step": 5,
+      "title": "MCP crea pista 'Piano Agente'; Studio la muestra y resalta en Arrangement"
+    },
+    {
+      "step": 6,
+      "title": "MCP asigna instrumento dawai.piano (Grand); Studio muestra contexto Device Rack"
+    },
+    {
+      "step": 7,
+      "title": "MCP crea clip MIDI 'Piano 01' en la pista"
+    },
+    {
+      "step": 8,
+      "title": "MCP crea 5 notas; Studio cambia a Piano Roll y muestra MIDI real"
+    },
+    {
+      "step": 9,
+      "title": "MCP ejecuta lote atomico de 200 notas; Studio agrupa y resalta sin animar por nota"
+    },
+    {
+      "step": 10,
+      "title": "MCP edita 24 notas rapidamente; agrupacion por ventana temporal sin 24 grupos"
+    },
+    {
+      "step": 11,
+      "title": "MCP ajusta parametros de instrumento; Studio muestra Device Rack y highlight"
+    },
+    {
+      "step": 12,
+      "title": "MCP ajusta mezcla (gain/pan); Studio cambia a Mixer y resalta"
+    },
+    {
+      "step": 13,
+      "title": "Cambiar a Overview (vista general sin conmutar editor por cada cambio)"
+    },
+    {
+      "step": 14,
+      "title": "Cambio externo durante Overview: modelos/highlights/actividad sin tocar editor"
+    },
+    {
+      "step": 15,
+      "title": "Cambiar a Free Navigation con contexto de usuario elegido"
+    },
+    {
+      "step": 16,
+      "title": "Evento externo en Free Navigation: modelos actualizados, contexto intacto"
+    },
+    {
+      "step": 17,
+      "title": "Volver a Live Follow y seguir al cliente MCP"
+    },
+    {
+      "step": 18,
+      "title": "Pausa visual (suspend): sin navegar ni resaltar; actividad registrada"
+    },
+    {
+      "step": 19,
+      "title": "Reanudar seguimiento visual"
+    },
+    {
+      "step": 20,
+      "title": "Segundo cliente SDK modifica proyecto sin ser seguido aun"
+    },
+    {
+      "step": 21,
+      "title": "Seleccionar cliente SDK como seguido; Studio sigue su actividad"
+    },
+    {
+      "step": 22,
+      "title": "Volver a seguir MCP; un cambio MCP reanuda su contexto"
+    },
+    {
+      "step": 23,
+      "title": "Reproduccion real en WASAPI con captura durante reproduccion"
+    },
+    {
+      "step": 24,
+      "title": "Conflicto de revision controlado: error real, no exito, sin mutar proyecto"
+    },
+    {
+      "step": 25,
+      "title": "Simulacion MCP (simulate=true): sin cambios ni highlights falsos"
+    },
+    {
+      "step": 26,
+      "title": "Cerrar Studio #1 sin cerrar sesion; MCP sigue editando"
+    },
+    {
+      "step": 27,
+      "title": "Reabrir Studio #2 con --session: proyecto convergido y persistencia"
+    },
+    {
+      "step": 28,
+      "title": "Guardar proyecto y renderizar WAV reales desde MCP"
+    },
+    {
+      "step": 29,
+      "title": "Cierre ordenado de Studio #2, MCP, SDK, sesion y daemon"
+    },
+    {
+      "step": 30,
+      "title": "Resumen de evidencia y metricas de la demo"
+    }
+  ],
+  "checks": 65,
+  "failures": [],
+  "screenshots": {
+    "live_follow_track_created.png": "docs\\qt6-migration\\phase2b3\\live_follow_track_created.png",
+    "live_follow_midi_notes.png": "docs\\qt6-migration\\phase2b3\\live_follow_midi_notes.png",
+    "live_follow_batch_highlight.png": "docs\\qt6-migration\\phase2b3\\live_follow_batch_highlight.png",
+    "live_follow_device_context.png": "docs\\qt6-migration\\phase2b3\\live_follow_device_context.png",
+    "live_follow_mixer_context.png": "docs\\qt6-migration\\phase2b3\\live_follow_mixer_context.png",
+    "overview_mode.png": "docs\\qt6-migration\\phase2b3\\overview_mode.png",
+    "free_navigation_mode.png": "docs\\qt6-migration\\phase2b3\\free_navigation_mode.png",
+    "follow_suspended.png": "docs\\qt6-migration\\phase2b3\\follow_suspended.png",
+    "multiple_clients.png": "docs\\qt6-migration\\phase2b3\\multiple_clients.png",
+    "real_playback.png": "docs\\qt6-migration\\phase2b3\\real_playback.png",
+    "reconnect_restored_project.png": "docs\\qt6-migration\\phase2b3\\reconnect_restored_project.png"
+  },
+  "totalSteps": 30,
+  "batch200": {
+    "description": "200 notas creadas en Piano 01",
+    "batchItems": 200,
+    "highlights": 5,
+    "navigationApplied": 4
+  },
+  "coalescing": {
+    "lastDescription": "24 notas modificadas en Piano 01",
+    "mergedEvents": 24,
+    "coalescedEvents": 23
+  },
+  "suspend": {
+    "activityWhileSuspended": "Mezcla: ganancia -2.5 dB en \"Piano Agente\"",
+    "highlights": 0
+  },
+  "playback": {
+    "device": "Headphone (Realtek(R) Audio)",
+    "audioReady": true,
+    "positionBefore": 138,
+    "positionAfter": 845,
+    "peakDb": -8.378279514538566,
+    "playingAtShot": true
+  },
+  "conflict": {
+    "result": "conflict",
+    "description": "Conflicto de revision: midi.update_note (esperada r0, actual r41)"
+  },
+  "simulate": {
+    "description": "Simulacion: midi.add_note (sin cambios aplicados)",
+    "noteCount": 205
+  },
+  "reopen": {
+    "trackCount": 3,
+    "noteCount": 205,
+    "historicalGroups": 51,
+    "resyncCount": 1,
+    "selectedClient": "MCP Agent"
+  },
+  "save_render": {
+    "projectBytes": 21992,
+    "wavBytes": 480044,
+    "renderStats": {}
+  },
+  "sid": "ses_5db60d5a2e42dd43",
+  "ok": true
+}

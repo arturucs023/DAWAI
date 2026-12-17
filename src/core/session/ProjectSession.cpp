@@ -496,6 +496,11 @@ RequestResult ProjectSession::handleRequest(const RequestInput& input) {
         e.errorCode = errorCode;
         e.idempotentReplay = replay;
         e.topics = commandTopics(input.command, ok);
+        json::Value det = json::Value::object();
+        det.set("simulate", json::Value::boolean(input.simulate));
+        if (out.failedIndex >= 0) det.set("failedIndex", json::Value::integer(out.failedIndex));
+        if (input.expectedRevision.has_value()) det.set("expectedRevision", json::Value::integer(*input.expectedRevision));
+        e.details = std::move(det);
         EventRecord stored = appendEventRecord(std::move(e), out.revision);
         out.eventSeq = stored.seq;
     };

@@ -1,6 +1,6 @@
 # COMMAND_TRANSPORT_ARCHITECTURE - CommandTransport in-process / IPC (Fase 2B.2)
 
-- **Estado:** implementado en Fase 2B.2, pendiente de aprobacion.
+- **Estado:** implementado en Fase 2B.2 (aprobada, commit `9624806`) y ampliado en Fase 2B.3 (2026-12-17, pendiente de aprobacion) para Live Agent Follow. El contrato de transporte 2B.2 se conserva; 2B.3 anade reenvio de eventos completos, presencia/historial y la correccion del parseo de `--session` en Studio.
 - **Objetivo:** permitir que `DispatcherClient`, controladores, modelos y QML funcionen igual en modo **standalone** (in-process) o **sesion compartida** (daemon `dawai-core`) sin bloquear el hilo GUI y sin duplicar logica musical.
 - **Archivos:** `src/ui/bridge/{BridgeTypes,CommandTransport,InProcessTransport,IpcTransport,DispatcherClient}.{hpp,cpp}`, `src/client/{CoreClient,SessionEventStream}.{hpp,cpp}`, `src/ui/app/ProjectController.{hpp,cpp}`, `src/ui/app/AppController.{hpp,cpp}`, `src/ui/models/*`, `src/ui/qml/Main.qml`, `src/ui/main.cpp`.
 
@@ -13,7 +13,8 @@
 - Propiedades de estado: `isIpc()`, `ready()`, `closing()`, `audioReady()`, `audioError()`, `deviceName()`, `revision()`, `eventSeq()`, `modeName()`.
 - Ciclo de vida: `startStandalone(StandaloneTransportOptions)`, `startConnected(DaemonConnectionOptions)`, `stop()`, `reconnect()`, `closeSession()`, `shutdownDaemon()`, `requestResync()`.
 - Peticiones: `send(TransportRequest)` (asincrono, nunca bloquea al llamante), `grantDirectory(dir)`, `cancelPending()`.
-- Senales: `initialized`, `replyReady(BridgeReply)`, `telemetryUpdated(...)`, `changeSetReceived(eventJson)`, `snapshotReceived(snapshotJson)`, `revisionChanged`, `eventSeqChanged`, `connectionStateChanged(state, detail)`, `resyncRequired(reason)`, `sessionInfoChanged`, `authorizedSessionsReceived`, `actionFinished`.
+- Senales: `initialized`, `replyReady(BridgeReply)`, `telemetryUpdated(...)`, `changeSetReceived(eventJson)`, `snapshotReceived(snapshotJson)`, `revisionChanged`, `eventSeqChanged`, `connectionStateChanged(state, detail)`, `resyncRequired(reason)`, `sessionInfoChanged`, `authorizedSessionsReceived`, `actionFinished`; **2B.3:** `eventReceived(eventJson)` (todos los eventos reales, incluidos command/session/permission), `sessionClientsReceived(clientsJson)`, `eventHistoryReceived(historyResultJson)`.
+- Metodos virtuales 2B.3: `requestSessionClients()` y `requestEventHistory(limit)` (no-op por defecto en transportes que no los soportan; `IpcTransport` los implementa; standalone sigue sin eventos push).
 
 `TransportRequest` lleva id, comando, params JSON, flags (`confirmedDestructive`, `userConfirmed`, `simulate`, `notifyOnError`), `grantDirectory`, `coalesceKey`, prioridad, `expectedRevision`, `opId` y `CancelToken`. `BridgeReply` lleva resultado/error estructurado (`errorCode`, `errorMessage`, `errorField`, `errorDetailsJson`), `stateVersion`, `revision`, `eventSeq`, `idempotentReplay`, `cancelled`, `notifyOnError`.
 
@@ -92,7 +93,7 @@ Hilo worker IpcWorker (QThread dedicado, event loop Qt)
 
 `DispatcherClient` mantiene la API historica de la GUI (request/requestObject/grantDirectory/cancelPending, callbacks en hilo GUI) y anade propiedades conectadas (`revision`, `eventSeq`, `connectionState*`, `sessionId`, `profile`, `actor`, `connectedMode`, contadores de coalescencia/completadas) y senales (`changeSetReceived`, `snapshotReceived`, `resyncRequired`, `authorizedSessionsReceived`, `actionFinished`). `workerThread()` sigue disponible para tests.
 
-`ProjectController` consume:
+`ProjectController` consume (y en 2B.3 emite `changeSetAppliedEvent`/`snapshotAppliedEvent` **despues** de aplicar/revalidar los modelos para que `AgentActivityController` navegue con el estado ya aplicado):
 
 - `snapshotReceived` -> `applySnapshotBytes`: reconstruye modelos (`resetFromProjectJson`), conserva nombres/ids de seleccion via `revalidateSelection`, recarga notas del clip seleccionado.
 - `changeSetReceived` -> `applyChangeSetBytes`: deduplica por `seq`, detecta `requiresRefresh`/reset de proyecto y pide resync, y aplica cambios incrementales:
@@ -117,3 +118,13 @@ Hilo worker IpcWorker (QThread dedicado, event loop Qt)
 5. La GUI conectada no crea `Dispatcher`/`Project` local ni duplica motores de audio.
 6. `confirm` remoto sigue deshabilitado; las operaciones destructivas devuelven `CONFIRMATION_REQUIRED` hasta 2B.9.
 7. El estado de error de transporte de una mutacion es `OUTCOME_UNKNOWN`; nunca se reintenta sola.
+
+
+## 6. Ampliacion 2B.3: eventos para Live Follow y estabilidad
+
+- **Eventos crudos en GUI:** `IpcWorker::handleStreamEvent` sigue emitiendo `changeSetReceived` (consumido por `ProjectController`) y ademas `eventReceived` con el JSON completo de cada evento. `DispatcherClient` reenvia `eventReceived`, `sessionClientsReceived` y `eventHistoryReceived`. `AgentActivityController` ignora `eventReceived` de tipo `changeset` (se procesa en `changeSetAppliedEvent`) y usa el resto para actividad de comandos/sesion/permisos.
+- **Presencia e historial:** `IpcWorker` consulta `session.clients` al conectar y periodicamente (solo emite si cambio) y `requestHistory(limit)` pide `events.poll` acotado desde el ultimo `lastSeq`/`firstAvailableSeq`; la GUI marca esos grupos como historial y nunca los usa para navegar/resaltar.
+- **Parseo de argumentos en Studio (`--session`):** `QGuiApplication` consume opciones con guion simple/estilo X11 y mutaba `argc/argv` antes de nuestro parser; desde 2B.3 `src/ui/main.cpp` copia los argumentos originales antes de construir `QGuiApplication`. Esto corrige el fallo 2B.2 de `dawai-studio --connect --session <sid>` (`SESSION_NOT_FOUND` / "faltan sessionId o sessionToken") y la captura `studio_reopen_persisted.png` vacia. Regresion cubierta por `tests/python/test_live_follow_studio.py` y por la demo 2B.2 regenerada.
+- **Arnes de validacion:** `--validation-control <archivo>` activa un temporizador local (solo si el flag esta presente) que lee comandos JSON de accion (`state`, `screenshot`, `set_mode`, `set_surface`, `suspend`, `resume`, `follow_client`, `open_editor`, `select_track`, `select_clip`, `resync`, `reconnect`, `clear_highlights`, `quit`) y escribe un ack. Es exclusivamente para el script de evidencia/demo 2B.3; no es un canal de producto ni usa red; las acciones de presentacion son las mismas que expone `AgentActivityController`/`ProjectController` a QML.
+- **Standalone preservado:** `InProcessTransport`/`ControlWorker` no cambian su contrato; `SessionClients`/historial son no-op en standalone y la superficie QML muestra "Standalone · sin sesion compartida". Los tests `tst_bridge`, `tst_models`, `tst_studio_smoke` y `dawai-studio --smoke-test` siguen pasando.
+- **Cierre/telemetria:** `stop()` sigue cerrando solo los pipes de Studio sin cerrar la sesion; `IpcWorker` detiene los timers (telemetria, reconexion, clientes) al apagar. La telemetria de audio/transporte no cambia.

@@ -388,6 +388,7 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             caps.push(json::Value::str("resume.v1"));
             caps.push(json::Value::str("session.list.v1"));
             caps.push(json::Value::str("telemetry.v1"));
+            caps.push(json::Value::str("clients.v1"));
             result.set("capabilities", std::move(caps));
             sendResponse(ctx, st, id, true, result, json::Value::null());
             continue;
@@ -663,6 +664,31 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             json::Value result = json::Value::object();
             result.set("detached", json::Value::str(sid));
             sendResponse(ctx, st, id, true, result, json::Value::null(), rev, sv, es);
+            continue;
+        }
+
+        if (type == "session.clients") {
+            std::string unknown;
+            if (!checkAllowedFields(msg, {"type", "id", "protocol"}, unknown)) {
+                sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
+                continue;
+            }
+            json::Value arr = json::Value::array();
+            for (const auto& c : ctx.manager.listClientPresence(st.identity.sessionId)) {
+                json::Value j = json::Value::object();
+                j.set("clientId", json::Value::str(c.clientId));
+                j.set("actor", json::Value::str(c.actor));
+                j.set("profile", json::Value::str(c.profile));
+                j.set("label", json::Value::str(c.label));
+                j.set("connected", json::Value::boolean(c.connected));
+                j.set("activeConnections", json::Value::integer(c.activeConnections));
+                arr.push(std::move(j));
+            }
+            json::Value result = json::Value::object();
+            result.set("sessionId", json::Value::str(st.identity.sessionId));
+            result.set("clients", std::move(arr));
+            sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
+                         st.session->info().stateVersion, st.session->eventSeq());
             continue;
         }
 

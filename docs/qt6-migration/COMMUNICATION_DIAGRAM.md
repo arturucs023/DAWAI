@@ -1,6 +1,6 @@
 # COMMUNICATION_DIAGRAM — Comunicación GUI, MCP, API y motor; evaluación del proyecto compartido
 
-- **Estado (actualizado tras 2B.2, 2026-12-17):** el proyecto compartido en vivo ya existe: **Fase 2B.1 aprobada** (commit `ae68003`) y **Fase 2B.2 ejecutada, pendiente de aprobacion**: `dawai-core` es la sesion autoritativa compartida por DAWAI Studio (transporte `CommandTransport`/`IpcTransport`), `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y SDK Python, con ChangeSets derivados del estado, suscripciones push en named pipe dedicado, snapshots paginados/coherentes, `resumeToken` de servidor y reconexion segura. La seccion 1 y la respuesta historica de la seccion 2 describen la Fase 2 previa y se conservan como contexto; **2B.3 (Live Follow), 2B.4-2B.8 (grafos/DSP modular), 2B.9 (aprobaciones/control compartido) y Fase 3 no estan implementadas**. Evidencia 2B.2 en `PHASE_2B2_REPORT.md`, `SESSION_AND_EVENT_MODEL.md`, `COMMAND_TRANSPORT_ARCHITECTURE.md` y `phase2b2/`.
+- **Estado (actualizado tras 2B.3, 2026-12-17):** el proyecto compartido en vivo existe y **Live Agent Follow esta implementado en la capa de presentacion** (Fase 2B.3, pendiente de aprobacion): **2B.1 aprobada** (`ae68003`), **2B.2 aprobada** (`9624806`) y **2B.3 ejecutada**. `dawai-core` es la sesion autoritativa compartida por DAWAI Studio, `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y SDK Python; Studio consume ChangeSets/eventos reales, presencia `session.clients` (`clients.v1`), agrupa actividad, genera highlights y navegacion semantica, con modos Live Follow/Overview/Free Navigation, pausa visual y prioridad humana, **sin mutar el proyecto ni controlar/detener agentes**. La seccion 1 y la respuesta historica de la seccion 2 describen la Fase 2 previa y se conservan como contexto; **2B.4-2B.8 (grafos/DSP modular), 2B.9 (aprobaciones/control compartido) y Fase 3 no estan implementadas**. Evidencia 2B.3 en `PHASE_2B3_REPORT.md`, `AGENT_LIVE_FOLLOW_ARCHITECTURE.md`, `AGENT_ACTIVITY_MODEL.md`, `SEMANTIC_NAVIGATION_CONTRACT.md` y `phase2b3/`.
 - **Regla:** un solo núcleo musical (`dawlib`), un solo `Dispatcher` como única vía de mutación por proyecto, ningún segundo motor ni lógica musical en QML.
 
 ---
@@ -70,6 +70,8 @@ flowchart LR
 ## 2. Respuesta a la pregunta clave: un cliente MCP externo y la GUI pueden operar sobre el mismo proyecto activo?
 
 **Estado tras Fase 2B.2: SI, en modo conectado.** `dawai-core` posee la sesion viva; DAWAI Studio, `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y el SDK Python se adjuntan a la misma sesion con perfiles/tokens emitidos por el servidor. Un agente MCP puede crear pistas/clips/notas y la GUI los recibe por ChangeSets push sin recarga manual; la GUI puede renombrar/editar y el agente ve el estado/revision actualizados; ambos comparten revision, `expectedRevision`, idempotencia (`opId`), undo/redo de sesion, permisos y telemetria. El propio proceso MCP/API conectado **no** crea `Dispatcher`/`Project` local.
+
+**Ampliacion 2B.3 (Live Follow):** Studio no solo refleja el proyecto; tambien identifica que cliente externo hizo cada operacion, agrupa rafagas, resalta entidades temporales y puede seguir semanticamente su contexto sin ejecutar comandos ni simular raton/teclado. El daemon sigue siendo la unica autoridad y los modelos Qt aplican primero; ver seccion 4C y `AGENT_LIVE_FOLLOW_ARCHITECTURE.md`.
 
 **Contexto historico (Fase 2, previo a 2B.1/2B.2):** con la arquitectura standalone cada proceso tenia su propio `Dispatcher`/`Project`; lo unico compartido era el archivo `.daw.json` (ultima escritura gana, sin notificaciones ni concurrencia). Ese modo standalone se conserva explicitamente (sin `--connect` / sin flags de daemon en Studio), pero ya no es la unica opcion ni la recomendada para trabajo multi-cliente. No existe ningun "MCP dentro de QML" ni servidor simulado: el proyecto compartido es el daemon real por named pipes locales.
 
@@ -246,3 +248,37 @@ flowchart LR
     CM -- RPC --> D
     CLI2 -- RPC + event pipe --> D
 ```
+
+
+---
+
+## 4C. Live Agent Follow (Fase 2B.3, implementado en presentacion)
+
+```mermaid
+flowchart LR
+    AG["Agente externo MCP / API / SDK / OpenCode"] -->|comandos| D["dawai-core: hilo de control unico<br/>Project/Dispatcher + revision + ChangeSet + journal"]
+    D -->|ChangeSet / command / session| ST["SessionEventStream (named pipe eventos)"]
+    D -->|session.clients| RPC["CoreClient RPC"]
+    ST --> IW["IpcWorker (QThread)<br/>eventReceived / changeSetReceived / resync"]
+    RPC --> IW
+    IW -->|snapshotReceived/changeSetReceived| PC["ProjectController<br/>Track/Clip/MidiNoteModel"]
+    PC -->|changeSetAppliedEvent / snapshotAppliedEvent (tras aplicar)| AC["AgentActivityController"]
+    IW -->|eventReceived / resync / clients / history| AC
+    AC --> CM["AgentClientModel"]
+    AC --> AT["ActivityTimelineModel + Filter"]
+    AC --> HL["HighlightListModel"]
+    AC -->|SemanticNavigationRequest (ids, no coordenadas)| NAV["Navegacion semantica<br/>Arrangement/PianoRoll/DeviceRack/Mixer/Automation..."]
+    NAV --> QML["QML validacion: FollowValidationSurface + Main<br/>(A1, Inter, Lucide; no UI final)"]
+    CM --> QML
+    AT --> QML
+    HL --> QML
+    WS["WorkspaceState (QSettings follow/*)"] <--> AC
+```
+
+Hechos clave:
+
+- El ChangeSet se procesa en presentacion **solo despues** de aplicarse a los modelos (`changeSetAppliedEvent`); los eventos crudos `changeset` se ignoran para no duplicar trabajo.
+- `simulate`, replay idempotente, error y conflicto se muestran con su resultado real en actividad y **nunca** generan highlights de modificacion falsos; un conflicto puede mostrar highlight `Conflict` sin tapar el proyecto.
+- Los lotes (`batch`) son una transaccion de actividad; rafagas de actualizaciones de nota se fusionan en el ultimo grupo por ventana configurable (800 ms por defecto) y actualizan un highlight agregado sin animar por nota.
+- Modos: Live Follow (navega en transiciones de dominio/seleccion), Overview (vista general sin conmutar editor/seleccion), Free Navigation (modelos si, contexto del usuario intacto). Pausa visual temporal por interaccion o manual persistente; **no existe boton/metodo de detener agente** (2B.9).
+- La superficie QML de validacion no es UI final y no reutiliza datos DEMO de `PreviewController`.

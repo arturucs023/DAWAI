@@ -32,6 +32,7 @@ class ProjectController : public QObject {
     Q_PROPERTY(quint64 refreshCount READ refreshCount NOTIFY refreshCountChanged)
     Q_PROPERTY(qint64 lastChangeSetEventSeq READ lastChangeSetEventSeq NOTIFY changeSetApplied)
     Q_PROPERTY(quint64 changeSetCount READ changeSetCount NOTIFY changeSetApplied)
+    Q_PROPERTY(double masterGainDb READ masterGainDb NOTIFY projectMetaChanged)
 
 public:
     explicit ProjectController(DispatcherClient* client, QObject* parent = nullptr);
@@ -51,10 +52,14 @@ public:
     quint64 refreshCount() const { return m_refreshCount; }
     qint64 lastChangeSetEventSeq() const { return m_lastChangeSetEventSeq; }
     quint64 changeSetCount() const { return m_changeSetCount; }
+    double masterGainDb() const { return m_masterGainDb; }
 
 public slots:
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void loadProject(const QString& path);
+    Q_INVOKABLE QVariantMap trackInfo(qint64 trackId) const;
+    Q_INVOKABLE QVariantMap clipInfo(qint64 clipId) const;
+    Q_INVOKABLE qint64 maxClipEndTick() const;
     Q_INVOKABLE void createTrack(const QString& kind, const QString& name);
     Q_INVOKABLE void renameTrack(qint64 trackId, const QString& name);
     Q_INVOKABLE void selectTrack(qint64 trackId);
@@ -77,6 +82,9 @@ signals:
     void noteCountChanged();
     void refreshCountChanged();
     void changeSetApplied();
+    void changeSetAppliedEvent(const QByteArray& eventJson);
+    void snapshotAppliedEvent(const QByteArray& snapshotJson);
+    void projectMetaChanged();
     void modelError(const QString& message);
     void conflictDetected(const QString& message);
     void resyncRequested(const QString& reason);
@@ -105,6 +113,7 @@ private:
     qint64 m_lastChangeSetEventSeq = 0;
     qint64 m_lastSnapshotEventSeq = 0;
     quint64 m_changeSetCount = 0;
+    double m_masterGainDb = 0.0;
 };
 
 } // namespace daw::ui

@@ -34,6 +34,62 @@ QString instrumentLabel(const daw::json::Value* ins) {
     return colon >= 0 ? kind.mid(colon + 1) : kind;
 }
 
+QString instrumentParamsSummary(const daw::json::Value* ins, const daw::json::Value* extra) {
+    // Resumen acotado y real de parametros autoritativos del instrumento.
+    // El ChangeSet trae `data` (instrumento) y a veces `params` dentro de el.
+    const daw::json::Value* params = nullptr;
+    if (ins && ins->isObject()) params = ins->find("params");
+    if ((!params || !params->isArray()) && extra && extra->isObject()) {
+        if (const auto* inner = extra->find("params"); inner && inner->isArray()) params = inner;
+    }
+    if (!params || !params->isArray()) return QString();
+    QStringList parts;
+    for (const auto& p : params->asArray()) {
+        if (parts.size() >= 8) { parts << QStringLiteral("..."); break; }
+        if (!p.isObject()) continue;
+        const qint64 id = iOf(p.find("id"));
+        const QString key = sOf(p.find("name"));
+        const daw::json::Value* val = p.find("value");
+        QString vs;
+        if (val && val->isNumber()) {
+            const double d = val->asDouble();
+            vs = QString::number(d, 'g', 4);
+        } else if (val && val->isString()) {
+            vs = QString::fromStdString(val->asString());
+        }
+        if (!vs.isEmpty()) parts << QStringLiteral("%1=%2").arg(key.isEmpty() ? QString::number(id) : key, vs);
+    }
+    return parts.join(QStringLiteral(" · "));
+}
+
+QString effectsSummary(const daw::json::Value* t) {
+    if (!t || !t->isObject()) return QString();
+    const auto* effs = t->find("effects");
+    if (!effs || !effs->isArray()) return QString();
+    QStringList parts;
+    int count = 0;
+    for (const auto& e : effs->asArray()) {
+        ++count;
+        if (parts.size() >= 4) { parts << QStringLiteral("..."); break; }
+        if (!e.isObject()) continue;
+        QString kind = sOf(e.find("kind"));
+        if (kind.isEmpty()) kind = sOf(e.find("pluginClassId"));
+        if (kind.isEmpty()) kind = QStringLiteral("efecto");
+        const bool enabled = bOf(e.find("enabled"), true);
+        parts << (enabled ? kind : (kind + QStringLiteral(" (off)")));
+    }
+    if (count == 0) return QStringLiteral("Sin efectos");
+    return parts.join(QStringLiteral(", "));
+}
+
+void fillInstrumentAndEffects(TrackListModel::Row& r, const daw::json::Value& t) {
+    const daw::json::Value* ins = t.find("instrument");
+    r.instrumentKind = (ins && ins->isObject()) ? sOf(ins->find("kind")) : QString();
+    r.instrumentPreset = (ins && ins->isObject()) ? sOf(ins->find("preset")) : QString();
+    r.instrumentParams = instrumentParamsSummary(ins, ins);
+    r.effectsSummary = effectsSummary(&t);
+}
+
 } // namespace
 
 TrackListModel::TrackListModel(QObject* parent)
@@ -59,6 +115,10 @@ QVariant TrackListModel::data(const QModelIndex& index, int role) const {
     case MidiClipCountRole: return r.midiClipCount;
     case AudioClipCountRole: return r.audioClipCount;
     case TrackIndexRole: return index.row();
+    case InstrumentKindRole: return r.instrumentKind;
+    case InstrumentPresetRole: return r.instrumentPreset;
+    case InstrumentParamsRole: return r.instrumentParams;
+    case EffectsSummaryRole: return r.effectsSummary;
     default: return QVariant();
     }
 }
@@ -77,6 +137,10 @@ QHash<int, QByteArray> TrackListModel::roleNames() const {
         {MidiClipCountRole, "midiClipCount"},
         {AudioClipCountRole, "audioClipCount"},
         {TrackIndexRole, "trackIndex"},
+        {InstrumentKindRole, "instrumentKind"},
+        {InstrumentPresetRole, "instrumentPreset"},
+        {InstrumentParamsRole, "instrumentParams"},
+        {EffectsSummaryRole, "effectsSummary"},
     };
 }
 
@@ -109,6 +173,7 @@ void TrackListModel::resetFromProjectJson(const daw::json::Value& project) {
             r.mute = bOf(t.find("mute"));
             r.solo = bOf(t.find("solo"));
             r.instrumentLabel = instrumentLabel(t.find("instrument"));
+            fillInstrumentAndEffects(r, t);
             if (const auto* clips = t.find("midiClips"); clips && clips->isArray())
                 r.midiClipCount = static_cast<int>(clips->asArray().size());
             if (const auto* clips = t.find("audioClips"); clips && clips->isArray())
@@ -134,6 +199,7 @@ bool TrackListModel::upsertFromSummaryJson(const daw::json::Value& t) {
     r.mute = bOf(t.find("mute"));
     r.solo = bOf(t.find("solo"));
     r.instrumentLabel = instrumentLabel(t.find("instrument"));
+    fillInstrumentAndEffects(r, t);
     r.midiClipCount = static_cast<int>(iOf(t.find("midiClipCount")));
     r.audioClipCount = static_cast<int>(iOf(t.find("audioClipCount")));
     const int existing = rowForId(r.id);

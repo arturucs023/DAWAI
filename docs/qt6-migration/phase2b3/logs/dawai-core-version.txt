@@ -1,0 +1,4 @@
+$ C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-core.exe --version
+dawai-core 0.2.0-2b2 (C++20, sin Qt)
+
+[exit=0 wall=0.02s]

@@ -37,3 +37,6 @@ python scripts\phase2b2_studio_process_demo.py --exe-dir build\qt-release\Releas
 ```
 
 Nota: estos resultados corresponden a este entorno local; GitHub Actions no se ejecuto desde aqui. La configuracion MCP para OpenCode es reproducible pero OpenCode no se ejecuto end-to-end en esta fase (solo `daw.exe mcp --connect` con JSON-RPC real).
+
+
+Nota 2B.3: las capturas `studio_live_mcp_updates.png` y `studio_reopen_persisted.png` se regeneraron el 2026-12-17 tras corregir el parseo de `--session` en `dawai-studio` y anadir Live Follow en la shell de validacion; ver `PHASE_2B3_REPORT.md` y `phase2b3/logs/phase2b2-studio-demo-rerun.txt`.

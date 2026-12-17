@@ -497,6 +497,14 @@ class SharedSessionClient(_PipeFraming):
             tokens.append(self.session_token)
         return self._meta("session.list", {"tokens": tokens})
 
+    def clients(self):
+        """Presencia de clientes logicos de la sesion (Fase 2B.3).
+
+        Metadatos declarados (label/profile) y conexiones activas; el actor y
+        clientId son emitidos por el servidor. No es una prueba de identidad.
+        """
+        return self._meta("session.clients")
+
     def poll_events(self, since_seq=None, limit=100):
         if since_seq is None:
             since_seq = self.event_seq

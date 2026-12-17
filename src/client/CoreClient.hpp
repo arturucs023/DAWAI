@@ -50,6 +50,7 @@ public:
                        const std::string& label, Reply& reply,
                        const std::string& resumeToken = std::string());
     bool sessionInfo(Reply& reply);
+    bool sessionClients(Reply& reply);
     bool telemetryGet(Reply& reply);
     bool issueToken(const std::string& profile, const std::string& label, Reply& reply);
     bool grantPath(const std::string& path, int64_t ttlSeconds, Reply& reply);

@@ -1,0 +1,26 @@
+$ C:\Users\artur\Documents\projects\DAW\build\core-release\Release\bench_2b2.exe tests/fixtures/phase2_demo.daw.json
+{
+  "renderPeak": {
+    "fixture": "tests/fixtures/phase2_demo.daw.json",
+    "bandRenderMs": 12.233000000000001,
+    "floatStatsPeak": 1.4721776247024536,
+    "floatStatsRms": 0.30624060050326884,
+    "frames": 180000,
+    "pcm16ClippedSamples": 1074,
+    "pcm16TotalSamples": 360000,
+    "pcm16ClippedPercent": 0.29833333333333334,
+    "float32FilePeak": 1.4721776247024536,
+    "float32SamplesOverUnity": 1074,
+    "autoNormalize": false
+  },
+  "blockRenderer": {
+    "tracks": 50,
+    "projectJsonBytes": 2082244,
+    "projectSerializeMs": 8.1144999999999996,
+    "blockRendererInitOk": true,
+    "blockRendererInitAvgMs": 0.99996666666666656,
+    "render100Blocks4096Ms": 1074.1507999999999
+  }
+}
+
+[exit=0 wall=1.17s]

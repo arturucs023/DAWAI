@@ -228,3 +228,22 @@ Ajustes responsivos implementados en Fase 2A para evitar vacíos o desbordes en 
 5. Los layouts guardados con tamaños de una resolución grande se reclampan si se abren en una ventana más pequeña.
 6. La barra de estado muestra el tamaño lógico de ventana; no muestra el DPI físico (las capturas `--screenshot` imprimen escala y tamaño físico en consola).
 7. El workspace `Custom` no tiene un botón dedicado «guardar como Custom»: el usuario selecciona `Custom` en el selector, ajusta el layout y usa `Guardar workspace actual` (se guarda bajo `workspace.custom`). Es una simplificación de prototipo; en Fase 3 se puede ofrecer «Guardar como…» con nombre.
+
+
+---
+
+## Actualizacion 2B.3 - Persistencia de Live Follow en el shell de validacion
+
+El prototipo `dawai-design-preview` (secciones anteriores) conserva su persistencia aislada de Fase 2A. En el shell de validacion de producto (`dawai-studio`, `WorkspaceState` real), la Fase 2B.3 anade claves de **preferencias visuales** en el mismo `QSettings` de `WorkspaceState` (sin tocar el proyecto `.daw.json` v7 ni el daemon):
+
+| Clave (`WorkspaceState`) | Valores | Defecto | Uso |
+|---|---|---|---|
+| `follow/mode` | `live_follow` / `overview` / `free_navigation` | `live_follow` | Modo de seguimiento |
+| `follow/surface` | `main_editor` / `context_panel` / `highlights_only` / `activity_only` | `main_editor` | Donde se refleja el seguimiento |
+| `follow/animations` | bool | `true` | Animaciones de highlights/color |
+| `follow/reduceMotion` | bool | `false` | Reduce movimiento (accesibilidad) |
+| `follow/selectedClient` | `actor` (`client:cli_...`) o vacio | auto | Cliente externo seguido preferido; se valida contra `session.clients` y se limpia si ya no existe en la sesion |
+| `follow/activeEditor` | clave de `EditorTarget` disponible | `arrangement` | Ultimo editor de contexto usado |
+
+- `AgentActivityController` lee estas claves al construirse y en `resetForSession`, y las escribe al cambiar modo/superficie/animaciones/cliente/editor. No persiste actividad, highlights ni seleccion de entidades (son estado de presentacion en memoria; la seleccion se revalida por ids tras snapshot).
+- El layout de producto (paneles acoplables/workspaces de Fase 3) sigue siendo futuro; 2B.3 solo usa las preferencias de seguimiento y mantiene la distribucion de shell de validacion (pistas / Live Follow / actividad+diagnostico) sin introducir un sistema de docking definitivo. La arquitectura de paneles contextuales simultaneos (panel principal + panel contextual + highlights + actividad) queda preparada via `followSurface` y el contrato `followContext`.

@@ -37,6 +37,9 @@ void DispatcherClient::attachTransport(CommandTransport* transport) {
     connect(transport, &CommandTransport::resyncRequired, this, &DispatcherClient::onTransportResyncRequired);
     connect(transport, &CommandTransport::authorizedSessionsReceived, this, &DispatcherClient::onTransportAuthorizedSessions);
     connect(transport, &CommandTransport::actionFinished, this, &DispatcherClient::onTransportActionFinished);
+    connect(transport, &CommandTransport::eventReceived, this, &DispatcherClient::eventReceived);
+    connect(transport, &CommandTransport::sessionClientsReceived, this, &DispatcherClient::sessionClientsReceived);
+    connect(transport, &CommandTransport::eventHistoryReceived, this, &DispatcherClient::eventHistoryReceived);
 }
 
 void DispatcherClient::start(const StartOptions& options) {
@@ -153,6 +156,14 @@ void DispatcherClient::requestResync() {
 
 void DispatcherClient::queryAuthorizedSessions(const QString& sessionTokenFile) {
     if (auto* ipc = dynamic_cast<IpcTransport*>(m_transport)) ipc->querySessions(sessionTokenFile);
+}
+
+void DispatcherClient::refreshSessionClients() {
+    if (m_transport) m_transport->requestSessionClients();
+}
+
+void DispatcherClient::requestEventHistory(int limit) {
+    if (m_transport) m_transport->requestEventHistory(limit);
 }
 
 QThread* DispatcherClient::workerThread() {

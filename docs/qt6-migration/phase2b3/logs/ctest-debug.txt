@@ -1,0 +1,40 @@
+$ ctest --test-dir build/qt-debug -C Debug --output-on-failure
+Test project C:/Users/artur/Documents/projects/DAW/build/qt-debug
+      Start  1: daw_tests
+ 1/16 Test  #1: daw_tests ........................   Passed   37.60 sec
+      Start  2: tst_daemon
+ 2/16 Test  #2: tst_daemon .......................   Passed   10.46 sec
+      Start  3: tst_sync
+ 3/16 Test  #3: tst_sync .........................   Passed    3.97 sec
+      Start  4: tst_python_sdk
+ 4/16 Test  #4: tst_python_sdk ...................   Passed    0.27 sec
+      Start  5: tst_python_live_follow
+ 5/16 Test  #5: tst_python_live_follow ...........   Passed    0.27 sec
+      Start  6: tst_live_follow
+ 6/16 Test  #6: tst_live_follow ..................   Passed    1.79 sec
+      Start  7: tst_live_follow_ui
+ 7/16 Test  #7: tst_live_follow_ui ...............   Passed    0.89 sec
+      Start  8: tst_python_live_follow_studio
+ 8/16 Test  #8: tst_python_live_follow_studio ....   Passed    3.19 sec
+      Start  9: tst_studio_smoke
+ 9/16 Test  #9: tst_studio_smoke .................   Passed    0.98 sec
+      Start 10: tst_qml_shell
+10/16 Test #10: tst_qml_shell ....................   Passed    0.92 sec
+      Start 11: tst_bridge
+11/16 Test #11: tst_bridge .......................   Passed    0.95 sec
+      Start 12: tst_models
+12/16 Test #12: tst_models .......................   Passed    1.15 sec
+      Start 13: tst_shared_session
+13/16 Test #13: tst_shared_session ...............   Passed    3.96 sec
+      Start 14: dawai_studio_smoke
+14/16 Test #14: dawai_studio_smoke ...............   Passed    0.79 sec
+      Start 15: tst_design_preview_controller
+15/16 Test #15: tst_design_preview_controller ....   Passed    0.20 sec
+      Start 16: tst_design_preview_ui
+16/16 Test #16: tst_design_preview_ui ............   Passed   70.81 sec
+
+100% tests passed out of 16
+
+Total Test time (real) = 138.23 sec
+
+[exit=0 wall=138.49s]

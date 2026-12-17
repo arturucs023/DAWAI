@@ -7,8 +7,13 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileInfo>
+#include <QFile>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -18,6 +23,9 @@
 #include <QTextStream>
 #include <QTimer>
 #include <QUrl>
+#include <algorithm>
+#include <cstdlib>
+#include <vector>
 
 #include "ui/app/AppController.hpp"
 #include "ui/app/StudioResources.hpp"
@@ -61,6 +69,7 @@ void printHelp() {
         << "  --dev-gallery             Abre la galeria de componentes (solo desarrollo)\n"
         << "  --screenshot <png>        Captura la ventana real y sale\n"
         << "  --screenshot-delay <ms>   Espera antes de capturar (defecto 800)\n"
+        << "  --validation-control <f>  Archivo JSON de control local SOLO para el arn?s de demo/validaci?n (movido por el script de evidencia)\n"
         << "  --smoke-test              Verifica modulo QML y arranque del puente (sin audio) y sale\n"
         << "  --version                 Muestra version de la app y de Qt\n";
 }
@@ -80,6 +89,13 @@ bool saveWindowShot(QQuickWindow* window, const QString& path) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    // Copiar los argumentos originales antes de construir QGuiApplication:
+    // Qt consume opciones propias con un solo guion (p. ej. "-session <id>")
+    // y muta argc/argv; nuestros flags "--session" deben llegar intactos.
+    std::vector<QString> rawArgs;
+    rawArgs.reserve(static_cast<size_t>(std::max(0, argc - 1)));
+    for (int k = 1; k < argc; ++k) rawArgs.push_back(QString::fromLocal8Bit(argv[k]));
+    const int rawArgc = static_cast<int>(rawArgs.size());
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QGuiApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("DAWAI"));
@@ -96,6 +112,7 @@ int main(int argc, char* argv[]) {
     QString screenshotPath;
     int screenshotDelayMs = 800;
     QString projectPath;
+    QString validationControlFile;
     QString daemonPipe = QStringLiteral("dawai-core");
     QString daemonTokenFile;
     QString sessionId;
@@ -105,8 +122,8 @@ int main(int argc, char* argv[]) {
     QString clientLabel = QStringLiteral("dawai-studio");
     QString expectedProfile;
 
-    for (int i = 1; i < argc; ++i) {
-        const QString arg = QString::fromLocal8Bit(argv[i]);
+    for (int i = 0; i < rawArgc; ++i) {
+        const QString& arg = rawArgs[i];
         if (arg == QLatin1String("--version")) {
             QTextStream out(stdout);
             out << "DAWAI Studio " << appVersion() << " (Qt " << qVersion()
@@ -123,21 +140,22 @@ int main(int argc, char* argv[]) {
         else if (arg == QLatin1String("--connect")) connectMode = true;
         else if (arg == QLatin1String("--create-session")) { connectMode = true; createSession = true; }
         else if (arg == QLatin1String("--auto-start-daemon")) autoStartDaemon = true;
-        else if (arg == QLatin1String("--daemon-pipe") && i + 1 < argc) daemonPipe = QString::fromLocal8Bit(argv[++i]);
-        else if (arg == QLatin1String("--daemon-token-file") && i + 1 < argc) daemonTokenFile = QString::fromLocal8Bit(argv[++i]);
-        else if (arg == QLatin1String("--session") && i + 1 < argc) { sessionId = QString::fromLocal8Bit(argv[++i]); connectMode = true; }
-        else if (arg == QLatin1String("--session-token-file") && i + 1 < argc) { sessionTokenFile = QString::fromLocal8Bit(argv[++i]); connectMode = true; }
-        else if (arg == QLatin1String("--resume-token-file") && i + 1 < argc) resumeTokenFile = QString::fromLocal8Bit(argv[++i]);
-        else if (arg == QLatin1String("--session-name") && i + 1 < argc) sessionName = QString::fromLocal8Bit(argv[++i]);
-        else if (arg == QLatin1String("--label") && i + 1 < argc) clientLabel = QString::fromLocal8Bit(argv[++i]);
-        else if (arg == QLatin1String("--profile") && i + 1 < argc) expectedProfile = QString::fromLocal8Bit(argv[++i]);
-        else if (arg == QLatin1String("--screenshot") && i + 1 < argc) screenshotPath = QString::fromLocal8Bit(argv[++i]);
-        else if (arg == QLatin1String("--screenshot-delay") && i + 1 < argc) {
+        else if (arg == QLatin1String("--daemon-pipe") && i + 1 < rawArgc) daemonPipe = rawArgs[++i];
+        else if (arg == QLatin1String("--daemon-token-file") && i + 1 < rawArgc) daemonTokenFile = rawArgs[++i];
+        else if (arg == QLatin1String("--session") && i + 1 < rawArgc) { sessionId = rawArgs[++i]; connectMode = true; }
+        else if (arg == QLatin1String("--session-token-file") && i + 1 < rawArgc) { sessionTokenFile = rawArgs[++i]; connectMode = true; }
+        else if (arg == QLatin1String("--resume-token-file") && i + 1 < rawArgc) resumeTokenFile = rawArgs[++i];
+        else if (arg == QLatin1String("--session-name") && i + 1 < rawArgc) sessionName = rawArgs[++i];
+        else if (arg == QLatin1String("--label") && i + 1 < rawArgc) clientLabel = rawArgs[++i];
+        else if (arg == QLatin1String("--profile") && i + 1 < rawArgc) expectedProfile = rawArgs[++i];
+        else if (arg == QLatin1String("--screenshot") && i + 1 < rawArgc) screenshotPath = rawArgs[++i];
+        else if (arg == QLatin1String("--screenshot-delay") && i + 1 < rawArgc) {
             bool okNum = false;
-            const int v = QString::fromLocal8Bit(argv[++i]).toInt(&okNum);
+            const int v = rawArgs[++i].toInt(&okNum);
             if (okNum && v >= 0) screenshotDelayMs = v;
         }
-        else if (arg == QLatin1String("--project") && i + 1 < argc) projectPath = QString::fromLocal8Bit(argv[++i]);
+        else if (arg == QLatin1String("--project") && i + 1 < rawArgc) projectPath = rawArgs[++i];
+        else if (arg == QLatin1String("--validation-control") && i + 1 < rawArgc) validationControlFile = rawArgs[++i];
         else if (!arg.startsWith(QLatin1String("--")) && projectPath.isEmpty()) projectPath = arg;
         else {
             QTextStream err(stderr);
@@ -224,6 +242,198 @@ int main(int argc, char* argv[]) {
     QObject::connect(controller.client(), &daw::ui::DispatcherClient::readyChanged, &controller,
                      [requestProjectIfNeeded]() { requestProjectIfNeeded(); });
     requestProjectIfNeeded();
+
+    // Arn?s local de validaci?n/demo (Fase 2B.3): SOLO se activa con
+    // --validation-control <archivo>. Permite al script de evidencia pedir
+    // capturas y acciones de presentaci?n equivalentes a la UI (modo, pausa
+    // visual, selecci?n de cliente) para un proceso Studio real. No es un
+    // canal de producto, no usa red y no expone l?gica musical nueva.
+    QTimer* validationTimer = nullptr;
+    QString validationLastContent;
+    if (!validationControlFile.isEmpty() && window) {
+        const QString ackPath = validationControlFile + QStringLiteral(".ack");
+        auto writeAck = [ackPath](const QJsonObject& obj) {
+            QFile f(ackPath);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+            f.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+            f.close();
+        };
+        validationTimer = new QTimer(&app);
+        validationTimer->setInterval(15);
+        QObject::connect(validationTimer, &QTimer::timeout, &app, [&, ackPath, writeAck]() {
+            QFile in(validationControlFile);
+            if (!in.exists() || !in.open(QIODevice::ReadOnly)) return;
+            const QString content = QString::fromUtf8(in.readAll()).trimmed();
+            in.close();
+            if (content.isEmpty() || content == validationLastContent) return;
+            validationLastContent = content;
+            QJsonParseError perr;
+            const QJsonDocument doc = QJsonDocument::fromJson(content.toUtf8(), &perr);
+            if (perr.error != QJsonParseError::NoError || !doc.isObject()) {
+                writeAck(QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("json invalido")}});
+                return;
+            }
+            const QJsonObject cmd = doc.object();
+            const QJsonValue idVal = cmd.value(QStringLiteral("id"));
+            const QString action = cmd.value(QStringLiteral("action")).toString();
+            auto okAck = [&]() {
+                QJsonObject ack{{QStringLiteral("id"), idVal}, {QStringLiteral("ok"), true}, {QStringLiteral("action"), action}};
+                return ack;
+            };
+            auto failAck = [&](const QString& msg) {
+                writeAck(QJsonObject{{QStringLiteral("id"), idVal}, {QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}});
+            };
+            auto* agent = controller.agentActivity();
+            auto* project = controller.project();
+            if (action == QStringLiteral("state")) {
+                QJsonObject a = okAck();
+                a.insert(QStringLiteral("connectedMode"), controller.connectedMode());
+                a.insert(QStringLiteral("connectionState"), controller.client()->connectionState());
+                a.insert(QStringLiteral("connectionLabel"), controller.client()->connectionStateLabel());
+                a.insert(QStringLiteral("pendingCount"), controller.client()->pendingCount());
+                a.insert(QStringLiteral("coalescedPending"), static_cast<double>(controller.client()->coalescedCount()));
+                a.insert(QStringLiteral("sessionId"), controller.client()->sessionId());
+                a.insert(QStringLiteral("revision"), static_cast<double>(controller.client()->revision()));
+                a.insert(QStringLiteral("eventSeq"), static_cast<double>(controller.client()->eventSeq()));
+                a.insert(QStringLiteral("localActor"), agent->localActor());
+                a.insert(QStringLiteral("mode"), agent->followMode());
+                a.insert(QStringLiteral("surface"), agent->followSurface());
+                a.insert(QStringLiteral("activeEditor"), agent->activeEditor());
+                a.insert(QStringLiteral("selectedClientActor"), agent->selectedClientActor());
+                a.insert(QStringLiteral("selectedClientLabel"), agent->selectedClientLabel());
+                a.insert(QStringLiteral("followedClientStatus"), agent->followedClientStatus());
+                a.insert(QStringLiteral("suspended"), agent->suspended());
+                a.insert(QStringLiteral("interactionSuspended"), agent->interactionSuspended());
+                a.insert(QStringLiteral("suspendReason"), agent->suspendReason());
+                a.insert(QStringLiteral("selectedTrackId"), static_cast<double>(project->selectedTrackId()));
+                a.insert(QStringLiteral("selectedClipId"), static_cast<double>(project->selectedClipId()));
+                a.insert(QStringLiteral("trackCount"), project->trackCount());
+                a.insert(QStringLiteral("clipCount"), project->clipCount());
+                a.insert(QStringLiteral("noteCount"), project->noteCount());
+                a.insert(QStringLiteral("projectName"), project->projectName());
+                a.insert(QStringLiteral("masterGainDb"), project->masterGainDb());
+                a.insert(QStringLiteral("playing"), controller.transport()->playing());
+                a.insert(QStringLiteral("positionTicks"), static_cast<double>(controller.transport()->positionTicks()));
+                a.insert(QStringLiteral("tempoBpm"), controller.transport()->tempoBpm());
+                a.insert(QStringLiteral("outputPeakDb"), controller.transport()->outputPeakDb());
+                a.insert(QStringLiteral("audioReady"), controller.client()->audioReady());
+                a.insert(QStringLiteral("audioError"), controller.client()->audioError());
+                a.insert(QStringLiteral("deviceName"), controller.client()->deviceName());
+                a.insert(QStringLiteral("activityCount"), agent->activity()->count());
+                a.insert(QStringLiteral("activityFilteredCount"), agent->activityFilter()->count());
+                a.insert(QStringLiteral("highlightCount"), agent->highlights()->count());
+                a.insert(QStringLiteral("navigationApplied"), static_cast<double>(agent->navigationAppliedCount()));
+                a.insert(QStringLiteral("navigationSuppressed"), static_cast<double>(agent->navigationSuppressedCount()));
+                a.insert(QStringLiteral("coalescedEvents"), static_cast<double>(agent->coalescedEvents()));
+                a.insert(QStringLiteral("resyncCount"), agent->resyncCount());
+                a.insert(QStringLiteral("lastResyncReason"), agent->lastResyncReason());
+                a.insert(QStringLiteral("followContext"), QJsonObject::fromVariantMap(agent->followContext()));
+                a.insert(QStringLiteral("selectedTrack"), QJsonObject::fromVariantMap(project->trackInfo(project->selectedTrackId())));
+                a.insert(QStringLiteral("selectedClip"), QJsonObject::fromVariantMap(project->clipInfo(project->selectedClipId())));
+                QJsonArray clientsArr;
+                for (const auto& c : agent->clients()->rows()) {
+                    clientsArr.append(QJsonObject{
+                        {QStringLiteral("actor"), c.actor}, {QStringLiteral("clientId"), c.clientId},
+                        {QStringLiteral("label"), c.label}, {QStringLiteral("profile"), c.profile},
+                        {QStringLiteral("isLocal"), c.isLocal}, {QStringLiteral("connectedKnown"), c.connectedKnown},
+                        {QStringLiteral("connected"), c.connected}, {QStringLiteral("operationCount"), c.operationCount},
+                        {QStringLiteral("displayName"), agent->clients()->displayNameForActor(c.actor)},
+                    });
+                }
+                a.insert(QStringLiteral("clients"), clientsArr);
+                QJsonArray actArr;
+                const auto& groups = agent->activity()->groups();
+                for (int i = 0; i < groups.size(); ++i) {
+                    const auto& g = groups.at(i);
+                    QJsonObject go{
+                        {QStringLiteral("actor"), g.actor}, {QStringLiteral("clientLabel"), g.clientLabel},
+                        {QStringLiteral("kind"), daw::ui::activityKindKey(g.kind)}, {QStringLiteral("kindLabel"), daw::ui::activityKindLabel(g.kind)},
+                        {QStringLiteral("operation"), g.operation}, {QStringLiteral("description"), g.description},
+                        {QStringLiteral("detail"), g.detail}, {QStringLiteral("result"), daw::ui::activityResultKey(g.result)},
+                        {QStringLiteral("resultLabel"), daw::ui::activityResultLabel(g.result)}, {QStringLiteral("severity"), g.severity},
+                        {QStringLiteral("batch"), g.batch}, {QStringLiteral("batchItems"), g.batchItems},
+                        {QStringLiteral("batchId"), g.batchId}, {QStringLiteral("opId"), g.opId},
+                        {QStringLiteral("historical"), g.historical}, {QStringLiteral("mergedEvents"), g.mergedEvents},
+                        {QStringLiteral("created"), g.created}, {QStringLiteral("updated"), g.updated},
+                        {QStringLiteral("deleted"), g.deleted}, {QStringLiteral("totalChanges"), g.totalChanges},
+                        {QStringLiteral("revision"), static_cast<double>(g.revision)},
+                        {QStringLiteral("eventSeq"), static_cast<double>(g.eventSeq)},
+                        {QStringLiteral("errorCode"), g.errorCode},
+                    };
+                    actArr.append(go);
+                }
+                a.insert(QStringLiteral("activity"), actArr);
+                QJsonArray hlArr;
+                for (const auto& h : agent->highlights()->entries()) {
+                    hlArr.append(QJsonObject{
+                        {QStringLiteral("entityType"), h.entityType},
+                        {QStringLiteral("entityId"), static_cast<double>(h.entityId)},
+                        {QStringLiteral("kind"), daw::ui::highlightKindKey(h.kind)},
+                        {QStringLiteral("kindLabel"), daw::ui::highlightKindLabel(h.kind)},
+                        {QStringLiteral("symbol"), daw::ui::highlightKindSymbol(h.kind)},
+                        {QStringLiteral("description"), h.description},
+                        {QStringLiteral("actor"), h.actor},
+                        {QStringLiteral("revision"), static_cast<double>(h.revision)},
+                        {QStringLiteral("eventSeq"), static_cast<double>(h.eventSeq)},
+                    });
+                }
+                a.insert(QStringLiteral("highlights"), hlArr);
+                writeAck(a);
+            } else if (action == QStringLiteral("screenshot")) {
+                const QString path = cmd.value(QStringLiteral("path")).toString();
+                const int settle = std::max(0, cmd.value(QStringLiteral("settleMs")).toInt(80));
+                if (path.isEmpty()) { failAck(QStringLiteral("falta path")); return; }
+                QTimer::singleShot(settle, window, [window, path, idVal, writeAck]() {
+                    const bool ok = saveWindowShot(window, path);
+                    writeAck(QJsonObject{{QStringLiteral("id"), idVal}, {QStringLiteral("ok"), ok},
+                                         {QStringLiteral("action"), QStringLiteral("screenshot")},
+                                         {QStringLiteral("path"), path}});
+                });
+            } else if (action == QStringLiteral("set_mode")) {
+                agent->setFollowMode(cmd.value(QStringLiteral("value")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("set_surface")) {
+                agent->setFollowSurface(cmd.value(QStringLiteral("value")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("suspend")) {
+                agent->suspendFollow();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("resume")) {
+                agent->resumeFollow();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("notify_interaction")) {
+                agent->notifyManualInteraction(cmd.value(QStringLiteral("kind")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("follow_client")) {
+                agent->followClient(cmd.value(QStringLiteral("actor")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("open_editor")) {
+                agent->openEditor(cmd.value(QStringLiteral("key")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("select_track")) {
+                project->selectTrack(static_cast<qint64>(cmd.value(QStringLiteral("id")).toDouble()));
+                writeAck(okAck());
+            } else if (action == QStringLiteral("select_clip")) {
+                project->selectClip(static_cast<qint64>(cmd.value(QStringLiteral("id")).toDouble()));
+                writeAck(okAck());
+            } else if (action == QStringLiteral("clear_highlights")) {
+                agent->clearHighlights();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("resync")) {
+                controller.requestResync();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("reconnect")) {
+                controller.reconnectDaemon();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("quit")) {
+                writeAck(okAck());
+                QTimer::singleShot(30, &app, []() { QCoreApplication::exit(0); });
+            } else {
+                failAck(QStringLiteral("accion desconocida: ") + action);
+            }
+        });
+        validationTimer->start();
+    }
 
     if (smokeTest) {
         bool bridgeReady = controller.client()->ready();

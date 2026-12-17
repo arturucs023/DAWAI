@@ -71,6 +71,8 @@ public:
     void shutdownRemoteDaemon();
     void requestResync();
     void queryAuthorizedSessions(const QString& sessionTokenFile = QString());
+    Q_INVOKABLE void refreshSessionClients();
+    Q_INVOKABLE void requestEventHistory(int limit = 80);
 
     bool ready() const { return m_ready; }
     bool closing() const { return m_closing; }
@@ -121,6 +123,9 @@ signals:
     void resyncRequired(const QString& reason);
     void authorizedSessionsReceived(const QByteArray& sessionsJson);
     void actionFinished(const QString& action, bool ok, const QString& errorCode, const QString& errorMessage);
+    void eventReceived(const QByteArray& eventJson);
+    void sessionClientsReceived(const QByteArray& clientsJson);
+    void eventHistoryReceived(const QByteArray& historyResultJson);
 
 private slots:
     void onTransportInitialized(bool audioReady, const QString& deviceName, const QString& audioError);

@@ -1,0 +1,110 @@
+{
+  "setup": {
+    "sessionId": "ses_91b7b1292d4dd5b9",
+    "revision": 3,
+    "notes": 400
+  },
+  "idle": {
+    "durationS": 2.0,
+    "studioCpuPercent": 5.46875,
+    "workingSetMb": 63.92578125,
+    "statePollMsAvg": 22.144635294406566,
+    "statePollMsP95": 22.511999999551335,
+    "statePollSamples": 17
+  },
+  "burst400": {
+    "operations": 400,
+    "wallMs": 1844.9607000002288,
+    "serverOpsPerSecond": 216.8067861824647,
+    "studioCpuPercentDuringBurst": 86.38395386957578,
+    "workingSetMbAfter": 65.9921875,
+    "workingSetDeltaMb": 2.06640625,
+    "activityGroupsAdded": 1,
+    "coalescedDelta": 399,
+    "lastActivityDescription": "400 notas modificadas en Bench Clip",
+    "lastActivityMergedEvents": 400,
+    "highlightCount": 5,
+    "recentGroups": [
+      [
+        "Evento de sesion",
+        1,
+        "session.create",
+        "confirmed"
+      ],
+      [
+        "Estado resincronizado desde snapshot",
+        1,
+        "resync",
+        "confirmed"
+      ],
+      [
+        "Evento de sesion",
+        1,
+        "session.attach",
+        "confirmed"
+      ],
+      [
+        "Evento de sesion",
+        1,
+        "session.attach",
+        "confirmed"
+      ],
+      [
+        "Pista \"Bench Track\" creada",
+        1,
+        "track.create",
+        "confirmed"
+      ],
+      [
+        "Clip \"Bench Clip\" creado en \"Bench Track\"",
+        1,
+        "midi.create_clip",
+        "confirmed"
+      ],
+      [
+        "400 notas creadas en Bench Clip",
+        1,
+        "system.batch",
+        "confirmed"
+      ],
+      [
+        "400 notas modificadas en Bench Clip",
+        400,
+        "midi.update_note",
+        "confirmed"
+      ]
+    ],
+    "pendingCountMax": 0,
+    "statePollMsAvg": 22.387847499976488,
+    "statePollMsP95": 22.836399999505375,
+    "statePollMsMax": 23.02889999918989,
+    "finalRevision": 403
+  },
+  "resync": {
+    "ms": 44.06400000152644,
+    "resyncCountBefore": 1,
+    "resyncCountAfter": 2,
+    "noteCountAfter": 400,
+    "highlightCountAfter": 0,
+    "lastResyncReason": "SNAPSHOT",
+    "converged": true
+  },
+  "reconnect": {
+    "ms": 44.02779999873019,
+    "connectionState": "connected",
+    "resyncCountAfter": 3,
+    "trackCountAfter": 1,
+    "noteCountAfter": 400,
+    "converged": true
+  },
+  "models": {
+    "activityCount": 12,
+    "highlightCount": 0,
+    "activityMaxEntries": 200,
+    "highlightMaxEntries": 256
+  },
+  "ok": true,
+  "daemon": {
+    "sessionId": "ses_91b7b1292d4dd5b9"
+  }
+}

@@ -30,6 +30,10 @@ public:
         MidiClipCountRole,
         AudioClipCountRole,
         TrackIndexRole,
+        InstrumentKindRole,
+        InstrumentPresetRole,
+        InstrumentParamsRole,
+        EffectsSummaryRole,
     };
     Q_ENUM(Roles)
 
@@ -45,6 +49,10 @@ public:
         QString instrumentLabel;
         int midiClipCount = 0;
         int audioClipCount = 0;
+        QString instrumentKind;
+        QString instrumentPreset;
+        QString instrumentParams;
+        QString effectsSummary;
     };
 
     explicit TrackListModel(QObject* parent = nullptr);

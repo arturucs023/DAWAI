@@ -1,0 +1,57 @@
+{
+    "batch200ChangeSetToHighlight": {
+        "agentProcessingMsAvg": 0.9181500000000001,
+        "agentProcessingMsP95": 1.1224,
+        "batches": 10,
+        "highlightUpdateMsAvg": 0.91815,
+        "totalMsAvg": 2.2443599999999995,
+        "totalMsP95": 2.6326
+    },
+    "clips": 300,
+    "commandEvents1000": {
+        "conflictHighlights": 1,
+        "highlightsAfter": 7,
+        "highlightsBefore": 6,
+        "msAvg": 0.010193299999999975,
+        "msP95": 0.014
+    },
+    "grouping1000Events": {
+        "activityCount": 200,
+        "activityGroupsAdded": 1,
+        "coalescedEvents": 999,
+        "events": 1000,
+        "highlightsCount": 7,
+        "msAvg": 0.05876789999999998,
+        "msP95": 0.0818,
+        "notesHighlights": 2,
+        "totalMs": 58.767899999999976
+    },
+    "initialClipNotesLoaded": 67,
+    "intenseBatches": {
+        "count": 50,
+        "cpuPercent": 66.55194885402868,
+        "msAvg": 0.39745999999999987,
+        "msP95": 0.4691,
+        "totalMs": 19.872999999999994
+    },
+    "notesInProject": 20000,
+    "process": {
+        "activityCountFinal": 200,
+        "highlightCountFinal": 7,
+        "idleCpuPercentOver1_5s": 0,
+        "maxActivityEntries": 200,
+        "maxHighlightEntries": 256,
+        "workingSetAfterMb": 21.65234375,
+        "workingSetPeakMb": 21.8046875,
+        "workingSetStartMb": 17.4375
+    },
+    "semanticNavigationLatency": {
+        "msAvg": 0.11340000000000001,
+        "msMax": 0.1596,
+        "msP95": 0.1596,
+        "samples": 3
+    },
+    "snapshotApplyMs": 78.7872,
+    "snapshotJsonBytes": 2116378,
+    "tracks": 50
+}

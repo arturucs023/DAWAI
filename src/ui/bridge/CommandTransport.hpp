@@ -64,6 +64,9 @@ public:
     virtual void closeSession() = 0;
     virtual void shutdownDaemon() = 0;
     virtual void requestResync() = 0;
+    // Fase 2B.3: presencia de clientes y eventos completos para Live Follow.
+    virtual void requestSessionClients() {}
+    virtual void requestEventHistory(int limit) { Q_UNUSED(limit); }
 
 signals:
     void initialized(bool audioReady, const QString& deviceName, const QString& audioError);
@@ -80,6 +83,9 @@ signals:
     void sessionInfoChanged(const QString& sessionId, const QString& profile, const QString& actor);
     void authorizedSessionsReceived(const QByteArray& sessionsJson);
     void actionFinished(const QString& action, bool ok, const QString& errorCode, const QString& errorMessage);
+    void eventReceived(const QByteArray& eventJson);
+    void sessionClientsReceived(const QByteArray& clientsJson);
+    void eventHistoryReceived(const QByteArray& historyResultJson);
 };
 
 } // namespace daw::ui

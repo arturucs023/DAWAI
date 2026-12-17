@@ -1,6 +1,6 @@
 # MCP_SHARED_SESSION_GUIDE - `daw.exe mcp` sobre sesion compartida (Fase 2B.2)
 
-- **Estado:** implementado en Fase 2B.2; validado con procesos reales `daw.exe mcp --connect` + `dawai-core` y JSON-RPC por stdio. **No se ha ejecutado un cliente OpenCode completo contra este servidor en este entorno**; la configuracion de abajo es la configuracion MCP local estandar y el servidor habla MCP JSON-RPC 2.0 por stdio (initialize, tools/list, tools/call, ping, notifications/message).
+- **Estado:** implementado en Fase 2B.2 (aprobada, commit `9624806`) y ampliado de forma aditiva en Fase 2B.3 (2026-12-17, pendiente de aprobacion): capability `clients.v1`/RPC `session.clients`, detalle `details.simulate` en eventos `command`, reenvio de eventos reales a Studio para Live Follow. **OpenCode CLI real v2.5.0 se probo end-to-end en 2B.3 en este entorno** usando la configuracion MCP local de la seccion 4: `opencode run --standalone --auto` llamo `session.status` y `track.create`, creo `"OpenCode Track"` y el cliente aparecio en `session.clients` con label `OpenCode Agent`/perfil `editor` (evidencia `phase2b3/opencode_e2e.{json,log}`). Es una prueba puntual de este entorno, no una certificacion de todos los proveedores/modelos; el servidor MCP conectado sigue hablando JSON-RPC 2.0 por stdio (initialize, tools/list, tools/call, ping, notifications/message).
 - **Codigo:** `src/client/ConnectedMcpServer.{hpp,cpp}`, `src/main.cpp` (`runMcpConnected`), `src/ai/McpServer.{hpp,cpp}` (standalone), `src/core/Commands.cpp` (`allCommandSpecs`, `specToInputSchema`).
 
 ---
@@ -99,7 +99,7 @@ Pasos reproducibles:
    Debe responder una linea JSON-RPC y escribir solo logs en stderr.
 5. En OpenCode, pedir primero la herramienta `session.status` para verificar conexion/perfil/revision y luego operar con herramientas reales (`track.create`, `midi.add_note`, `system.batch`, ...).
 
-**Honestidad sobre pruebas:** el servidor MCP conectado se valido con un proceso `daw.exe mcp --connect` real y peticiones JSON-RPC reales (initialize/tools/list/tools/call/notificaciones) en `tst_shared_session`, `tests/python/test_shared_session.py`, `scripts/phase2b2_bench.py`, `scripts/phase2b2_studio_process_demo.py` y `scripts/phase2b2_musical_test.py`. No se ejecuto la interfaz completa de OpenCode en este entorno, por lo que no se afirma que OpenCode este probado end-to-end aqui; la configuracion sigue el formato MCP local estandar de OpenCode.
+**Honestidad sobre pruebas:** el servidor MCP conectado se valido con procesos `daw.exe mcp --connect` reales y JSON-RPC real en `tst_shared_session`, `tests/python/test_shared_session.py`, `scripts/phase2b2_bench.py`, `scripts/phase2b2_studio_process_demo.py`, `scripts/phase2b2_musical_test.py`, `scripts/phase2b3_live_follow_demo.py` y `tests/python/test_live_follow_core.py`. En Fase 2B.3 se ejecuto tambien OpenCode CLI real v2.5.0 con un proveedor ya configurado en este entorno contra una sesion real (ver arriba y `phase2b3/opencode_e2e.{json,log}`). No se afirma que otros clientes/proveedores/modelos esten probados ni que OpenCode funcione sin credenciales; Live Follow es model-agnostic y solo observa clientes de la sesion.
 
 ## 5. Seguridad y limites
 
@@ -108,3 +108,10 @@ Pasos reproducibles:
 - El token de daemon no permite listar/gestionar otras sesiones ni cerrar las de otros clientes; `daemon.shutdown` con sesiones exige owner unico y sesion limpia.
 - No hay archivo de log con tokens; stdout no debe contener mensajes humanos (solo JSON-RPC).
 - Los agentes deben tratar `STALE_REVISION`, `OUTCOME_UNKNOWN` y `resync_required` como señales de reconciliacion (snapshot/estado), nunca reintentar a ciegas.
+
+## 6. Presencia de clientes y Live Follow (Fase 2B.3)
+
+- `session.clients` (control RPC, requiere sesion adjunta; capability `clients.v1`) devuelve los clientes logicos de la sesion con `clientId`, `actor`, `profile`, `label`, `connected`, `activeConnections`. El SDK Python expone `clients()`; `dawai-client`/MCP pueden consultarlo via `session.status`/snapshot o desde el SDK/API.
+- La etiqueta (`label`) es un metadato declarado por el cliente; el servidor emite `actor/clientId/profile` y los permisos. Studio sanea/acota la etiqueta para mostrarla y no infiere si el cliente es una IA ni que proveedor/modelo usa.
+- Los eventos `command` llevan `details.simulate` (y `expectedRevision`/`failedIndex` si aplica) para que Studio muestre simulacion/conflicto/error real sin falsos highlights. Los `changeset` no cambian.
+- Un agente que quiera ser observable correctamente debe usar `--label` estable, conservar `resumeToken` (identidad logica), enviar `expectedRevision`/`opId` cuando corresponda y evitar reintentos ciegos tras `OUTCOME_UNKNOWN`; todo sigue igual que en 2B.2. No existe API para controlar la UI de Studio ni para detener agentes (2B.9).

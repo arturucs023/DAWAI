@@ -1,0 +1,8 @@
+[studio-live] Studio real creo sesion ses_d0791f2d771f9d30; PID 29204
+[studio-live] MCP creo mientras Studio estaba abierto: pistas=1 notas=5 nombre='Piano Creado por MCP' revision=4
+[studio-live] Studio #1 exit=0 stdout='SCREENSHOT OK C:/Users/artur/Documents/projects/DAW/docs/qt6-migration/phase2b2/studio_live_mcp_updates.png 1280x760' screenshot=True bytes=119354
+[studio-live] tras cerrar Studio: daemon vivo=True, sesiones autorizadas=1, revision=6
+[studio-live] Studio #2 (reopen) exit=0 stdout='SCREENSHOT OK C:/Users/artur/Documents/projects/DAW/docs/qt6-migration/phase2b2/studio_reopen_persisted.png 1280x760' screenshot=True bytes=119041
+[studio-live] estado final persistente: nombre='Renombrado Sin Studio' notas=6 revision=6 notificaciones_mcp=6
+[studio-live] RESULTADO: OK
+

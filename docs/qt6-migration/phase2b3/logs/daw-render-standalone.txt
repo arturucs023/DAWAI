@@ -1,0 +1,16 @@
+$ C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw.exe render tests/fixtures/phase2_demo.daw.json C:\Users\artur\AppData\Local\Temp\dawai_2b3_standalone_render.wav
+{
+  "stats": {
+    "peak": 1.4721776247024536,
+    "rms": 0.30624060050326884,
+    "frames": 180000,
+    "durationSeconds": 3.75,
+    "sampleRate": 48000,
+    "channels": 2,
+    "silent": false
+  },
+  "bitDepth": "pcm16",
+  "outputPath": "C:\\Users\\artur\\AppData\\Local\\Temp\\dawai_2b3_standalone_render.wav"
+}
+
+[exit=0 wall=0.04s]

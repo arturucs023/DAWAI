@@ -207,7 +207,7 @@ bool IpcWorker::startEventStream(int64_t sinceSeq, std::string& errorCode, std::
     auto stream = std::make_unique<daw::client::SessionEventStream>();
     std::string err, code;
     if (!stream->start(opts_.pipeName.toStdString(), daemonToken_, sessionId_, sessionToken_,
-                       client_.resumeToken(), opts_.clientLabel.toStdString() + ".events",
+                       client_.resumeToken(), opts_.clientLabel.toStdString(),
                        sinceSeq, topics, std::move(cb), err, &code)) {
         errorCode = code.empty() ? "TRANSPORT_ERROR" : code;
         error = err;
@@ -240,6 +240,9 @@ void IpcWorker::handleStreamEvent(quint64 gen, const daw::json::Value& ev) {
     if (type == QStringLiteral("changeset")) {
         emit changeSetReceived(jsonToBytes(ev));
     }
+    // Fase 2B.3: todos los eventos reales (command/session/permission/errors/...)
+    // se reenvian a la capa de presentacion para AgentActivityController.
+    emit eventReceived(jsonToBytes(ev));
 }
 
 void IpcWorker::handleStreamGap(quint64 gen, const daw::json::Value& msg) {
@@ -504,6 +507,7 @@ bool IpcWorker::connectAndSync(bool reconnectAttempt, std::string& errorCode, st
     ready_ = true;
     connected_ = true;
     initializedEmitted_ = true;
+    refreshClients();
     emit initialized(audioReady_, deviceName_, audioError_);
     emit sessionInfoChanged(QString::fromStdString(sessionId_), QString::fromStdString(client_.profile()),
                             QString::fromStdString(client_.actor()));
@@ -519,6 +523,12 @@ void IpcWorker::initialize() {
         connect(telemetryTimer_, &QTimer::timeout, this, &IpcWorker::onTelemetryTick);
     }
     telemetryTimer_->start(std::max(10, opts_.telemetryIntervalMs));
+    if (!clientsTimer_) {
+        clientsTimer_ = new QTimer(this);
+        clientsTimer_->setTimerType(Qt::CoarseTimer);
+        connect(clientsTimer_, &QTimer::timeout, this, &IpcWorker::refreshClients);
+    }
+    clientsTimer_->start(1000);
     std::string code, err;
     if (!connectAndSync(false, code, err)) {
         const ConnectionState st = code == "AUTH_FAILED" ? ConnectionState::AuthError
@@ -536,6 +546,7 @@ void IpcWorker::shutdown() {
     manualStop_ = true;
     if (telemetryTimer_) telemetryTimer_->stop();
     if (reconnectTimer_) reconnectTimer_->stop();
+    if (clientsTimer_) clientsTimer_->stop();
     stopEventStream();
     client_.disconnect();
     emitState(ConnectionState::Disconnected, QStringLiteral("cliente desconectado (sesion del daemon conservada)"));
@@ -753,6 +764,36 @@ void IpcWorker::abortTransportThreadSafe() {
     client_.abortTransport();
 }
 
+void IpcWorker::refreshClients() {
+    if (shuttingDown_.load(std::memory_order_acquire) || !client_.isConnected()) return;
+    if (sessionId_.empty()) return;
+    daw::client::Reply r;
+    if (!client_.sessionClients(r) || !r.ok) return;
+    const std::string s = daw::json::stringify(r.result);
+    if (s == lastClientsJson_) return;
+    lastClientsJson_ = s;
+    QByteArray bytes(s.data(), static_cast<int>(s.size()));
+    emit sessionClientsReceived(bytes);
+}
+
+void IpcWorker::requestHistory(int limit) {
+    if (shuttingDown_.load(std::memory_order_acquire) || !client_.isConnected()) return;
+    if (sessionId_.empty()) return;
+    const int lim = std::max(1, std::min(200, limit));
+    daw::client::Reply first;
+    if (!client_.pollEvents(0, 1, first) || !first.ok) return;
+    auto iOfLocal = [](const daw::json::Value* v, int64_t def) -> int64_t {
+        return (v && v->isNumber()) ? v->asInt() : def;
+    };
+    const int64_t lastSeq = iOfLocal(first.result.find("lastSeq"), 0);
+    const int64_t firstAvail = iOfLocal(first.result.find("firstAvailableSeq"), 1);
+    int64_t since = std::max<int64_t>(0, lastSeq - lim);
+    if (firstAvail > 1) since = std::max<int64_t>(since, firstAvail - 1);
+    daw::client::Reply r;
+    if (!client_.pollEvents(since, static_cast<size_t>(lim), r) || !r.ok) return;
+    emit eventHistoryReceived(jsonToBytes(r.result));
+}
+
 // ------------------------- IpcTransport (hilo GUI) -------------------------
 
 IpcTransport::IpcTransport(QObject* parent)
@@ -793,6 +834,9 @@ void IpcTransport::startConnected(const DaemonConnectionOptions& options) {
     connect(m_worker, &IpcWorker::sessionInfoChanged, this, &CommandTransport::sessionInfoChanged, Qt::QueuedConnection);
     connect(m_worker, &IpcWorker::authorizedSessionsReceived, this, &CommandTransport::authorizedSessionsReceived, Qt::QueuedConnection);
     connect(m_worker, &IpcWorker::actionFinished, this, &CommandTransport::actionFinished, Qt::QueuedConnection);
+    connect(m_worker, &IpcWorker::eventReceived, this, &CommandTransport::eventReceived, Qt::QueuedConnection);
+    connect(m_worker, &IpcWorker::sessionClientsReceived, this, &CommandTransport::sessionClientsReceived, Qt::QueuedConnection);
+    connect(m_worker, &IpcWorker::eventHistoryReceived, this, &CommandTransport::eventHistoryReceived, Qt::QueuedConnection);
     connect(m_worker, &IpcWorker::requestStarted, this, &IpcTransport::onRequestStarted, Qt::QueuedConnection);
     connect(m_worker, &IpcWorker::requestFinished, this, &IpcTransport::onRequestFinished, Qt::QueuedConnection);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
@@ -861,6 +905,18 @@ void IpcTransport::querySessions(const QString& sessionTokenFile) {
     if (!m_worker || !m_started) return;
     IpcWorker* w = m_worker;
     QMetaObject::invokeMethod(w, [w, sessionTokenFile]() { w->querySessions(sessionTokenFile); }, Qt::QueuedConnection);
+}
+
+void IpcTransport::requestSessionClients() {
+    if (!m_worker || !m_started) return;
+    IpcWorker* w = m_worker;
+    QMetaObject::invokeMethod(w, [w]() { w->refreshClients(); }, Qt::QueuedConnection);
+}
+
+void IpcTransport::requestEventHistory(int limit) {
+    if (!m_worker || !m_started) return;
+    IpcWorker* w = m_worker;
+    QMetaObject::invokeMethod(w, [w, limit]() { w->requestHistory(limit); }, Qt::QueuedConnection);
 }
 
 void IpcTransport::onWorkerInitialized(bool audioReady, const QString& deviceName, const QString& audioError) {

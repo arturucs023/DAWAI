@@ -142,6 +142,9 @@ if(Python3_FOUND)
     add_test(NAME tst_python_sdk
         COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_shared_session.py
                 --exe-dir $<TARGET_FILE_DIR:dawai-core>)
+    add_test(NAME tst_python_live_follow
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_live_follow_core.py
+                --exe-dir $<TARGET_FILE_DIR:dawai-core>)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -206,6 +209,7 @@ if(DAWAI_QT_UI_ENABLED)
     set(DAWAI_UI_QML_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/qml")
     set(DAWAI_UI_QML_REL
         Main.qml
+        FollowValidationSurface.qml
         theme/Theme.qml
         components/DButton.qml
         components/DIconButton.qml
@@ -267,10 +271,13 @@ if(DAWAI_QT_UI_ENABLED)
         src/ui/app/MeterBridge.cpp
         src/ui/app/TransportController.cpp
         src/ui/app/ProjectController.cpp
+        src/ui/app/SemanticNavigation.cpp
+        src/ui/app/AgentActivityController.cpp
         src/ui/app/AppController.cpp
         src/ui/models/TrackListModel.cpp
         src/ui/models/ClipListModel.cpp
         src/ui/models/MidiNoteModel.cpp
+        src/ui/models/AgentActivityModels.cpp
         src/ui/models/ToastModel.cpp
     )
     qt_add_qml_module(dawai_studio_ui
@@ -281,6 +288,8 @@ if(DAWAI_QT_UI_ENABLED)
         SOURCES
             src/ui/items/SvgIconItem.hpp
             src/ui/items/SvgIconItem.cpp
+            src/ui/items/MidiPreviewItem.hpp
+            src/ui/items/MidiPreviewItem.cpp
         RESOURCES ${DAWAI_UI_ASSETS_ABS}
     )
     set_target_properties(dawai_studio_ui PROPERTIES AUTOMOC ON AUTORCC ON)
@@ -369,6 +378,32 @@ if(DAWAI_QT_UI_ENABLED)
         DAWAI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     )
 
+    qt_add_executable(tst_live_follow tests/qt/tst_live_follow.cpp)
+    target_link_libraries(tst_live_follow PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+    set_target_properties(tst_live_follow PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME tst_live_follow COMMAND tst_live_follow)
+
+    qt_add_executable(tst_live_follow_ui tests/qt/tst_live_follow_ui.cpp)
+    target_link_libraries(tst_live_follow_ui PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+    set_target_properties(tst_live_follow_ui PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME tst_live_follow_ui COMMAND tst_live_follow_ui)
+
+    if(Python3_FOUND)
+        add_test(NAME tst_python_live_follow_studio
+            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_live_follow_studio.py
+                    --exe-dir $<TARGET_FILE_DIR:dawai-studio>)
+        set_tests_properties(tst_python_live_follow_studio PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+        )
+    endif()
+
     # Benchmark manual (no registrado en CTest): IPC Studio, MCP->GUI, resync, idle.
     qt_add_executable(bench_studio_shared tests/qt/bench_shared_session.cpp)
     target_link_libraries(bench_studio_shared PRIVATE
@@ -376,6 +411,14 @@ if(DAWAI_QT_UI_ENABLED)
         Qt6::Core psapi
     )
     set_target_properties(bench_studio_shared PROPERTIES WIN32_EXECUTABLE FALSE)
+
+    # Benchmark manual Fase 2B.3: Live Agent Follow (50 pistas/300 clips/20k notas).
+    qt_add_executable(bench_live_follow tests/qt/bench_live_follow.cpp)
+    target_link_libraries(bench_live_follow PRIVATE
+        dawai_studio_ui
+        Qt6::Core Qt6::Gui psapi
+    )
+    set_target_properties(bench_live_follow PROPERTIES WIN32_EXECUTABLE FALSE)
 
     add_test(NAME tst_studio_smoke COMMAND tst_studio_smoke)
     add_test(NAME tst_qml_shell COMMAND tst_qml_shell)
@@ -385,9 +428,9 @@ if(DAWAI_QT_UI_ENABLED)
     add_test(NAME dawai_studio_smoke COMMAND dawai-studio --smoke-test)
 
     # Los tests son aplicaciones de consola para que CTest capture la salida de Qt Test.
-    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session PROPERTIES WIN32_EXECUTABLE FALSE)
+    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui PROPERTIES WIN32_EXECUTABLE FALSE)
 
-    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session dawai_studio_smoke)
+    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui dawai_studio_smoke)
         set_tests_properties(${_t} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"

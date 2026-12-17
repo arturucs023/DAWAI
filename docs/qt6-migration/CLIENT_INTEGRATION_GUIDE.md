@@ -1,6 +1,6 @@
 # CLIENT_INTEGRATION_GUIDE - GUI, CLI, API, SDK y C++ sobre sesiones compartidas (Fase 2B.2)
 
-- **Estado:** implementado y probado en Fase 2B.2 (pendiente de aprobacion).
+- **Estado:** implementado y probado en Fase 2B.2 (aprobada, commit `9624806`) y ampliado en Fase 2B.3 (2026-12-17, Live Agent Follow, pendiente de aprobacion) con presencia `session.clients` (`clients.v1`), detalle `details.simulate` en eventos `command`, helper SDK `clients()` y prueba real de OpenCode v2.5.0. El contrato de identidad/permisos/confirm se conserva.
 - **Regla comun:** el cliente no elige `actor`/`permissions`/`confirm`; el daemon los deriva del token de sesion. Los tokens se leen de ficheros y no se imprimen en logs. Las operaciones destructivas remotas devuelven `CONFIRMATION_REQUIRED` hasta 2B.9. Los clientes no deben reintentar automaticamente mutaciones con resultado incierto (`OUTCOME_UNKNOWN`).
 
 ---
@@ -248,3 +248,14 @@ stream.start("dawai-core", daemonToken, sessionId, sessionToken, c.resumeToken()
 - `dawai-client`/SDK escriben los ficheros que se le indiquen; el daemon y la GUI usan escritura privada para los que crean.
 - `resumeToken` no es un token de sesion: por si solo no permite abrir otro proyecto; esta ligado a la credencial y perfil con que se emitio.
 - Las ACL y tokens protegen frente a otros usuarios y errores de cliente, no frente a malware ejecutandose como el mismo usuario.
+
+
+## 8. Live Agent Follow: que necesita saber un cliente (Fase 2B.3)
+
+- **No hay API de "follow" para el agente:** Live Follow es presentacion local de Studio. Los agentes siguen usando los mismos comandos (`request`/`tools/call`/`call_batch`) con `expectedRevision`, `opId`, `simulate`, permisos del token y `confirm=false`. No se anade ningun campo de control de UI ni de "detener/ceder" (eso sera 2B.9).
+- **Identidad y presencia:** `session.clients` (RPC control, requiere sesion adjunta; capability aditiva `clients.v1`) devuelve `{sessionId, clients:[{clientId, actor, profile, label, connected, activeConnections}]}`. El SDK Python expone `SharedSessionClient.clients()`. `label` es metadato declarado por el cliente (<=128; Studio lo sanea y acota a 64 para mostrar); no es prueba de identidad ni permisos. El actor/clientId/profile siempre los emite el servidor.
+- **Eventos que observa Studio:** todos los eventos reales del journal (`changeset`, `command`, `session`, `permission`). Los `command` incluyen ahora `details.simulate` (bool), `details.expectedRevision` y `details.failedIndex` cuando aplica; los `changeset` no cambian de esquema. `simulate=true` no emite ChangeSet ni incrementa revision; replay idempotente emite `command` con `idempotentReplay:true`; conflicto `STALE_REVISION` emite `command` con `ok:false`/`errorCode` y `details.expectedRevision`; nunca se presenta como exito.
+- **Etiquetas y texto:** los agentes pueden declarar `label` y `profile`; no se infiere proveedor/modelo/IA. Texto mostrado en actividad se acota/sanea; nunca se ejecuta ni se abre ninguna ruta por mostrarla. No se exponen tokens en eventos, logs ni UI.
+- **Limites de presentacion:** actividad 200 grupos, highlights 256, agrupacion por lotes/ventana temporal (800 ms), historial del journal recuperado acotado (80 eventos) y marcado como historial; no es auditoria permanente ni replay/undo atribuido (2B.9).
+- **OpenCode:** en este entorno se probo OpenCode CLI real v2.5.0 con configuracion MCP local (`opencode.json` con `daw.exe mcp --connect ... --label "OpenCode Agent" --profile editor`): llamo `session.status` y `track.create`, creo `"OpenCode Track"` y aparecio en `session.clients`. Evidencia en `phase2b3/opencode_e2e.{json,log}`; es una prueba puntual, no una certificacion de todos los proveedores/modelos. La configuracion reproducible sigue en `MCP_SHARED_SESSION_GUIDE.md`.
+- **Operaciones musicales futuras:** toda funcionalidad de edicion nueva (Arrangement, fades, ripple, tempo map, freeze, etc.) debera tener equivalente MCP/API/CLI/SDK ademas de UI; ver `ARRANGEMENT_FEATURE_SPECIFICATION.md`. 2B.3 no implementa ninguna.

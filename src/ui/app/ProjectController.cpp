@@ -2,6 +2,8 @@
 
 #include <QFileInfo>
 #include <QPointer>
+#include <QVariantMap>
+#include <algorithm>
 
 namespace daw::ui {
 namespace {
@@ -45,6 +47,56 @@ ProjectController::ProjectController(DispatcherClient* client, QObject* parent)
 int ProjectController::trackCount() const { return m_tracks ? m_tracks->count() : 0; }
 int ProjectController::clipCount() const { return m_clips ? m_clips->count() : 0; }
 int ProjectController::noteCount() const { return m_notes ? m_notes->count() : 0; }
+
+QVariantMap ProjectController::trackInfo(qint64 trackId) const {
+    QVariantMap m;
+    if (!m_tracks) return m;
+    const int row = m_tracks->rowForId(trackId);
+    if (row < 0) return m;
+    const TrackListModel::Row& r = m_tracks->rows().at(row);
+    m.insert(QStringLiteral("found"), true);
+    m.insert(QStringLiteral("trackId"), QVariant::fromValue<qlonglong>(r.id));
+    m.insert(QStringLiteral("name"), r.name);
+    m.insert(QStringLiteral("kind"), r.kind);
+    m.insert(QStringLiteral("color"), r.color);
+    m.insert(QStringLiteral("gainDb"), r.gainDb);
+    m.insert(QStringLiteral("pan"), r.pan);
+    m.insert(QStringLiteral("mute"), r.mute);
+    m.insert(QStringLiteral("solo"), r.solo);
+    m.insert(QStringLiteral("instrumentLabel"), r.instrumentLabel);
+    m.insert(QStringLiteral("instrumentKind"), r.instrumentKind);
+    m.insert(QStringLiteral("instrumentPreset"), r.instrumentPreset);
+    m.insert(QStringLiteral("instrumentParams"), r.instrumentParams);
+    m.insert(QStringLiteral("effectsSummary"), r.effectsSummary);
+    m.insert(QStringLiteral("midiClipCount"), r.midiClipCount);
+    m.insert(QStringLiteral("audioClipCount"), r.audioClipCount);
+    m.insert(QStringLiteral("trackIndex"), row);
+    return m;
+}
+
+qint64 ProjectController::maxClipEndTick() const {
+    qint64 end = 0;
+    if (!m_clips) return end;
+    for (const auto& r : m_clips->rows()) end = std::max(end, r.startTick + r.lengthTicks);
+    return end;
+}
+
+QVariantMap ProjectController::clipInfo(qint64 clipId) const {
+    QVariantMap m;
+    if (!m_clips) return m;
+    ClipListModel::Row r;
+    if (!m_clips->findClip(clipId, r)) return m;
+    m.insert(QStringLiteral("found"), true);
+    m.insert(QStringLiteral("clipId"), QVariant::fromValue<qlonglong>(r.id));
+    m.insert(QStringLiteral("trackId"), QVariant::fromValue<qlonglong>(r.trackId));
+    m.insert(QStringLiteral("kind"), r.kind);
+    m.insert(QStringLiteral("name"), r.name);
+    m.insert(QStringLiteral("startTick"), QVariant::fromValue<qlonglong>(r.startTick));
+    m.insert(QStringLiteral("lengthTicks"), QVariant::fromValue<qlonglong>(r.lengthTicks));
+    m.insert(QStringLiteral("noteCount"), r.noteCount);
+    m.insert(QStringLiteral("sourcePath"), r.sourcePath);
+    return m;
+}
 
 void ProjectController::refreshAll() {
     const quint64 gen = ++m_refreshGeneration;
@@ -300,6 +352,13 @@ void ProjectController::applyProjectJson(const daw::json::Value& project) {
         m_projectName = name;
         emit projectNameChanged();
     }
+    if (const daw::json::Value* mg = project.find("masterGainDb"); mg && mg->isNumber()) {
+        const double v = mg->asDouble();
+        if (m_masterGainDb != v) {
+            m_masterGainDb = v;
+            emit projectMetaChanged();
+        }
+    }
     revalidateSelection(true);
 }
 
@@ -321,6 +380,7 @@ void ProjectController::applySnapshotBytes(const QByteArray& snapshotJson) {
     ++m_refreshCount;
     emit refreshCountChanged();
     emit changeSetApplied();
+    emit snapshotAppliedEvent(snapshotJson);
 }
 
 void ProjectController::applyChangeSetBytes(const QByteArray& eventJson) {
@@ -338,6 +398,7 @@ void ProjectController::applyChangeSetBytes(const QByteArray& eventJson) {
     if (const daw::json::Value* rr = cs->find("requiresRefresh"); rr && rr->isBool() && rr->asBool()) {
         emit resyncRequested(QStringLiteral("CHANGESET_REQUIRES_REFRESH"));
         emit modelError(QStringLiteral("cambio demasiado grande: resincronizando snapshot completo"));
+        emit changeSetAppliedEvent(eventJson);
         return;
     }
     const daw::json::Value* changes = cs->find("changes");
@@ -358,6 +419,7 @@ void ProjectController::applyChangeSetBytes(const QByteArray& eventJson) {
             if (seq != 0) m_lastChangeSetEventSeq = seq;
             ++m_changeSetCount;
             emit changeSetApplied();
+            emit changeSetAppliedEvent(eventJson);
             emit resyncRequested(QStringLiteral("PROJECT_RESET"));
             return;
         }
@@ -376,6 +438,10 @@ void ProjectController::applyChangeSetBytes(const QByteArray& eventJson) {
                 if (name && name->isString()) {
                     const QString nn = QString::fromStdString(name->asString());
                     if (m_projectName != nn) { m_projectName = nn; emit projectNameChanged(); }
+                }
+                if (const daw::json::Value* mg = data->find("masterGainDb"); mg && mg->isNumber()) {
+                    const double v = mg->asDouble();
+                    if (m_masterGainDb != v) { m_masterGainDb = v; emit projectMetaChanged(); }
                 }
             }
         } else if (topic == QStringLiteral("track")) {
@@ -432,6 +498,7 @@ void ProjectController::applyChangeSetBytes(const QByteArray& eventJson) {
     if (seq > 0) m_lastChangeSetEventSeq = seq;
     ++m_changeSetCount;
     emit changeSetApplied();
+    emit changeSetAppliedEvent(eventJson);
 }
 
 void ProjectController::onSnapshotReceived(const QByteArray& snapshotJson) {

@@ -48,6 +48,17 @@ struct SessionInfo {
     bool playing = false;
 };
 
+// Fase 2B.3: presencia de clientes logicos de una sesion (metadatos
+// declarados por el cliente; nunca pruebas de identidad ni permisos).
+struct ClientPresence {
+    ClientId clientId;
+    std::string actor;
+    std::string profile;
+    std::string label;
+    bool connected = false;
+    int activeConnections = 0;
+};
+
 struct EventRecord {
     int64_t seq = 0;
     int64_t revision = 0;

@@ -75,6 +75,8 @@ void MidiNoteModel::clear() {
     endResetModel();
     emit countChanged();
     if (clipChanged) emit clipIdChanged();
+    ++m_revision;
+    emit revisionChanged();
 }
 
 void MidiNoteModel::resetFromClipJson(qint64 requestedClipId, const daw::json::Value& clipJson) {
@@ -86,6 +88,8 @@ void MidiNoteModel::resetFromClipJson(qint64 requestedClipId, const daw::json::V
     endResetModel();
     emit countChanged();
     if (clipChanged) emit clipIdChanged();
+    ++m_revision;
+    emit revisionChanged();
 }
 
 void MidiNoteModel::resetFromNotesArray(qint64 requestedClipId, const daw::json::Value& notes) {
@@ -97,6 +101,8 @@ void MidiNoteModel::resetFromNotesArray(qint64 requestedClipId, const daw::json:
     endResetModel();
     emit countChanged();
     if (clipChanged) emit clipIdChanged();
+    ++m_revision;
+    emit revisionChanged();
 }
 
 bool MidiNoteModel::applyNoteChange(const daw::json::Value& change) {
@@ -113,6 +119,8 @@ bool MidiNoteModel::applyNoteChange(const daw::json::Value& change) {
                 m_rows.removeAt(i);
                 endRemoveRows();
                 emit countChanged();
+                ++m_revision;
+                emit revisionChanged();
                 return true;
             }
         }
@@ -126,6 +134,8 @@ bool MidiNoteModel::applyNoteChange(const daw::json::Value& change) {
             m_rows[i] = nr;
             const QModelIndex idx = index(i, 0);
             emit dataChanged(idx, idx);
+            ++m_revision;
+            emit revisionChanged();
             return true;
         }
     }
@@ -135,6 +145,8 @@ bool MidiNoteModel::applyNoteChange(const daw::json::Value& change) {
         m_rows.push_back(nr);
         endInsertRows();
         emit countChanged();
+        ++m_revision;
+        emit revisionChanged();
         return true;
     }
     return false;

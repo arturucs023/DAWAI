@@ -140,6 +140,34 @@ std::vector<std::string> SessionManager::activeLogicalClients(const std::string&
     return out;
 }
 
+std::vector<ClientPresence> SessionManager::listClientPresence(const std::string& sessionId) const {
+    std::vector<ClientPresence> out;
+    std::lock_guard<std::mutex> lk(mutex_);
+    auto it = records_.find(sessionId);
+    if (it == records_.end()) return out;
+    for (const auto& kv : it->second->clients) {
+        const LogicalClient& c = kv.second;
+        ClientPresence p;
+        p.clientId = c.clientId;
+        p.actor = c.actor;
+        p.profile = c.profile;
+        p.label = c.label;
+        auto a = it->second->activeByClient.find(c.clientId);
+        p.activeConnections = a == it->second->activeByClient.end() ? 0 : a->second;
+        p.connected = p.activeConnections > 0;
+        bool duplicate = false;
+        for (const auto& existing : out) {
+            if (existing.clientId == p.clientId) { duplicate = true; break; }
+        }
+        if (!duplicate) out.push_back(std::move(p));
+    }
+    std::sort(out.begin(), out.end(), [](const ClientPresence& a, const ClientPresence& b) {
+        if (a.connected != b.connected) return a.connected > b.connected;
+        return a.clientId < b.clientId;
+    });
+    return out;
+}
+
 bool SessionManager::issueToken(const std::string& sessionId, const std::string& profileName,
                                 const std::string& label, std::string& tokenOut, std::string& error) {
     ProfileSpec profile;

@@ -1,0 +1,37 @@
+RESULT STUDIO BENCH JSON:
+{
+    "fullRefreshesDuringEdits": 0,
+    "ipcStudioDaemonMs": {
+        "avg": 0.5689730000000002,
+        "p50": 0.5603,
+        "p95": 0.6764
+    },
+    "mcpToGuiMs": {
+        "avg": 0.7989440000000001,
+        "p50": 0.8002,
+        "p95": 0.9124,
+        "samples": 25
+    },
+    "modelResetsDuringEdits": 0,
+    "modelResetsIncludingResync": 6,
+    "reconnectMs": 5.8421,
+    "resyncSnapshotMs": 7.932,
+    "singleNoteChangeSetBytes": {
+        "avg": 766.54,
+        "max": 767
+    },
+    "singleNoteRequestToModelMs": {
+        "avg": 0.91142,
+        "p95": 1.0807
+    },
+    "studioIdle": {
+        "cpuPercentOver2s": 0,
+        "workingSetBytes": 34099200
+    },
+    "visualBatch": {
+        "changes": 100,
+        "ms": 63.0422,
+        "updatesPerSecond": 1586.239058916091
+    }
+}
+

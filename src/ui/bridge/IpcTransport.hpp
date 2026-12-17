@@ -33,6 +33,8 @@ public:
     void requestResync();
     void querySessions(const QString& sessionTokenFile);
     void abortTransportThreadSafe();
+    void refreshClients();
+    void requestHistory(int limit);
 
 signals:
     void initialized(bool audioReady, const QString& deviceName, const QString& audioError);
@@ -49,6 +51,9 @@ signals:
     void sessionInfoChanged(const QString& sessionId, const QString& profile, const QString& actor);
     void authorizedSessionsReceived(const QByteArray& sessionsJson);
     void actionFinished(const QString& action, bool ok, const QString& errorCode, const QString& errorMessage);
+    void eventReceived(const QByteArray& eventJson);
+    void sessionClientsReceived(const QByteArray& clientsJson);
+    void eventHistoryReceived(const QByteArray& historyResultJson);
     void requestStarted(quint64 id);
     void requestFinished(quint64 id);
 
@@ -79,6 +84,8 @@ private:
     std::unique_ptr<daw::client::SessionEventStream> stream_;
     QTimer* telemetryTimer_ = nullptr;
     QTimer* reconnectTimer_ = nullptr;
+    QTimer* clientsTimer_ = nullptr;
+    std::string lastClientsJson_;
     std::atomic<bool> shuttingDown_{false};
     std::atomic<bool> abortForTimeout_{false};
     bool initializedEmitted_ = false;
@@ -130,6 +137,8 @@ public:
     void shutdownDaemon() override;
     void requestResync() override;
     void querySessions(const QString& sessionTokenFile);
+    void requestSessionClients() override;
+    void requestEventHistory(int limit) override;
 
     QThread* workerThread() { return &m_thread; }
 

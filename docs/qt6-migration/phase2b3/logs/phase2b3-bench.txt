@@ -1,0 +1,8 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/phase2b3_bench.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\qt-release\Release --out C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b3\perf_live_follow_process.json
+[2b3-bench] idle cpu=5.47% mem=63.9 MB poll=22.14 ms
+[2b3-bench] burst400 wall=1845.0 ms groupsAdded=1 coalescedDelta=399 pollP95=22.84 ms cpu=86.4%
+[2b3-bench] resync 44.1 ms converged=True
+[2b3-bench] reconnect 44.0 ms converged=True
+[2b3-bench] RESULTADO: OK -> C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b3\perf_live_follow_process.json
+
+[exit=0 wall=4.87s]

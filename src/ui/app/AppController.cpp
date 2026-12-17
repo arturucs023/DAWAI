@@ -16,6 +16,7 @@ AppController::AppController(QObject* parent)
     m_meter = new MeterBridge(this);
     m_project = new ProjectController(m_client, this);
     m_transport = new TransportController(m_client, m_meter, this);
+    m_agent = new AgentActivityController(m_client, m_project, m_workspace, this);
     connect(m_client, &DispatcherClient::replyFinished, this, &AppController::onReplyFinished);
     connect(m_client, &DispatcherClient::connectionStateChanged, this, &AppController::onConnectionStateChanged);
     connect(m_client, &DispatcherClient::resyncRequired, this, &AppController::onResyncRequired);
@@ -23,6 +24,14 @@ AppController::AppController(QObject* parent)
     connect(m_client, &DispatcherClient::authorizedSessionsReceived, this, &AppController::onAuthorizedSessions);
     connect(m_project, &ProjectController::resyncRequested, this, &AppController::onProjectResyncRequested);
     connect(m_project, &ProjectController::conflictDetected, this, &AppController::onConflictDetected);
+    connect(m_agent, &AgentActivityController::conflictObserved, this, [this](const QString& message) {
+        if (!m_toasts) return;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - m_lastConflictToastMs < 400) return;
+        m_lastConflictToastMs = now;
+        m_toasts->add(message.isEmpty() ? QStringLiteral("Conflicto de revision reportado por el servidor") : message,
+                      QStringLiteral("warning"), QStringLiteral("STALE_REVISION"), 4200);
+    });
 }
 
 AppController::~AppController() {
@@ -36,6 +45,7 @@ void AppController::start(const DispatcherClient::StartOptions& options) {
     m_lastConnectionState.clear();
     m_everConnected = false;
     m_wasReconnecting = false;
+    if (m_agent) m_agent->resetForSession(QStringLiteral("standalone"));
     emit connectedModeChanged();
     m_client->start(options);
 }
@@ -45,6 +55,7 @@ void AppController::startConnected(const DaemonConnectionOptions& options) {
     m_lastConnectionState.clear();
     m_everConnected = false;
     m_wasReconnecting = false;
+    if (m_agent) m_agent->resetForSession(QStringLiteral("connect"));
     emit connectedModeChanged();
     m_client->startConnected(options);
 }
@@ -70,6 +81,7 @@ void AppController::connectToDaemon(const QString& pipeName, const QString& daem
     o.autoStartDaemon = autoStartDaemon;
     o.clientLabel = label.isEmpty() ? QStringLiteral("dawai-studio") : label;
     o.expectedProfile = profile;
+    if (m_agent) m_agent->resetForSession(QStringLiteral("connect"));
     if (m_client->transportMode() == QStringLiteral("ipc") && !m_client->closing()) {
         // Cambiar de sesion/daemon: detener transporte actual antes de crear otro.
         m_client->stop();

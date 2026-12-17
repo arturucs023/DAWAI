@@ -1,6 +1,6 @@
 # SESSION_AND_EVENT_MODEL - Sesion compartida, ChangeSets y eventos (Fase 2B.2)
 
-- **Estado:** implementado en Fase 2B.2 (2026-12-17), pendiente de aprobacion del usuario.
+- **Estado:** implementado en Fase 2B.2 (aprobada, commit `9624806`) y ampliado de forma aditiva en Fase 2B.3 (2026-12-17, Live Agent Follow, pendiente de aprobacion). Los cambios 2B.3 son presencia `session.clients` (`clients.v1`), detalle `details.simulate` en eventos `command`, reenvio de eventos reales a la GUI y etiqueta coherente del stream de eventos; el contrato ChangeSet/revision/journal/snapshot no cambia y el formato de proyecto sigue **v7**.
 - **Codigo:** `src/core/session/{SessionTypes,SessionManager,ProjectSession,ChangeSet,EventJournal,IdempotencyCache}.{hpp,cpp}`, `src/daemon/main.cpp`, `src/client/{CoreClient,SessionEventStream}.{hpp,cpp}`.
 - **Formato de proyecto:** sigue siendo **v7** (sin cambios de esquema ni v8 en 2B.2).
 
@@ -95,8 +95,9 @@ Propiedades:
 
 - `kind`: `created` / `updated` / `deleted` / `reset` (proyecto). Cada cambio lleva ids estables (`id`, `trackId`, `clipId`, `effectId` segun entidad) y `data` con el estado autoritativo (resumen de pista, clip con `noteCount`, nota completa, instrumento, efecto, etc.).
 - **Batch**: `system.batch` ejecuta todos los subcomandos como una transaccion unica (rollback total y `failedIndex` si falla); emite **un solo** ChangeSet y una sola incremento de revision con `batch:true`, `batchItems:N`, `batchStart:true`, `batchEnd:true`, `batchIndex:0`.
-- **Simulate**: no emite ChangeSet, no incrementa revision ni muta el proyecto; solo un evento `command` (con `ok`/error).
+- **Simulate**: no emite ChangeSet, no incrementa revision ni muta el proyecto; solo un evento `command` (con `ok`/error). Desde 2B.3 el evento incluye `details.simulate:true` (y `expectedRevision`/`failedIndex` si proceden) para que la presentacion distinga simulacion real, fallo y replay sin inferir nada del comando.
 - **Fallo**: rollback total; evento `command` con `ok:false`, `errorCode`, topic `errors`; sin ChangeSet.
+- **Presencia de clientes (2B.3)**: RPC `session.clients` devuelve `{sessionId, clients:[{clientId, actor, profile, label, connected, activeConnections}]}`; la etiqueta es metadato declarado del cliente y no prueba identidad. Capability aditiva `clients.v1`; la GUI la usa para el selector de cliente seguido y para mostrar Conectado/Desconectado real.
 - **Replay idempotente**: mismo `opId` + misma huella (comando, simulate, expectedRevision, params) devuelve el resultado original con `idempotentReplay:true`; emite evento `command` de replay, **nunca** un ChangeSet duplicado. Mismo `opId` con contenido distinto -> `IDEMPOTENCY_CONFLICT`. La cache es LRU/TTL (1024 entradas, 300 s) en memoria y no persiste entre reinicios: no hay garantia exactly-once tras reinicio/caducidad; los clientes no deben reintentar a ciegas mutaciones inciertas.
 
 ### Topics
@@ -132,9 +133,18 @@ Propiedades:
 - **Undo/redo**: el historial vive en la sesion (`Dispatcher`), es unico y compartido; `history.undo/redo` es una mutacion con `expectedRevision` opcional. En 2B.2 los snapshots de undo se guardan como JSON serializado (optimizacion de memoria); el limite sigue siendo 100 entradas.
 - **Fallos inciertos de transporte**: si se pierde la conexion durante una mutacion, el cliente (IpcWorker, MCP, `daw serve`, SDK) devuelve `OUTCOME_UNKNOWN` (o `TRANSPORT_ERROR` si era lectura/simulate) y **no reenvia** la operacion; el cliente debe consultar snapshot/revision y reconciliar.
 
-## 8. Datos preparados para Live Follow (2B.3)
+## 8. Datos para Live Follow (implementado en 2B.3)
 
-Sin implementar aun la UI de seguimiento, los eventos ya exponen datos reales para ella: `actor`, `clientId`, `opId`, `command`, `seq`, `timestampMs`, `revision/previousRevision`, `topics`, `batch/batchStart/batchEnd`, y cambios tipados con `trackId`, `clipId`, `id`, notas creadas/actualizadas/borradas, instrumento/efectos/params, proyecto y automation. Todo se deriva de operaciones reales en el hilo de control (sin simulacion de raton/teclado ni ralentizacion artificial).
+`AgentActivityController` consume los eventos reales de la sesion (ChangeSets aplicados, comandos, sesion/permisos) y los expone en la capa de presentacion:
+
+- identidad `sessionId/clientId/actor/profile` (server-derived) y `label` solo como metadato saneado; `session.clients` aporta presencia y conexiones activas;
+- actividad agrupada por actor/operacion/entidad/ventana/batch con resultado real (`Confirmed/Simulated/Replay/Error/Conflict`), `details.simulate` y errores estructurados;
+- highlights temporales y solicitudes de navegacion semantica **despues** de que `ProjectController` aplique el ChangeSet (`changeSetAppliedEvent`), sin mutar el proyecto ni usar coordenadas de raton/pantalla;
+- resync/snapshot limpia highlights y no inventa operaciones; el historial recuperado del journal se marca `historical` y nunca navega ni resalta;
+- `IpcWorker` reenvia todos los eventos reales (`eventReceived`) y mantiene una suscripcion `["*"]`; el stream de eventos se adjunta con la misma etiqueta declarada del cliente para no sobrescribir su presencia con un sufijo `.events`;
+- sin afirmar que un cliente sea IA ni inferir proveedor/modelo; sin boton/API de detener agente (control compartido en 2B.9).
+
+Detalle completo en `AGENT_LIVE_FOLLOW_ARCHITECTURE.md`, `AGENT_ACTIVITY_MODEL.md` y `SEMANTIC_NAVIGATION_CONTRACT.md`.
 
 ## 9. Limites conocidos y decisiones
 
@@ -144,3 +154,10 @@ Sin implementar aun la UI de seguimiento, los eventos ya exponen datos reales pa
 - Un snapshot de una sola pista >6 MiB falla con `FRAME_TOO_LARGE` (diseno para 8 MiB; futura segmentacion por clips/notas si se requiere).
 - ACL/tokens protegen contra otros usuarios y errores de cliente, **no** contra malware ejecutandose como el mismo usuario.
 - Aprobaciones destructivas de servidor siguen reservadas a 2B.9; `confirm=false` en todos los clientes remotos.
+
+## 10. Extensiones 2B.3 (aditivas, sin romper 2B.1/2B.2)
+
+- `SessionManager::listClientPresence` y RPC `session.clients` (`clients.v1`); los clientes logicos desconectados se conservan en la sesion con `connected:false`/`activeConnections:0` (hecho real; no se borran hasta cerrar la sesion).
+- `ProjectSession` anade `details.simulate`, `details.failedIndex` y `details.expectedRevision` a los eventos `command` (fallos/conflictos/simulaciones/replays); los ChangeSets no cambian de esquema.
+- El evento `changeset` sigue siendo la unica fuente de mutacion confirmada; en 2B.3 la GUI lo entrega a presentacion tras aplicarlo a modelos, nunca antes.
+- El journal sigue siendo un anillo en memoria de 4096 eventos; 2B.3 lo consulta de forma acotada para mostrar historial reciente marcado como tal, sin presentarlo como historial permanente ni auditoria/undo atribuido (2B.9).

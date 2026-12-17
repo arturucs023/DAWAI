@@ -45,6 +45,8 @@ public:
     // resumeToken, so multiple connections (RPC + event stream) may share one.
     void releaseClientConnection(const std::string& sessionId, const std::string& clientId);
     std::vector<std::string> activeLogicalClients(const std::string& sessionId) const;
+    // Presencia de clientes logicos (conectados y recientes) para Live Follow.
+    std::vector<ClientPresence> listClientPresence(const std::string& sessionId) const;
 
     std::shared_ptr<ProjectSession> findSession(const std::string& sessionId) const;
     std::vector<SessionInfo> listSessions() const;

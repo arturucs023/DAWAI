@@ -15,6 +15,7 @@ class MidiNoteModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(qint64 clipId READ clipId NOTIFY clipIdChanged)
+    Q_PROPERTY(quint64 revision READ revision NOTIFY revisionChanged)
 
 public:
     enum Roles {
@@ -46,6 +47,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
     int count() const { return static_cast<int>(m_rows.size()); }
     qint64 clipId() const { return m_clipId; }
+    quint64 revision() const { return m_revision; }
     const QList<Row>& rows() const { return m_rows; }
 
     // `midi.get_clip` devuelve { id, name, startTick, lengthTicks, notes:[...] }.
@@ -58,10 +60,12 @@ public:
 signals:
     void countChanged();
     void clipIdChanged();
+    void revisionChanged();
 
 private:
     QList<Row> m_rows;
     qint64 m_clipId = 0;
+    quint64 m_revision = 0;
 };
 
 } // namespace daw::ui

@@ -213,6 +213,10 @@ bool CoreClient::sessionInfo(Reply& reply) {
     return sendControl("session.info", json::Value::object(), reply);
 }
 
+bool CoreClient::sessionClients(Reply& reply) {
+    return sendControl("session.clients", json::Value::object(), reply);
+}
+
 bool CoreClient::telemetryGet(Reply& reply) {
     return sendControl("telemetry.get", json::Value::object(), reply);
 }

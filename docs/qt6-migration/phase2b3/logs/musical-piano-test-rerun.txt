@@ -1,0 +1,27 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/phase2b2_musical_test.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\core-release\Release
+[musical] sesion compartida creada: ses_13a1d823ed4310d1 (audio solicitado=true)
+[musical] MCP conectado: {'name': 'ai-native-daw', 'version': '0.2.0-2b2'}
+[musical] pista piano id=2, clip id=3, instrumento dawai.piano preset Grand
+[musical] MCP creo 49 notas en lote atomico; revision=6
+[musical] reproduccion: ok=True audioReady=True playing=True device='Headphone (Realtek(R) Audio)' sr=48000 ch=2 peak=0.689399
+[musical] edicion multi-cliente (SDK editor cli_7b5484027cd37794) durante reproduccion: revision=10 playing=True peak=0.540335
+[musical] render WAV PCM16: ok=True stats={"peak": 1.787744164466858, "rms": 0.23313355206448858, "frames": 500870, "durationSeconds": 10.434791666666667, "sampleRate": 48000, "channels": 2, "silent": false} wav={"bytes": 2003524, "format": 1, "channels": 2, "sampleRate": 48000, "bits": 16, "dataBytes": 2003480, "frames": 500870}
+[musical] PCM16 samples=1001740 clipping_samples=3672 (0.367%)
+[musical] render WAV float32: ok=True stats_peak=1.787744164466858 float_file_peak=1.787744 (headroom >1.0 conservado, sin normalizar)
+[musical] proyecto guardado: prelude_piano.daw.json bytes=5770 notas=51 instrumento=dawai.piano
+[musical] render desde fichero guardado (proceso nuevo): rc=0 frames=500870 peak=1.787744164466858 wav_bytes=2003524
+
+[musical] Matriz honesta de capacidades (dawai.piano):
+  - instrumento: native=True presets=['Grand', 'Mellow'] params=['gainDb', 'brightness', 'decayScale', 'cutoffHz']
+  - comandos MIDI disponibles: ['midi.create_clip', 'midi.list_clips', 'midi.get_clip', 'midi.add_note', 'midi.update_note', 'midi.delete_note', 'midi.clear_clip', 'midi.quantize', 'midi.transpose', 'midi.scale_velocity', 'midi.duplicate_notes', 'midi.swing_notes', 'midi.generate_chords', 'midi.generate_melody', 'midi.generate_bass', 'midi.generate_drums', 'midi.arpeggiate', 'midi.humanize', 'midi.groove_humanize', 'midi.detect_key', 'midi.detect_chords']
+  - sustain pedal / CC64: NO SOPORTADO (no existe comando CC ni campo de pedal en notas; requerimiento futuro)
+  - variacion de tempo: transporte.set_tempo estatico SI; tempo map/automatizacion de tempo NO SOPORTADO (requerimiento futuro)
+  - humanizacion MIDI: SI via ['midi.humanize', 'midi.groove_humanize'] (offsets deterministas de timing/velocity)
+  - dinamica expresiva: parcial (velocity por nota 1..127, midi.scale_velocity, params brightness/decayScale/gainDb); sin aftertouch/modwheel/CC ni curvas de expresion
+  - piano realista: parcial (dawai.piano es sintetizador nativo modelado, no piano sampleado multicapa/multimicro; sin resonancia simpatica/pedal)
+  - articulaciones/keyswitches: NO SOPORTADO (requerimiento futuro)
+  - requerimientos futuros: CC64/sustain y pedal, articulaciones/keyswitches, tempo map, dinamica continua (CC/aftertouch), piano muestreado realista con resonancia
+[musical] MCP notificaciones recibidas durante la prueba: 12
+[musical] RESULTADO: OK
+
+[exit=0 wall=0.88s]
