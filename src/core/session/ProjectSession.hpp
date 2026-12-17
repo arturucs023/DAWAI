@@ -1,8 +1,9 @@
 #pragma once
-// One project session owned by a single control thread (Fase 2B.1).
-// Owns the Dispatcher/Project, applies sessions policy (permissions, path
-// grants, revisions, idempotency) and handles initial event journaling.
+// One project session owned by a single control thread (Fase 2B.1/2B.2).
+// Owns the Dispatcher/Project, applies session policy (permissions, path
+// grants, revisions, idempotency, ChangeSets, snapshots, telemetry/events).
 #include "core/Commands.hpp"
+#include "core/session/ChangeSet.hpp"
 #include "core/session/EventJournal.hpp"
 #include "core/session/IdempotencyCache.hpp"
 #include "core/session/PathGrants.hpp"
@@ -51,6 +52,15 @@ struct RequestResult {
     int failedIndex = -1;
 };
 
+struct SnapshotResult {
+    bool ok = false;
+    Error error;
+    int64_t revision = 0;
+    int64_t stateVersion = 0;
+    int64_t eventSeq = 0;
+    json::Value result = json::Value::null();
+};
+
 class ProjectSession {
 public:
     ProjectSession(std::string id, ProjectSessionConfig config);
@@ -59,9 +69,6 @@ public:
     ProjectSession& operator=(const ProjectSession&) = delete;
 
     bool start(std::string& error);
-    // Graceful close: stops accepting new requests, drains queued requests,
-    // stops the audio engine and joins the control thread. Must not be called
-    // from the control thread.
     void stop();
 
     const std::string& id() const { return id_; }
@@ -69,16 +76,28 @@ public:
     bool isClosing() const { return closing_.load(std::memory_order_acquire); }
     bool isStarted() const { return started_.load(std::memory_order_acquire); }
 
-    // Thread-safe: enqueues a request for the control thread and waits for it.
+    // Thread-safe: enqueues a request for the control thread and waits.
     RequestResult submit(RequestInput input);
+    // Thread-safe: coherent project snapshot built on the control thread.
+    SnapshotResult submitSnapshot(int64_t trackOffset, int64_t trackLimit,
+                                  size_t maxBytes = 6u * 1024u * 1024u);
 
-    // Thread-safe configuration methods (delegated to PathGrants).
     bool grantPath(const std::string& rawPath, int64_t ttlSeconds, std::string& canonicalOut,
                    std::string& grantId, std::string& error);
     bool revokePath(const std::string& grantId, std::string& error);
     std::vector<PathGrantInfo> listGrants() const;
 
     std::vector<EventRecord> pollEvents(int64_t afterSeq, size_t limit) const;
+    std::vector<EventRecord> waitEvents(int64_t afterSeq, size_t limit, int timeoutMs, bool& gap) const;
+    bool hasEventGapSince(int64_t afterSeq) const;
+    int64_t firstAvailableEventSeq() const;
+    void appendSessionEvent(const std::string& type, const std::string& topic,
+                            const std::string& actor, const std::string& clientId,
+                            const std::string& opId = std::string(),
+                            const json::Value& details = json::Value::null());
+
+    json::Value telemetryJson() const;
+
     int64_t revision() const { return revision_.value(); }
     int64_t eventSeq() const { return journal_.lastSeq(); }
     bool isDirty() const { return dirty_.load(std::memory_order_acquire); }
@@ -99,18 +118,34 @@ private:
         bool ready = false;
         RequestResult result;
     };
+    struct SnapshotState {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool ready = false;
+        SnapshotResult result;
+    };
     struct QueueTask {
+        enum class Kind { Request, Snapshot };
+        Kind kind = Kind::Request;
         std::shared_ptr<SubmitState> state;
+        std::shared_ptr<SnapshotState> snapshotState;
         RequestInput input;
-        bool isRequest = true;
+        int64_t snapshotOffset = 0;
+        int64_t snapshotLimit = 0;
+        size_t snapshotMaxBytes = 6u * 1024u * 1024u;
     };
 
     void runLoop();
     void executeTask(const QueueTask& task);
     RequestResult handleRequest(const RequestInput& input);
+    SnapshotResult handleSnapshot(const QueueTask& task);
     void finishState(const std::shared_ptr<SubmitState>& state, const RequestResult& result);
+    void finishSnapshotState(const std::shared_ptr<SnapshotState>& state, const SnapshotResult& result);
     void installAudioHooks();
     void stopAudio();
+    void updateCachedProjectInfo();
+    EventRecord appendEventRecord(EventRecord e, int64_t previousRevision);
+    static std::vector<std::string> commandTopics(const std::string& command, bool ok);
 
     std::string id_;
     ProjectSessionConfig config_;
@@ -124,6 +159,8 @@ private:
     std::atomic<int64_t> stateVersion_{0};
     std::atomic<int64_t> lastActivityMs_{0};
     std::atomic<size_t> queueDepth_{0};
+    std::atomic<double> cachedTempoBpm_{120.0};
+    std::atomic<int> cachedSampleRate_{48000};
 
     mutable std::mutex queueMutex_;
     std::condition_variable queueCv_;
@@ -132,13 +169,13 @@ private:
 
     // Control-thread owned:
     std::unique_ptr<Dispatcher> dispatcher_;
+    mutable std::mutex engineMutex_;
     std::unique_ptr<daw::audio::WasapiEngine> engine_;
     RevisionCounter revision_;
     IdempotencyCache idempotency_;
     EventJournal journal_;
-    PathGrants grants_; // internally synchronized
+    PathGrants grants_;
 
-    // Protects dispatcher pointer lifecycle for hasActiveJobs() from manager thread.
     mutable std::mutex lifecycleMutex_;
     std::mutex stopMutex_;
 };

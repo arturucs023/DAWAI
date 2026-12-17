@@ -1,0 +1,10 @@
+$ tst_sync.exe (Debug)
+[2b2] pruebas de sincronizacion compartida
+[2b2] journal ok
+[2b2] change sets ok
+[2b2] idempotencia ok
+[2b2] daemon compartido ok
+[2b2] gap/slow ok
+RESULTADO 2B2 sync: 145 ok, 0 fallos
+
+[exit=0 wall=3.84s]

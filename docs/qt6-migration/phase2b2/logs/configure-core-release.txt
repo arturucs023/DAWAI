@@ -1,0 +1,7 @@
+$ cmake --preset windows-core-release
+-- Selecting Windows SDK version 10.0.26100.0 to target Windows 10.0.26300.
+-- Configuring done (0.3s)
+-- Generating done (0.3s)
+-- Build files have been written to: C:/Users/artur/Documents/projects/DAW/build/core-release
+
+[exit=0 wall=0.96s]

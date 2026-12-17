@@ -840,6 +840,35 @@ std::vector<CommandSpec> buildSpecs() {
 
 } // namespace
 
+std::vector<CommandSpec> allCommandSpecs() { return buildSpecs(); }
+
+const CommandSpec* findCommandSpec(const std::vector<CommandSpec>& specs, const std::string& name) {
+    for (const auto& s : specs) if (s.name == name) return &s;
+    return nullptr;
+}
+
+bool commandIsMutating(const std::vector<CommandSpec>& specs, const std::string& command,
+                       const json::Value& params) {
+    if (command == "system.batch") {
+        if (!params.isObject()) return false;
+        const Value* cmds = params.find("commands");
+        if (!cmds || !cmds->isArray()) return true; // lote malformado se rechaza; tratalo como potencial mutacion
+        for (const auto& it : cmds->asArray()) {
+            if (!it.isObject()) continue;
+            const Value* c = it.find("command");
+            if (!c || !c->isString()) continue;
+            const CommandSpec* sub = findCommandSpec(specs, c->asString());
+            if (!sub) continue;
+            Value subParams = Value::object();
+            if (const Value* pr = it.find("params"); pr && pr->isObject()) subParams = *pr;
+            if (commandIsMutating(specs, c->asString(), subParams)) return true;
+        }
+        return false;
+    }
+    const CommandSpec* spec = findCommandSpec(specs, command);
+    return spec ? spec->mutating : false;
+}
+
 Dispatcher::Dispatcher() : specs_(buildSpecs()) {
     // Fase 2B.1 security: the working directory is NOT an implicit universal
     // exception. Callers must grant directories explicitly via allowDir() or a
@@ -1197,8 +1226,15 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
     }
 
     const bool needSnapshot = effectiveMutating || ctx.simulate;
+    // Fase 2B.2: solo undo/redo/load/create pueden modificar las pilas de
+    // historial dentro de handle(); copiar todo el historial (snapshots
+    // completos del proyecto) en cada mutacion era O(historial) y disparaba
+    // tiempo/memoria en proyectos grandes (p.ej. 20k notas).
+    const bool specialHistory = (command == "project.create" || command == "project.load" ||
+                                 command == "project.load_backup" ||
+                                 command == "history.undo" || command == "history.redo");
     Value preSnap;
-    std::vector<Value> preUndo, preRedo;
+    std::vector<std::string> preUndo, preRedo;
     int64_t preVersion = stateVersion_;
     int64_t preLogicalPos = logicalPositionTick_;
     bool preHasRender = hasLastRender_;
@@ -1220,15 +1256,19 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
     auto preExtensions = extensions_;
     if (needSnapshot) {
         preSnap = snapshot();
-        preUndo = undoStack_;
-        preRedo = redoStack_;
+        if (specialHistory) {
+            preUndo = undoStack_;
+            preRedo = redoStack_;
+        }
     }
 
     auto rollback = [&]() {
         if (needSnapshot) {
             restore(preSnap);
-            undoStack_ = preUndo;
-            redoStack_ = preRedo;
+            if (specialHistory) {
+                undoStack_ = preUndo;
+                redoStack_ = preRedo;
+            }
         }
         stateVersion_ = preVersion;
         logicalPositionTick_ = preLogicalPos;
@@ -1259,20 +1299,12 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
         return res;
     }
 
-    const bool specialHistory = (command == "project.create" || command == "project.load" ||
-                                 command == "project.load_backup" ||
-                                 command == "history.undo" || command == "history.redo");
     if (ctx.simulate) {
         // Simulate must never commit a revision, undo entry, publish or mutate
         // session state. External side effects are guarded by handlers.
         rollback();
         if (out.result.isObject()) out.result.set("simulated", Value::boolean(true));
     } else if (effectiveMutating) {
-        if (!specialHistory) {
-            undoStack_.push_back(preSnap);
-            if (undoStack_.size() > 100) undoStack_.erase(undoStack_.begin());
-            redoStack_.clear();
-        }
         stateVersion_ = preVersion + 1;
         if (auto pubErr = afterMutation()) {
             // The project and engine must not silently diverge: rollback the
@@ -1281,6 +1313,11 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
             rollback();
             res.error = validationError("PUBLISH_FAILED", "no se pudo publicar el proyecto al motor: " + *pubErr);
             return res;
+        }
+        if (!specialHistory) {
+            undoStack_.push_back(json::stringify(preSnap));
+            if (undoStack_.size() > 100) undoStack_.erase(undoStack_.begin());
+            redoStack_.clear();
         }
     }
     res.ok = true;
@@ -2494,10 +2531,11 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     }
     if (name == "history.undo") {
         if (undoStack_.empty()) return errOut("INVALID_OPERATION", "nada que deshacer");
-        Value cur = snapshot();
-        Value prev = undoStack_.back();
+        auto prevParsed = json::parse(undoStack_.back());
+        if (!prevParsed.value) return errOut("INVALID_OPERATION", "snapshot de historial corrupto");
         undoStack_.pop_back();
-        if (!restore(prev)) return errOut("INVALID_OPERATION", "snapshot de historial inválido");
+        std::string cur = json::stringify(snapshot());
+        if (!restore(*prevParsed.value)) return errOut("INVALID_OPERATION", "snapshot de historial inválido");
         redoStack_.push_back(std::move(cur));
         Value j = Value::object();
         j.set("undoDepth", Value::integer(static_cast<int64_t>(undoStack_.size())));
@@ -2506,10 +2544,11 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     }
     if (name == "history.redo") {
         if (redoStack_.empty()) return errOut("INVALID_OPERATION", "nada que rehacer");
-        Value cur = snapshot();
-        Value next = redoStack_.back();
+        auto nextParsed = json::parse(redoStack_.back());
+        if (!nextParsed.value) return errOut("INVALID_OPERATION", "snapshot de historial corrupto");
         redoStack_.pop_back();
-        if (!restore(next)) return errOut("INVALID_OPERATION", "snapshot de historial inválido");
+        std::string cur = json::stringify(snapshot());
+        if (!restore(*nextParsed.value)) return errOut("INVALID_OPERATION", "snapshot de historial inválido");
         undoStack_.push_back(std::move(cur));
         Value j = Value::object();
         j.set("undoDepth", Value::integer(static_cast<int64_t>(undoStack_.size())));

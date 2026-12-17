@@ -1,0 +1,8 @@
+$ cmake --preset windows-qt-release
+-- Selecting Windows SDK version 10.0.26100.0 to target Windows 10.0.26300.
+-- DAWAI Studio: Qt 6.12.1 en C:/Qt/6.12.1/msvc2022_64/lib/cmake/Qt6
+-- Configuring done (12.7s)
+-- Generating done (3.7s)
+-- Build files have been written to: C:/Users/artur/Documents/projects/DAW/build/qt-release
+
+[exit=0 wall=16.70s]

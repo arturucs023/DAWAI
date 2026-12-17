@@ -55,7 +55,7 @@ jobs:
       - name: Tests daemon compartido (CTest)
         shell: pwsh
         run: |
-          ctest --test-dir build/core-release -C Release -R "tst_daemon" --output-on-failure
+          ctest --test-dir build/core-release -C Release -R "tst_daemon|tst_sync|tst_python_sdk" --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Smoke daw.exe info

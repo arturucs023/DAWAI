@@ -2,8 +2,9 @@
 // AppController: raiz de composicion de la capa de presentacion (hilo GUI).
 // Posee DispatcherClient, PluginEditorBridge, MeterBridge, ToastModel,
 // WorkspaceState, ProjectController y TransportController. Gestiona el ciclo
-// de vida (start/stop ordenado) y las notificaciones de error reales del
-// dispatcher como toasts.
+// de vida (standalone o sesion compartida en dawai-core), la reconexion, el
+// resync y las notificaciones de error reales como toasts.
+#include <QByteArray>
 #include <QObject>
 #include <QString>
 
@@ -24,6 +25,8 @@ class AppController : public QObject {
     Q_PROPERTY(daw::ui::TransportController* transport READ transport CONSTANT)
     Q_PROPERTY(daw::ui::ToastModel* toasts READ toasts CONSTANT)
     Q_PROPERTY(daw::ui::WorkspaceState* workspace READ workspace CONSTANT)
+    Q_PROPERTY(bool connectedMode READ connectedMode NOTIFY connectedModeChanged)
+    Q_PROPERTY(QString authorizedSessionsJson READ authorizedSessionsJson NOTIFY authorizedSessionsChanged)
 
 public:
     explicit AppController(QObject* parent = nullptr);
@@ -36,12 +39,41 @@ public:
     WorkspaceState* workspace() const { return m_workspace; }
     MeterBridge* meter() const { return m_meter; }
     PluginEditorBridge* editorBridge() const { return m_editorBridge; }
+    bool connectedMode() const { return m_connectedMode; }
+    QString authorizedSessionsJson() const { return m_authorizedSessionsJson; }
 
+    // Standalone explicito (in-process, comportamiento Fase 2).
     void start(const DispatcherClient::StartOptions& options = {});
+    // Sesion compartida en dawai-core (sin Dispatcher/Project local en la GUI).
+    void startConnected(const DaemonConnectionOptions& options);
     void stop();
 
+public slots:
+    Q_INVOKABLE void connectToDaemon(const QString& pipeName, const QString& daemonTokenFile,
+                                     const QString& sessionId, const QString& sessionTokenFile,
+                                     const QString& resumeTokenFile, bool createSession,
+                                     const QString& sessionName, bool audio, bool autoStartDaemon,
+                                     const QString& label, const QString& profile);
+    Q_INVOKABLE void reconnectDaemon();
+    Q_INVOKABLE void closeRemoteSession();
+    Q_INVOKABLE void shutdownRemoteDaemon();
+    Q_INVOKABLE void requestResync();
+    Q_INVOKABLE void queryAuthorizedSessions(const QString& sessionTokenFile = QString());
+    Q_INVOKABLE void authorizeDirectory(const QString& directory);
+
+signals:
+    void connectedModeChanged();
+    void authorizedSessionsChanged();
+
 private slots:
-    void onReplyFinished(const BridgeReply& reply);
+    void onReplyFinished(const daw::ui::BridgeReply& reply);
+    void onConnectionStateChanged();
+    void onResyncRequired(const QString& reason);
+    void onProjectResyncRequested(const QString& reason);
+    void onActionFinished(const QString& action, bool ok, const QString& errorCode,
+                          const QString& errorMessage);
+    void onConflictDetected(const QString& message);
+    void onAuthorizedSessions(const QByteArray& sessionsJson);
 
 private:
     DispatcherClient* m_client = nullptr;
@@ -51,6 +83,13 @@ private:
     WorkspaceState* m_workspace = nullptr;
     ProjectController* m_project = nullptr;
     TransportController* m_transport = nullptr;
+    bool m_connectedMode = false;
+    QString m_authorizedSessionsJson;
+    QString m_lastConnectionState;
+    bool m_everConnected = false;
+    bool m_wasReconnecting = false;
+    qint64 m_lastResyncToastMs = 0;
+    qint64 m_lastConflictToastMs = 0;
 };
 
 } // namespace daw::ui

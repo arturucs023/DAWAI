@@ -1,0 +1,32 @@
+$ ctest --test-dir build/qt-release -C Release --output-on-failure
+Test project C:/Users/artur/Documents/projects/DAW/build/qt-release
+      Start  1: daw_tests
+ 1/12 Test  #1: daw_tests ........................   Passed   11.38 sec
+      Start  2: tst_daemon
+ 2/12 Test  #2: tst_daemon .......................   Passed    4.04 sec
+      Start  3: tst_sync
+ 3/12 Test  #3: tst_sync .........................   Passed    1.74 sec
+      Start  4: tst_python_sdk
+ 4/12 Test  #4: tst_python_sdk ...................   Passed    0.20 sec
+      Start  5: tst_studio_smoke
+ 5/12 Test  #5: tst_studio_smoke .................   Passed    0.13 sec
+      Start  6: tst_qml_shell
+ 6/12 Test  #6: tst_qml_shell ....................   Passed    0.18 sec
+      Start  7: tst_bridge
+ 7/12 Test  #7: tst_bridge .......................   Passed    0.80 sec
+      Start  8: tst_models
+ 8/12 Test  #8: tst_models .......................   Passed    1.10 sec
+      Start  9: tst_shared_session
+ 9/12 Test  #9: tst_shared_session ...............   Passed    3.79 sec
+      Start 10: dawai_studio_smoke
+10/12 Test #10: dawai_studio_smoke ...............   Passed    0.11 sec
+      Start 11: tst_design_preview_controller
+11/12 Test #11: tst_design_preview_controller ....   Passed    0.06 sec
+      Start 12: tst_design_preview_ui
+12/12 Test #12: tst_design_preview_ui ............   Passed    7.24 sec
+
+100% tests passed out of 12
+
+Total Test time (real) =  30.79 sec
+
+[exit=0 wall=31.07s]

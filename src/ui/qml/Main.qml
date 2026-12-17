@@ -26,6 +26,7 @@ ApplicationWindow {
 
     function bridgeStateLabel() {
         if (!app || !app.client) return "sin puente"
+        if (app.connectedMode) return app.client.connectionStateLabel
         if (app.client.closing) return "cerrando"
         if (app.client.ready) return "listo"
         return "iniciando"
@@ -178,6 +179,31 @@ ApplicationWindow {
                     ToolTip.text: app.client.audioError
                     ToolTip.delay: 300
                     MouseArea { id: audioStatusMouse; anchors.fill: parent; hoverEnabled: true }
+                }
+            }
+
+            // Estado de conexion (standalone / sesion compartida)
+            RowLayout {
+                spacing: 6
+                Rectangle {
+                    width: 7; height: 7; radius: 3.5
+                    color: app.client.connectionState === "connected" ? Theme.green
+                           : app.client.connectionState === "reconnecting" || app.client.connectionState === "connecting" ? Theme.accent
+                           : app.client.connectionState === "auth_error" || app.client.connectionState === "daemon_unavailable"
+                             || app.client.connectionState === "version_incompatible" || app.client.connectionState === "error" ? Theme.red
+                           : Theme.textSecondary
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                Text {
+                    text: app.client.connectionStateLabel + (app.client.revision > 0 ? " r" + app.client.revision : "")
+                    color: Theme.textSecondary
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeCaption
+                    font.features: ({ "tnum": 1 })
+                    ToolTip.visible: connStatusMouse.containsMouse && app.client.connectionDetail.length > 0
+                    ToolTip.text: app.client.connectionDetail
+                    ToolTip.delay: 300
+                    MouseArea { id: connStatusMouse; anchors.fill: parent; hoverEnabled: true }
                 }
             }
 
@@ -582,6 +608,12 @@ ApplicationWindow {
                     Repeater {
                         model: [
                             { label: "Estado", value: window.bridgeStateLabel() },
+                            { label: "Modo", value: app.connectedMode ? "sesion compartida" : "standalone" },
+                            { label: "Sesion", value: app.client.sessionId.length > 0 ? app.client.sessionId : "—" },
+                            { label: "Perfil", value: app.client.profile.length > 0 ? app.client.profile : "—" },
+                            { label: "Actor", value: app.client.actor.length > 0 ? app.client.actor : "—" },
+                            { label: "Revision", value: String(app.client.revision) },
+                            { label: "EventSeq", value: String(app.client.eventSeq) },
                             { label: "stateVersion", value: String(app.client.stateVersion) },
                             { label: "Pendientes", value: String(app.client.pendingCount) },
                             { label: "Coalescidas", value: String(app.client.coalescedCount) },
@@ -629,6 +661,36 @@ ApplicationWindow {
                     tooltip: "Ejecuta project.get y reconstruye los modelos"
                     onClicked: app.project.refreshAll()
                 }
+                DButton {
+                    Layout.fillWidth: true
+                    text: "Resincronizar"
+                    iconName: "refresh-cw"
+                    variant: "secondary"
+                    compact: true
+                    enabled: app.client.ready && !app.client.closing
+                    tooltip: "Solicita snapshot coherente de la sesion (IPC) o recarga el proyecto"
+                    onClicked: app.requestResync()
+                }
+                DButton {
+                    Layout.fillWidth: true
+                    text: "Reconectar"
+                    iconName: "plug"
+                    variant: "secondary"
+                    compact: true
+                    enabled: app.connectedMode && !app.client.closing
+                    tooltip: "Reconecta con el daemon usando la identidad logica (resumeToken)"
+                    onClicked: app.reconnectDaemon()
+                }
+                DButton {
+                    Layout.fillWidth: true
+                    text: "Cerrar sesion"
+                    iconName: "power"
+                    variant: "secondary"
+                    compact: true
+                    enabled: app.connectedMode && app.client.ready && !app.client.closing
+                    tooltip: "Cierra la sesion en el daemon (requiere owner)"
+                    onClicked: app.closeRemoteSession()
+                }
 
                 Item { Layout.fillHeight: true }
 
@@ -658,7 +720,7 @@ ApplicationWindow {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        leftText: "Puente: " + window.bridgeStateLabel() + "  ·  v" + app.client.stateVersion + "  ·  " + app.project.projectName + "  ·  " + (app.transport.playing ? "REPRODUCIENDO" : "DETENIDO") + "  ·  " + app.transport.positionTicks + " ticks"
+        leftText: (app.connectedMode ? ("Sesion: " + window.bridgeStateLabel() + (app.client.sessionId.length > 0 ? " [" + app.client.sessionId + "]" : "")) : ("Puente: " + window.bridgeStateLabel())) + "  ·  rev " + app.client.revision + "  ·  v" + app.client.stateVersion + "  ·  " + app.project.projectName + "  ·  " + (app.transport.playing ? "REPRODUCIENDO" : "DETENIDO") + "  ·  " + app.transport.positionTicks + " ticks"
         rightText: "Fase 2 · validación del puente · diseño visual pendiente (Fase 2A)"
     }
 

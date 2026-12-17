@@ -1,0 +1,110 @@
+# MCP_SHARED_SESSION_GUIDE - `daw.exe mcp` sobre sesion compartida (Fase 2B.2)
+
+- **Estado:** implementado en Fase 2B.2; validado con procesos reales `daw.exe mcp --connect` + `dawai-core` y JSON-RPC por stdio. **No se ha ejecutado un cliente OpenCode completo contra este servidor en este entorno**; la configuracion de abajo es la configuracion MCP local estandar y el servidor habla MCP JSON-RPC 2.0 por stdio (initialize, tools/list, tools/call, ping, notifications/message).
+- **Codigo:** `src/client/ConnectedMcpServer.{hpp,cpp}`, `src/main.cpp` (`runMcpConnected`), `src/ai/McpServer.{hpp,cpp}` (standalone), `src/core/Commands.cpp` (`allCommandSpecs`, `specToInputSchema`).
+
+---
+
+## 1. Dos modos explicitos
+
+### Standalone (comportamiento historico, por defecto)
+
+```powershell
+daw.exe mcp --standalone --allow read,edit,export,file --allow-dir C:\proyectos
+# o simplemente: daw.exe mcp [--allow ...] [--allow-dir ...]
+```
+
+- Crea un `Dispatcher` + `Project` local en el proceso MCP y un `WasapiEngine` local salvo `--no-audio`.
+- Mismo catalogo de herramientas y esquemas que Fase 1/2; `actor` efectivo `mcp`; `confirm=false`; permisos solo los del proceso (`--allow`); las rutas requieren `--allow-dir`.
+- **No** compartir proyecto con Studio/daemon: si se necesita sesion viva compartida usar `--connect`.
+
+### Conectado al daemon (fachada, sin `Project` local)
+
+```powershell
+daw.exe mcp --connect `
+  --pipe dawai-core `
+  --token-file C:\temp\dawai\daemon.token `
+  --session ses_... `
+  --session-token-file C:\temp\dawai\session.token `
+  --resume-token-file C:\temp\dawai\mcp.resume `
+  --label agente-mcp `
+  [--profile owner|editor|restricted]
+```
+
+- `--connect` es obligatorio para modo compartido; `--standalone` y `--connect` son excluyentes.
+- `--token-file` por defecto `%LOCALAPPDATA%\DAWAI\daemon.token` si se omite.
+- `--profile` es una comprobacion de seguridad tras `session.attach`: si el perfil real del token no coincide, el proceso sale con error claro (no eleva permisos).
+- `--resume-token-file` permite conservar `clientId`/`actor` e idempotencia entre reinicios del proceso MCP; si el fichero no existe se adjunta como cliente nuevo.
+- El proceso no crea `Dispatcher` ni `Project` local, no abre motor de audio y no lee/escribe `.daw.json` por su cuenta: todo pasa por la sesion del daemon.
+- **stdout es exclusivamente JSON-RPC MCP** (una linea JSON por mensaje). Banners, errores de conexion y logs van a `stderr`.
+
+## 2. Catalogo de herramientas
+
+- Se conserva **el mismo catalogo y esquemas** que standalone: todas las `CommandSpec` de `allCommandSpecs()` con `inputSchema = specToInputSchema(spec)` y anotaciones `readOnlyHint`/`destructiveHint`.
+- Se anaden tres herramientas meta de sesion compartida:
+  - `session.status`: `{mode:"daemon", connected, sessionId, clientId, connectionId, actor, profile, permissions, capabilities, revision, eventSeq, resumed, session:{...}, telemetry:{...}}`.
+  - `session.snapshot`: snapshot completo coherente `{sessionId, revision, stateVersion, eventSeq, project}` (paginado internamente, respeta 8 MiB).
+  - `session.events`: `{sinceSeq?: int, limit?: int}` -> `{events:[...], nextSeq, lastSeq, firstAvailableSeq, resyncRequired}` (ChangeSets, eventos de sesion/permisos/errores).
+- Cada `tools/call` de un comando real ejecuta `CoreClient::request` contra la sesion:
+  - `arguments` se validan contra el esquema del comando en el `Dispatcher` del daemon (campos extra se rechazan).
+  - `_simulate`/`simulate` en `params` de `tools/call` activa `simulate` (sin mutar/revision/ChangeSet).
+  - `_expectedRevision` (entero) y `_opId` (texto) en `params` de `tools/call` permiten control optimista e idempotencia.
+  - `permissions`, `actor` y `confirm` no existen como campos aceptados: el servidor usa el perfil del token de sesion y `confirm=false`.
+- Resultado correcto: `{content:[{type:"text", text:"<JSON resultado>"}], isError:false, structuredContent:<resultado objeto>}`.
+- Error: `{content:[{type:"text", text:"{\"code\",\"message\",\"field\"?,\"retryable\",\"revision\",\"eventSeq\",\"details\"?}"}], isError:true}`. Conflictos devuelven `STALE_REVISION` (con `field:"expectedRevision"`), destructivos `CONFIRMATION_REQUIRED`, permisos `PERMISSION_DENIED`.
+- Si se pierde el daemon durante una mutacion: error `OUTCOME_UNKNOWN` (no hay reintento automatico). En la siguiente llamada `ensureConnected()` intenta reattach seguro con el `resumeToken` conservado; nunca crea otra sesion.
+
+## 3. Notificaciones y eventos
+
+Tras cada mensaje procesado, el servidor conectado consulta `events.poll` desde el ultimo `seq` notificado y emite `notifications/message` MCP (level `info`, `params.data` = JSON del evento) para ChangeSets y eventos relevantes (sesion/permisos/errores). Si el journal evicciono eventos (`resyncRequired`), emite una notificacion `warning` con `{"type":"resync_required","reason":"EVENTS_EVICTED","eventSeq":...}` y el agente debe pedir `session.snapshot` o `session.status` antes de seguir. Los eventos incluyen `actor`, `clientId`, `opId`, `command`, `seq`, `revision/previousRevision`, `topics` y `changeSet`.
+
+## 4. Configuracion reproducible para OpenCode
+
+Ejemplo de `opencode.json` (o `.opencode/opencode.json` en el proyecto) usando MCP local por stdio. Sustituir rutas absolutas y el `session id`; los tokens viven en ficheros privados, no en el JSON:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "dawai-core": {
+      "type": "local",
+      "enabled": true,
+      "command": [
+        "C:\\ruta\\DAW\\build\\core-release\\Release\\daw.exe",
+        "mcp",
+        "--connect",
+        "--pipe", "dawai-core",
+        "--token-file", "C:\\Users\\<usuario>\\AppData\\Local\\DAWAI\\daemon.token",
+        "--session", "ses_XXXXXXXX",
+        "--session-token-file", "C:\\Users\\<usuario>\\AppData\\Local\\DAWAI\\session.token",
+        "--resume-token-file", "C:\\Users\\<usuario>\\AppData\\Local\\DAWAI\\mcp.resume",
+        "--label", "opencode",
+        "--profile", "editor"
+      ]
+    }
+  }
+}
+```
+
+Pasos reproducibles:
+
+1. Arrancar `dawai-core` (o dejar que `dawai-studio --connect --create-session --auto-start-daemon ...` lo arranque).
+2. Obtener un token de sesion con el perfil deseado (`dawai-client issue-token --profile editor --label opencode --token-out ...` desde el owner) y anotar `sessionId`.
+3. Guardar `opencode.json` con las rutas reales; reiniciar OpenCode para que cargue el servidor MCP.
+4. Probar manualmente el mismo comando fuera de OpenCode para aislar problemas:
+   ```powershell
+   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' |
+     daw.exe mcp --connect --pipe dawai-core --token-file ... --session ses_... --session-token-file ... --profile editor
+   ```
+   Debe responder una linea JSON-RPC y escribir solo logs en stderr.
+5. En OpenCode, pedir primero la herramienta `session.status` para verificar conexion/perfil/revision y luego operar con herramientas reales (`track.create`, `midi.add_note`, `system.batch`, ...).
+
+**Honestidad sobre pruebas:** el servidor MCP conectado se valido con un proceso `daw.exe mcp --connect` real y peticiones JSON-RPC reales (initialize/tools/list/tools/call/notificaciones) en `tst_shared_session`, `tests/python/test_shared_session.py`, `scripts/phase2b2_bench.py`, `scripts/phase2b2_studio_process_demo.py` y `scripts/phase2b2_musical_test.py`. No se ejecuto la interfaz completa de OpenCode en este entorno, por lo que no se afirma que OpenCode este probado end-to-end aqui; la configuracion sigue el formato MCP local estandar de OpenCode.
+
+## 5. Seguridad y limites
+
+- Sin `--connect`, MCP usa el `Dispatcher` local y una copia propia del proyecto (no hay proyecto compartido).
+- En conectado, el token de sesion define permisos; `--profile` solo verifica, no concede. Un perfil `restricted` solo lee; `editor` no puede cerrar sesion, emitir tokens, conceder rutas ni borrar pistas; `owner` tampoco puede ejecutar destructivos remotos (`CONFIRMATION_REQUIRED`) hasta 2B.9.
+- El token de daemon no permite listar/gestionar otras sesiones ni cerrar las de otros clientes; `daemon.shutdown` con sesiones exige owner unico y sesion limpia.
+- No hay archivo de log con tokens; stdout no debe contener mensajes humanos (solo JSON-RPC).
+- Los agentes deben tratar `STALE_REVISION`, `OUTCOME_UNKNOWN` y `resync_required` como señales de reconciliacion (snapshot/estado), nunca reintentar a ciegas.

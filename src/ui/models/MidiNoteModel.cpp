@@ -9,20 +9,22 @@ qint64 iOf(const daw::json::Value* v, qint64 def = 0) {
     return (v && v->isNumber()) ? v->asInt() : def;
 }
 
+MidiNoteModel::Row parseNoteRow(const daw::json::Value& n) {
+    MidiNoteModel::Row r;
+    r.id = iOf(n.find("id"));
+    r.pitch = static_cast<int>(iOf(n.find("pitch"), 60));
+    r.startTick = iOf(n.find("startTick"));
+    r.lengthTicks = iOf(n.find("lengthTicks"), 1);
+    r.velocity = static_cast<int>(iOf(n.find("velocity"), 100));
+    r.channel = static_cast<int>(iOf(n.find("channel"), 0));
+    r.probability = static_cast<int>(iOf(n.find("probability"), 100));
+    return r;
+}
+
 QList<MidiNoteModel::Row> parseNotes(const daw::json::Value* notes) {
     QList<MidiNoteModel::Row> rows;
     if (!notes || !notes->isArray()) return rows;
-    for (const auto& n : notes->asArray()) {
-        MidiNoteModel::Row r;
-        r.id = iOf(n.find("id"));
-        r.pitch = static_cast<int>(iOf(n.find("pitch"), 60));
-        r.startTick = iOf(n.find("startTick"));
-        r.lengthTicks = iOf(n.find("lengthTicks"), 1);
-        r.velocity = static_cast<int>(iOf(n.find("velocity"), 100));
-        r.channel = static_cast<int>(iOf(n.find("channel"), 0));
-        r.probability = static_cast<int>(iOf(n.find("probability"), 100));
-        rows.push_back(r);
-    }
+    for (const auto& n : notes->asArray()) rows.push_back(parseNoteRow(n));
     return rows;
 }
 
@@ -95,6 +97,47 @@ void MidiNoteModel::resetFromNotesArray(qint64 requestedClipId, const daw::json:
     endResetModel();
     emit countChanged();
     if (clipChanged) emit clipIdChanged();
+}
+
+bool MidiNoteModel::applyNoteChange(const daw::json::Value& change) {
+    if (!change.isObject()) return false;
+    const qint64 clipId = iOf(change.find("clipId"));
+    if (m_clipId == 0 || clipId != m_clipId) return false;
+    const QString kind = (change.find("kind") && change.find("kind")->isString())
+        ? QString::fromStdString(change.find("kind")->asString()) : QString();
+    const qint64 noteId = iOf(change.find("id"));
+    if (kind == QStringLiteral("deleted")) {
+        for (int i = 0; i < m_rows.size(); ++i) {
+            if (m_rows.at(i).id == noteId) {
+                beginRemoveRows(QModelIndex(), i, i);
+                m_rows.removeAt(i);
+                endRemoveRows();
+                emit countChanged();
+                return true;
+            }
+        }
+        return false;
+    }
+    const daw::json::Value* data = change.find("data");
+    if (!data || !data->isObject()) return false;
+    Row nr = parseNoteRow(*data);
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (m_rows.at(i).id == nr.id) {
+            m_rows[i] = nr;
+            const QModelIndex idx = index(i, 0);
+            emit dataChanged(idx, idx);
+            return true;
+        }
+    }
+    if (kind == QStringLiteral("created")) {
+        const int pos = static_cast<int>(m_rows.size());
+        beginInsertRows(QModelIndex(), pos, pos);
+        m_rows.push_back(nr);
+        endInsertRows();
+        emit countChanged();
+        return true;
+    }
+    return false;
 }
 
 } // namespace daw::ui

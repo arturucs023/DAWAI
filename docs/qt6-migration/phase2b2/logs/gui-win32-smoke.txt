@@ -1,0 +1,5 @@
+exe=C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-gui.exe
+started_alive=True
+hwnd=5768244 visible=True
+exit_code=0
+RESULTADO: OK

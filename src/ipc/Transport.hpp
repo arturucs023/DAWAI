@@ -16,6 +16,11 @@ public:
     virtual bool readFrame(std::string& payload, std::string& error) = 0;
     // Writes one length-prefixed frame; thread-safe per connection.
     virtual bool writeFrame(const std::string& payload, std::string& error) = 0;
+    // Waits up to timeoutMs for at least one byte to become readable without
+    // issuing a blocking read (needed on synchronous pipe handles so another
+    // thread can write push events concurrently). Returns false on timeout or
+    // closed connection.
+    virtual bool waitReadable(uint32_t timeoutMs) = 0;
     virtual void close() = 0;
     virtual bool isOpen() const = 0;
 };

@@ -1,0 +1,25 @@
+$ C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-client.exe --help
+dawai-client - cliente CLI de dawai-core (Fase 2B.2)
+Uso:
+  dawai-client --pipe NOMBRE --token-file RUTA [--session ID --session-token-file RUTA]
+               [--resume-token-file RUTA] [--profile P] [--label L] COMANDO ...
+
+Comandos:
+  create-session [--name NOMBRE] [--audio] [--token-out RUTA] [--resume-token-out RUTA]
+  session-info                 Identidad, perfil, revision, eventSeq y capabilities
+  request COMANDO [PARAMS_JSON] [--expected-revision N] [--op-id ID] [--simulate]
+  grant-path RUTA [--ttl SEGUNDOS]
+  revoke-path GRANT_ID
+  list-grants
+  issue-token --profile owner|editor|restricted [--label L] --token-out RUTA
+  poll-events [--since N] [--limit N]
+  snapshot                     Snapshot completo coherente (revision + eventSeq)
+  telemetry                    Telemetria de la sesion (posicion, tempo, audio, peak)
+  list-sessions [FICHERO_TOKEN...]  Lista solo sesiones autorizadas por esos tokens
+  detach                       Desadjunta el cliente sin cerrar la sesion
+  close-session
+  shutdown-daemon
+
+Los tokens se leen de ficheros y nunca se escriben en logs.
+
+[exit=0 wall=0.01s]

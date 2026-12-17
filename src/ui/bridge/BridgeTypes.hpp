@@ -1,13 +1,13 @@
 #pragma once
-// Tipos compartidos del puente Qt <-> Dispatcher (Fase 2).
-// No contienen logica musical: solo describen solicitudes, respuestas y
-// tokens de cancelacion que cruzan el limite GUI (hilo Qt) <-> ControlWorker.
+// Tipos compartidos del puente Qt <-> CommandTransport (Fase 2/2B.2).
 #include <QByteArray>
 #include <QMetaType>
 #include <QString>
+#include <QStringList>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace daw::ui {
 
@@ -17,21 +17,36 @@ enum class RequestPriority : int {
     Interactive = 10,
 };
 
-// Token de cancelacion cooperativa propiedad de DispatcherClient y compartido
-// con el evento encolado en ControlWorker. El worker lo consulta antes de
-// ejecutar; una solicitud ya iniciada no se interrumpe (el Dispatcher es serial).
+enum class ConnectionState : int {
+    Standalone = 0,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Disconnected,
+    SessionClosed,
+    DaemonUnavailable,
+    AuthError,
+    VersionIncompatible,
+    Error,
+};
+
+QString connectionStateKey(ConnectionState state);
+QString connectionStateLabel(ConnectionState state);
+
 struct CancelToken {
     std::atomic<bool> cancelled{false};
 };
 
 struct RequestOptions {
-    QString coalesceKey;                 // si otra solicitud pendiente tiene la misma clave, se cancela
+    QString coalesceKey;
     RequestPriority priority = RequestPriority::Normal;
-    bool confirmedDestructive = false;   // concede permiso delete + confirm tras aprobacion explicita
-    bool userConfirmed = false;          // confirm=true sin conceder delete (p. ej. project.load sobre proyecto no vacio)
-    bool simulate = false;               // dry-run del dispatcher (sin mutar proyecto)
-    bool notifyOnError = true;           // la UI puede mostrar toast de error
-    QString grantDirectory;              // directorio concedido por accion explicita del usuario antes del comando
+    bool confirmedDestructive = false;   // standalone: concede delete+confirm; IPC: informativo (servidor decide)
+    bool userConfirmed = false;          // standalone: confirm para load; IPC: informativo (servidor decide)
+    bool simulate = false;
+    bool notifyOnError = true;
+    QString grantDirectory;
+    std::optional<qint64> expectedRevision; // conflict policy in connected mode
+    QString opId;                           // idempotency key in connected mode
 };
 
 struct BridgeReply {
@@ -39,14 +54,38 @@ struct BridgeReply {
     bool ok = false;
     bool cancelled = false;
     bool notifyOnError = true;
-    QByteArray resultJson;               // JSON UTF-8 del resultado cuando ok == true
+    QByteArray resultJson;
     QString errorCode;
     QString errorMessage;
     QString errorField;
+    QString errorDetailsJson;
     qint64 stateVersion = 0;
+    qint64 revision = 0;
+    qint64 eventSeq = 0;
+    bool idempotentReplay = false;
     double durationMs = 0.0;
+};
+
+struct DaemonConnectionOptions {
+    QString pipeName = QStringLiteral("dawai-core");
+    QString daemonTokenFile;
+    QString sessionId;
+    QString sessionTokenFile;
+    QString resumeTokenFile;
+    QString clientLabel = QStringLiteral("dawai-studio");
+    QString expectedProfile;      // optional sanity check after attach
+    bool createSession = false;
+    QString sessionName = QStringLiteral("Untitled Session");
+    bool audio = true;
+    bool autoStartDaemon = false;
+    bool autoReconnect = true;
+    QString daemonExePath;
+    int telemetryIntervalMs = 33;
+    int requestTimeoutMs = 15000;
+    int connectTimeoutMs = 8000;
 };
 
 } // namespace daw::ui
 
 Q_DECLARE_METATYPE(daw::ui::BridgeReply)
+Q_DECLARE_METATYPE(daw::ui::ConnectionState)

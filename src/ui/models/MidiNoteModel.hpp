@@ -51,6 +51,8 @@ public:
     // `midi.get_clip` devuelve { id, name, startTick, lengthTicks, notes:[...] }.
     void resetFromClipJson(qint64 requestedClipId, const daw::json::Value& clipJson);
     void resetFromNotesArray(qint64 requestedClipId, const daw::json::Value& notes);
+    // Cambios incrementales de ChangeSet para el clip actualmente seleccionado.
+    bool applyNoteChange(const daw::json::Value& change);
     void clear();
 
 signals:

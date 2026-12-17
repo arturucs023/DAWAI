@@ -166,8 +166,11 @@ private:
     int nestedDepth_ = 0;
     int64_t stateVersion_ = 0;
     int64_t logicalPositionTick_ = 0;
-    std::vector<json::Value> undoStack_;
-    std::vector<json::Value> redoStack_;
+    // Fase 2B.2: historial como JSON serializado (no arboles Value): reduce
+    // drasticamente la memoria en proyectos grandes (20k notas ~2 MB/snapshot
+    // en vez de ~30 MB por arbol) manteniendo undo/redo exactos.
+    std::vector<std::string> undoStack_;
+    std::vector<std::string> redoStack_;
     bool hasLastRender_ = false;
     json::Value lastRenderStats_ = json::Value::null();
     std::string lastPreviewPath_;
@@ -245,6 +248,11 @@ private:
     bool persistentProjectLock_ = false;
 };
 
+std::vector<CommandSpec> allCommandSpecs();
+const CommandSpec* findCommandSpec(const std::vector<CommandSpec>& specs, const std::string& name);
+// True si el comando (o algun subcomando de system.batch) muta el proyecto.
+bool commandIsMutating(const std::vector<CommandSpec>& specs, const std::string& command,
+                       const json::Value& params);
 json::Value specToInputSchema(const CommandSpec& spec);
 std::string capabilitiesJson(const Dispatcher& d);
 

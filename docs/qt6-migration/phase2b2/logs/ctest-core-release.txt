@@ -1,0 +1,16 @@
+$ ctest --test-dir build/core-release -C Release --output-on-failure
+Test project C:/Users/artur/Documents/projects/DAW/build/core-release
+    Start 1: daw_tests
+1/4 Test #1: daw_tests ........................   Passed   11.61 sec
+    Start 2: tst_daemon
+2/4 Test #2: tst_daemon .......................   Passed    4.08 sec
+    Start 3: tst_sync
+3/4 Test #3: tst_sync .........................   Passed    1.78 sec
+    Start 4: tst_python_sdk
+4/4 Test #4: tst_python_sdk ...................   Passed    0.22 sec
+
+100% tests passed out of 4
+
+Total Test time (real) =  17.70 sec
+
+[exit=0 wall=17.99s]

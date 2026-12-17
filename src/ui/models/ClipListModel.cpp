@@ -114,6 +114,58 @@ void ClipListModel::resetFromProjectJson(const daw::json::Value& project) {
     emit countChanged();
 }
 
+bool ClipListModel::upsertFromClipChangeJson(const daw::json::Value& data) {
+    if (!data.isObject()) return false;
+    Row r;
+    r.id = iOf(data.find("id"));
+    if (r.id == 0) return false;
+    r.trackId = iOf(data.find("trackId"));
+    r.kind = sOf(data.find("kind"), QStringLiteral("midi"));
+    r.name = sOf(data.find("name"), QStringLiteral("Clip"));
+    r.startTick = iOf(data.find("startTick"));
+    r.lengthTicks = iOf(data.find("lengthTicks"), 1);
+    if (const auto* nc = data.find("noteCount"); nc && nc->isNumber()) {
+        r.noteCount = static_cast<int>(nc->asInt());
+    } else if (const auto* notes = data.find("notes"); notes && notes->isArray()) {
+        r.noteCount = static_cast<int>(notes->asArray().size());
+    }
+    r.sourcePath = sOf(data.find("sourcePath"));
+    const int existing = rowForId(r.id);
+    if (existing >= 0) {
+        if (!data.find("noteCount") && !data.find("notes")) r.noteCount = m_rows.at(existing).noteCount;
+        m_rows[existing] = r;
+        const QModelIndex idx = index(existing, 0);
+        emit dataChanged(idx, idx);
+        return false;
+    }
+    const int pos = static_cast<int>(m_rows.size());
+    beginInsertRows(QModelIndex(), pos, pos);
+    m_rows.push_back(std::move(r));
+    endInsertRows();
+    emit countChanged();
+    return true;
+}
+
+bool ClipListModel::removeById(qint64 clipId) {
+    const int row = rowForId(clipId);
+    if (row < 0) return false;
+    beginRemoveRows(QModelIndex(), row, row);
+    m_rows.removeAt(row);
+    endRemoveRows();
+    emit countChanged();
+    return true;
+}
+
+bool ClipListModel::updateNoteCount(qint64 clipId, int noteCount) {
+    const int row = rowForId(clipId);
+    if (row < 0) return false;
+    if (m_rows[row].noteCount == noteCount) return false;
+    m_rows[row].noteCount = noteCount;
+    const QModelIndex idx = index(row, 0);
+    emit dataChanged(idx, idx, {NoteCountRole});
+    return true;
+}
+
 ClipFilterModel::ClipFilterModel(QObject* parent)
     : QSortFilterProxyModel(parent) {
     setDynamicSortFilter(true);
@@ -125,6 +177,10 @@ void ClipFilterModel::setSourceClipModel(ClipListModel* source) {
         connect(source, &QAbstractItemModel::modelReset, this, &ClipFilterModel::countChanged);
         connect(source, &QAbstractItemModel::rowsInserted, this, &ClipFilterModel::countChanged);
         connect(source, &QAbstractItemModel::rowsRemoved, this, &ClipFilterModel::countChanged);
+        connect(source, &QAbstractItemModel::dataChanged, this, [this]() {
+            invalidateFilter();
+            emit countChanged();
+        });
     }
     invalidateFilter();
     emit countChanged();

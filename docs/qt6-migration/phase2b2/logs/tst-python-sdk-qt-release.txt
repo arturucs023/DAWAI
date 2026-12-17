@@ -1,0 +1,4 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe tests/python/test_shared_session.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\qt-release\Release
+RESULTADO 2B2 python-sdk: 34 ok, 0 fallos
+
+[exit=0 wall=0.22s]

@@ -1,6 +1,7 @@
-// dawai-core: local headless shared-core daemon (Fase 2B.1, C++20, no Qt).
+// dawai-core: local headless shared-core daemon (Fase 2B.1/2B.2, C++20, no Qt).
 #include "core/session/SessionManager.hpp"
 #include "core/session/SessionTypes.hpp"
+#include "core/Commands.hpp"
 #include "ipc/NamedPipeTransport_Win32.hpp"
 #include "ipc/Protocol.hpp"
 #include "ipc/Security.hpp"
@@ -19,11 +20,11 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
-
-// advapi32 (SetNamedSecurityInfoW / ConvertStringSecurityDescriptor)
 
 namespace fs = std::filesystem;
 namespace json = daw::json;
@@ -37,11 +38,11 @@ using daw::core::session::SessionManager;
 
 namespace {
 
-constexpr const char* kVersion = "0.1.0-2b1";
+constexpr const char* kVersion = "0.2.0-2b2";
 
 void printHelp() {
     std::cout <<
-        "dawai-core - daemon local headless de DAWAI (Fase 2B.1)\n"
+        "dawai-core - daemon local headless de DAWAI (Fase 2B.2)\n"
         "Uso:\n"
         "  dawai-core [--pipe NOMBRE] [--token-file RUTA] [--allow-dir RUTA]...\n"
         "             [--idle-timeout SEGUNDOS] [--version] [--help]\n\n"
@@ -77,7 +78,6 @@ bool loadOrCreateToken(const std::string& path, std::string& tokenOut, std::stri
             error = "token-file invalido (longitud)";
             return false;
         }
-        // Best-effort tighten existing token file to the current user.
         std::string aerr;
         if (!daw::ipc::restrictFileToCurrentUser(path, aerr))
             std::cerr << "[dawai-core] aviso: no se pudo restringir ACL de token-file: " << aerr << "\n";
@@ -167,6 +167,43 @@ json::Value sessionInfoJson(const SessionInfo& info) {
     return j;
 }
 
+bool parseTopicsField(const json::Value& msg, std::vector<std::string>& topicsOut, std::string& error) {
+    topicsOut.clear();
+    const json::Value* tv = msg.find("topics");
+    if (!tv) return true;
+    if (!tv->isArray()) { error = "topics debe ser array"; return false; }
+    if (tv->asArray().size() > 32) { error = "demasiados topics (max 32)"; return false; }
+    for (const auto& v : tv->asArray()) {
+        if (!v.isString() || v.asString().empty() || v.asString().size() > 64) {
+            error = "topic invalido";
+            return false;
+        }
+        topicsOut.push_back(v.asString());
+    }
+    return true;
+}
+
+bool topicsMatch(const std::vector<std::string>& eventTopics, const std::vector<std::string>& subs) {
+    if (subs.empty()) return true;
+    for (const auto& s : subs) {
+        if (s == "*") return true;
+        for (const auto& t : eventTopics)
+            if (t == s) return true;
+    }
+    return false;
+}
+
+json::Value topicsJson(const std::vector<std::string>& topics) {
+    json::Value arr = json::Value::array();
+    for (const auto& t : topics) arr.push(json::Value::str(t));
+    return arr;
+}
+
+struct PumpControl {
+    std::atomic<bool> stop{false};
+    std::atomic<bool> done{false};
+};
+
 struct ConnectionState {
     std::shared_ptr<daw::ipc::IConnection> conn;
     bool authenticated = false;
@@ -174,6 +211,9 @@ struct ConnectionState {
     std::shared_ptr<ProjectSession> session;
     ClientIdentity identity;
     bool clientRegistered = false;
+    std::string subscriptionId;
+    std::shared_ptr<PumpControl> pumpControl;
+    std::thread pumpThread;
 };
 
 struct DaemonContext {
@@ -215,7 +255,6 @@ void sendResponse(DaemonContext& ctx, ConnectionState& st, const json::Value& id
     if (idempotentReplay) resp.set("idempotentReplay", json::Value::boolean(true));
     if (ok) resp.set("result", result);
     else resp.set("error", error);
-    // No tokens or credentials are logged; the response is written only to the authenticated connection.
     std::string err;
     st.conn->writeFrame(json::stringify(resp), err);
     if (!err.empty()) ctx.log("fallo escribiendo respuesta: " + err);
@@ -226,10 +265,20 @@ void sendError(DaemonContext& ctx, ConnectionState& st, const json::Value& id, c
     int64_t rev = 0, sv = 0, es = 0;
     if (st.session) {
         rev = st.session->revision();
-        sv = rev;
+        sv = st.session->info().stateVersion;
         es = st.session->eventSeq();
     }
     sendResponse(ctx, st, id, false, json::Value::null(), errorObj(code, message, field), rev, sv, es);
+}
+
+void stopPump(ConnectionState& st, bool closeConnection) {
+    if (st.pumpControl) st.pumpControl->stop.store(true, std::memory_order_release);
+    if (st.pumpThread.joinable()) {
+        if (closeConnection && st.conn) st.conn->close();
+        st.pumpThread.join();
+    }
+    st.pumpControl.reset();
+    st.subscriptionId.clear();
 }
 
 void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection> conn) {
@@ -239,13 +288,32 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
     int parseErrors = 0;
 
     auto cleanup = [&]() {
-        if (st.clientRegistered && st.session) st.session->removeClient();
+        stopPump(st, true);
+        if (st.clientRegistered && st.session) {
+            const std::string sid = st.identity.sessionId;
+            const std::string cid = st.identity.clientId;
+            st.session->removeClient();
+            ctx.manager.releaseClientConnection(sid, cid);
+        }
         st.clientRegistered = false;
         st.session.reset();
         if (st.conn) st.conn->close();
     };
 
     while (!ctx.stopRequested.load(std::memory_order_acquire)) {
+        // Un suscriptor push escribe eventos desde el pump en este mismo handle
+        // sincrono; si el hilo handler quedara bloqueado en ReadFile, WriteFile
+        // se serializaria con el y los eventos no saldrian hasta cerrar. Con
+        // suscripcion activa se sondea (PeekNamedPipe) y solo se lee cuando hay
+        // una peticion entrante; el pump nunca bloquea al hilo de control.
+        const bool pumpActive = st.pumpThread.joinable() && st.pumpControl &&
+                                !st.pumpControl->done.load(std::memory_order_acquire);
+        if (pumpActive && st.conn) {
+            if (!st.conn->waitReadable(100)) {
+                if (!st.conn->isOpen()) break;
+                continue;
+            }
+        }
         std::string frame, rerr;
         if (!st.conn->readFrame(frame, rerr)) break;
         json::Value msg;
@@ -290,8 +358,12 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendError(ctx, st, id, "AUTH_FAILED", "token de daemon requerido");
                 break;
             }
+            std::string clientName;
+            if (!getStringField(msg, "clientName", clientName, false, 128, ferr)) {
+                sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", ferr, "clientName");
+                break;
+            }
             if (!daw::ipc::constantTimeEquals(token, ctx.daemonToken)) {
-                // Do not reveal whether the pipe exists or details.
                 sendError(ctx, st, id, "AUTH_FAILED", "autenticacion fallida");
                 break;
             }
@@ -305,10 +377,17 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             result.set("protocol", json::Value::integer(daw::ipc::kProtocolVersion));
             result.set("daemonVersion", json::Value::str(kVersion));
             result.set("clientId", json::Value::str(st.connectionId));
+            result.set("connectionId", json::Value::str(st.connectionId));
             result.set("maxFrameBytes", json::Value::integer(daw::ipc::kMaxFrameBytes));
             json::Value caps = json::Value::array();
             caps.push(json::Value::str("sessions.v1"));
             caps.push(json::Value::str("events.poll.v1"));
+            caps.push(json::Value::str("changesets.v1"));
+            caps.push(json::Value::str("subscriptions.v1"));
+            caps.push(json::Value::str("snapshot.v1"));
+            caps.push(json::Value::str("resume.v1"));
+            caps.push(json::Value::str("session.list.v1"));
+            caps.push(json::Value::str("telemetry.v1"));
             result.set("capabilities", std::move(caps));
             sendResponse(ctx, st, id, true, result, json::Value::null());
             continue;
@@ -342,7 +421,10 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 continue;
             }
             ClientIdentity ident;
-            if (!ctx.manager.attachSession(cr.sessionId, cr.sessionToken, "owner", ident, sel)) {
+            std::string resumeToken;
+            bool resumed = false;
+            if (!ctx.manager.attachSession(cr.sessionId, cr.sessionToken, "owner", ident, sel,
+                                           std::string(), &resumeToken, &resumed)) {
                 std::string ignore;
                 ctx.manager.closeSession(cr.sessionId, ignore);
                 sendError(ctx, st, id, "SESSION_ERROR", sel);
@@ -356,9 +438,14 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             st.session = session;
             st.identity = ident;
             st.clientRegistered = true;
+            session->appendSessionEvent("session", "session", ident.actor, ident.clientId, "",
+                                        [] { json::Value d = json::Value::object(); d.set("action", json::Value::str("create")); return d; }());
             json::Value result = json::Value::object();
             result.set("sessionId", json::Value::str(cr.sessionId));
             result.set("sessionToken", json::Value::str(cr.sessionToken));
+            result.set("resumeToken", json::Value::str(resumeToken));
+            result.set("resumed", json::Value::boolean(false));
+            result.set("connectionId", json::Value::str(st.connectionId));
             result.set("clientId", json::Value::str(ident.clientId));
             result.set("actor", json::Value::str(ident.actor));
             result.set("profile", json::Value::str(ident.profile));
@@ -366,7 +453,7 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             result.set("revision", json::Value::integer(session->revision()));
             result.set("eventSeq", json::Value::integer(session->eventSeq()));
             sendResponse(ctx, st, id, true, result, json::Value::null(), session->revision(),
-                         session->revision(), session->eventSeq());
+                         session->info().stateVersion, session->eventSeq());
             ctx.log("sesion creada " + cr.sessionId + " (perfil owner)");
             continue;
         }
@@ -374,21 +461,28 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
         if (type == "session.attach") {
             if (st.session) { sendError(ctx, st, id, "INVALID_OPERATION", "la conexion ya tiene una sesion"); continue; }
             std::string unknown;
-            if (!checkAllowedFields(msg, {"type", "id", "protocol", "sessionId", "sessionToken", "label"}, unknown)) {
+            if (!checkAllowedFields(msg, {"type", "id", "protocol", "sessionId", "sessionToken", "label", "resumeToken"}, unknown)) {
                 sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
                 continue;
             }
-            std::string sid, stoken, label, ferr;
+            std::string sid, stoken, label, resumeIn, ferr;
             if (!getStringField(msg, "sessionId", sid, true, 128, ferr) ||
                 !getStringField(msg, "sessionToken", stoken, true, 256, ferr) ||
-                !getStringField(msg, "label", label, false, 128, ferr)) {
+                !getStringField(msg, "label", label, false, 128, ferr) ||
+                !getStringField(msg, "resumeToken", resumeIn, false, 256, ferr)) {
                 sendError(ctx, st, id, "VALIDATION_INVALID_TYPE", ferr);
                 continue;
             }
             ClientIdentity ident;
             std::string sel;
-            if (!ctx.manager.attachSession(sid, stoken, label, ident, sel)) {
-                sendError(ctx, st, id, "AUTH_FAILED", sel);
+            std::string resumeOut;
+            bool resumed = false;
+            if (!ctx.manager.attachSession(sid, stoken, label, ident, sel, resumeIn, &resumeOut, &resumed)) {
+                const std::string code = (sel.find("no encontrada") != std::string::npos) ? "SESSION_NOT_FOUND"
+                                         : (sel.find("cerrada") != std::string::npos) ? "SESSION_CLOSED"
+                                         : (sel.find("reanudacion") != std::string::npos) ? "AUTH_FAILED"
+                                         : "AUTH_FAILED";
+                sendError(ctx, st, id, code, sel);
                 continue;
             }
             auto session = ctx.manager.findSession(sid);
@@ -399,23 +493,71 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             st.session = session;
             st.identity = ident;
             st.clientRegistered = true;
+            session->appendSessionEvent("session", "session", ident.actor, ident.clientId, "",
+                                        [] { json::Value d = json::Value::object(); d.set("action", json::Value::str("attach")); return d; }());
             json::Value result = json::Value::object();
             result.set("sessionId", json::Value::str(sid));
+            result.set("connectionId", json::Value::str(st.connectionId));
             result.set("clientId", json::Value::str(ident.clientId));
             result.set("actor", json::Value::str(ident.actor));
             result.set("profile", json::Value::str(ident.profile));
             result.set("permissions", permissionsJson(ident.permissions));
+            result.set("resumeToken", json::Value::str(resumeOut));
+            result.set("resumed", json::Value::boolean(resumed));
             result.set("revision", json::Value::integer(session->revision()));
             result.set("eventSeq", json::Value::integer(session->eventSeq()));
             sendResponse(ctx, st, id, true, result, json::Value::null(), session->revision(),
-                         session->revision(), session->eventSeq());
+                         session->info().stateVersion, session->eventSeq());
+            continue;
+        }
+
+        // session.list puede usarse sin sesion adjunta con tokens autorizados.
+        if (type == "session.list") {
+            std::string unknown;
+            if (!checkAllowedFields(msg, {"type", "id", "protocol", "tokens"}, unknown)) {
+                sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
+                continue;
+            }
+            std::vector<std::string> tokens;
+            if (const json::Value* tv2 = msg.find("tokens")) {
+                if (!tv2->isArray()) { sendError(ctx, st, id, "VALIDATION_INVALID_TYPE", "tokens debe ser array", "tokens"); continue; }
+                if (tv2->asArray().size() > 64) { sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", "demasiados tokens (max 64)", "tokens"); continue; }
+                bool tokensOk = true;
+                for (const auto& tok : tv2->asArray()) {
+                    if (!tok.isString() || tok.asString().size() > 256) {
+                        sendError(ctx, st, id, "VALIDATION_INVALID_TYPE", "token invalido", "tokens");
+                        tokensOk = false;
+                        break;
+                    }
+                    tokens.push_back(tok.asString());
+                }
+                if (!tokensOk) continue;
+            }
+            auto sessions = ctx.manager.listAuthorizedSessions(tokens);
+            json::Value arr = json::Value::array();
+            std::set<std::string> seen;
+            auto addSessionJson = [&](const SessionInfo& info, const std::string& profile, const std::string& label) {
+                if (!seen.insert(info.id).second) return;
+                json::Value j = sessionInfoJson(info);
+                j.set("profile", json::Value::str(profile));
+                j.set("label", json::Value::str(label));
+                arr.push(std::move(j));
+            };
+            for (const auto& s : sessions) addSessionJson(s.info, s.profile, s.label);
+            if (st.session && seen.insert(st.identity.sessionId).second) {
+                addSessionJson(st.session->info(), st.identity.profile, st.identity.label);
+            }
+            int64_t rev = st.session ? st.session->revision() : 0;
+            int64_t sv = st.session ? st.session->info().stateVersion : 0;
+            int64_t es = st.session ? st.session->eventSeq() : 0;
+            sendResponse(ctx, st, id, true, arr, json::Value::null(), rev, sv, es);
             continue;
         }
 
         // ---- Everything below requires an attached session ----
         if (!st.session) {
             if (type == "daemon.info" || type == "daemon.shutdown") {
-                // allowed with transport auth only
+                // allowed with transport auth only (shutdown authorization checked below)
             } else {
                 sendError(ctx, st, id, "INVALID_OPERATION", "conexion sin sesion adjunta; usa session.create o session.attach");
                 continue;
@@ -427,7 +569,6 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             std::string unknown;
             if (!checkAllowedFields(msg, {"type", "id", "protocol", "sessionId", "command", "params",
                                           "expectedRevision", "opId", "simulate"}, unknown)) {
-                // permissions/actor/confirm etc. are rejected: clients cannot self-grant.
                 sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido en request: " + unknown, unknown);
                 continue;
             }
@@ -498,6 +639,69 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             continue;
         }
 
+        if (type == "session.detach") {
+            std::string unknown;
+            if (!checkAllowedFields(msg, {"type", "id", "protocol"}, unknown)) {
+                sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
+                continue;
+            }
+            const std::string sid = st.identity.sessionId;
+            const int64_t rev = st.session->revision();
+            const int64_t sv = st.session->info().stateVersion;
+            const int64_t es = st.session->eventSeq();
+            const std::string detachSid = st.identity.sessionId;
+            const std::string detachCid = st.identity.clientId;
+            stopPump(st, false);
+            st.session->appendSessionEvent("session", "session", st.identity.actor, st.identity.clientId, "",
+                                           [] { json::Value d = json::Value::object(); d.set("action", json::Value::str("detach")); return d; }());
+            if (st.clientRegistered) {
+                st.session->removeClient();
+                ctx.manager.releaseClientConnection(detachSid, detachCid);
+            }
+            st.clientRegistered = false;
+            st.session.reset();
+            json::Value result = json::Value::object();
+            result.set("detached", json::Value::str(sid));
+            sendResponse(ctx, st, id, true, result, json::Value::null(), rev, sv, es);
+            continue;
+        }
+
+        if (type == "telemetry.get") {
+            std::string unknown;
+            if (!checkAllowedFields(msg, {"type", "id", "protocol"}, unknown)) {
+                sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
+                continue;
+            }
+            json::Value tel = st.session->telemetryJson();
+            sendResponse(ctx, st, id, true, tel, json::Value::null(), st.session->revision(),
+                         st.session->info().stateVersion, st.session->eventSeq());
+            continue;
+        }
+
+        if (type == "session.snapshot") {
+            std::string unknown;
+            if (!checkAllowedFields(msg, {"type", "id", "protocol", "trackOffset", "trackLimit"}, unknown)) {
+                sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
+                continue;
+            }
+            int64_t offset = 0, limit = 0;
+            std::string ferr;
+            if (!getIntField(msg, "trackOffset", offset, false, ferr) ||
+                !getIntField(msg, "trackLimit", limit, false, ferr) || offset < 0 || limit < 0) {
+                sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", "trackOffset/trackLimit invalidos", "trackOffset");
+                continue;
+            }
+            auto snap = st.session->submitSnapshot(offset, limit);
+            if (snap.ok) {
+                sendResponse(ctx, st, id, true, snap.result, json::Value::null(), snap.revision,
+                             snap.stateVersion, snap.eventSeq);
+            } else {
+                sendResponse(ctx, st, id, false, json::Value::null(), errorObj(snap.error), snap.revision,
+                             snap.stateVersion, snap.eventSeq);
+            }
+            continue;
+        }
+
         if (type == "session.issue_token") {
             if (!st.identity.canManageSession) {
                 sendError(ctx, st, id, "PERMISSION_DENIED", "solo el owner puede emitir tokens");
@@ -519,11 +723,17 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", sel, "profile");
                 continue;
             }
+            {
+                json::Value d = json::Value::object();
+                d.set("action", json::Value::str("issue_token"));
+                d.set("profile", json::Value::str(profile));
+                st.session->appendSessionEvent("permission", "permissions", st.identity.actor, st.identity.clientId, "", d);
+            }
             json::Value result = json::Value::object();
             result.set("token", json::Value::str(token));
             result.set("profile", json::Value::str(profile));
             sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
-                         st.session->revision(), st.session->eventSeq());
+                         st.session->info().stateVersion, st.session->eventSeq());
             continue;
         }
 
@@ -552,11 +762,17 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", sel, "path");
                 continue;
             }
+            {
+                json::Value d = json::Value::object();
+                d.set("action", json::Value::str("grant_path"));
+                d.set("grantId", json::Value::str(grantId));
+                st.session->appendSessionEvent("permission", "permissions", st.identity.actor, st.identity.clientId, "", d);
+            }
             json::Value result = json::Value::object();
             result.set("grantId", json::Value::str(grantId));
             result.set("path", json::Value::str(canon));
             sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
-                         st.session->revision(), st.session->eventSeq());
+                         st.session->info().stateVersion, st.session->eventSeq());
             continue;
         }
 
@@ -580,10 +796,16 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendError(ctx, st, id, "NOT_FOUND", sel, "grantId");
                 continue;
             }
+            {
+                json::Value d = json::Value::object();
+                d.set("action", json::Value::str("revoke_path"));
+                d.set("grantId", json::Value::str(grantId));
+                st.session->appendSessionEvent("permission", "permissions", st.identity.actor, st.identity.clientId, "", d);
+            }
             json::Value result = json::Value::object();
             result.set("revoked", json::Value::str(grantId));
             sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
-                         st.session->revision(), st.session->eventSeq());
+                         st.session->info().stateVersion, st.session->eventSeq());
             continue;
         }
 
@@ -602,7 +824,7 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 arr.push(std::move(gj));
             }
             sendResponse(ctx, st, id, true, arr, json::Value::null(), st.session->revision(),
-                         st.session->revision(), st.session->eventSeq());
+                         st.session->info().stateVersion, st.session->eventSeq());
             continue;
         }
 
@@ -619,7 +841,8 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", "sinceSeq/limit invalidos");
                 continue;
             }
-            auto events = st.session->pollEvents(since, static_cast<size_t>(limit));
+            bool gap = st.session->hasEventGapSince(since);
+            auto events = gap ? std::vector<EventRecord>{} : st.session->pollEvents(since, static_cast<size_t>(limit));
             json::Value arr = json::Value::array();
             int64_t nextSeq = since;
             for (const auto& e : events) {
@@ -630,8 +853,131 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
             result.set("events", std::move(arr));
             result.set("nextSeq", json::Value::integer(nextSeq));
             result.set("lastSeq", json::Value::integer(st.session->eventSeq()));
+            result.set("firstAvailableSeq", json::Value::integer(st.session->firstAvailableEventSeq()));
+            result.set("resyncRequired", json::Value::boolean(gap));
             sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
-                         st.session->revision(), st.session->eventSeq());
+                         st.session->info().stateVersion, st.session->eventSeq());
+            continue;
+        }
+
+        if (type == "events.subscribe") {
+            std::string unknown;
+            if (!checkAllowedFields(msg, {"type", "id", "protocol", "sinceSeq", "topics"}, unknown)) {
+                sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
+                continue;
+            }
+            int64_t since = 0;
+            std::string ferr;
+            if (!getIntField(msg, "sinceSeq", since, false, ferr) || since < 0) {
+                sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", "sinceSeq invalido", "sinceSeq");
+                continue;
+            }
+            std::vector<std::string> topics;
+            if (!parseTopicsField(msg, topics, ferr)) {
+                sendError(ctx, st, id, "VALIDATION_OUT_OF_RANGE", ferr, "topics");
+                continue;
+            }
+            // Reap a finished previous pump.
+            if (st.pumpThread.joinable()) {
+                if (st.pumpControl && st.pumpControl->done.load(std::memory_order_acquire)) {
+                    st.pumpThread.join();
+                    st.pumpControl.reset();
+                    st.subscriptionId.clear();
+                } else {
+                    sendError(ctx, st, id, "INVALID_OPERATION", "la conexion ya tiene una suscripcion activa");
+                    continue;
+                }
+            }
+            const bool gap = st.session->hasEventGapSince(since);
+            json::Value result = json::Value::object();
+            result.set("resyncRequired", json::Value::boolean(gap));
+            result.set("firstAvailableSeq", json::Value::integer(st.session->firstAvailableEventSeq()));
+            result.set("eventSeq", json::Value::integer(st.session->eventSeq()));
+            result.set("revision", json::Value::integer(st.session->revision()));
+            result.set("topics", topicsJson(topics));
+            if (gap) {
+                result.set("subscriptionId", json::Value::str(""));
+                result.set("reason", json::Value::str("EVENTS_EVICTED"));
+                sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
+                             st.session->info().stateVersion, st.session->eventSeq());
+                continue;
+            }
+            const std::string subId = "sub_" + daw::ipc::generateSecureToken(6);
+            result.set("subscriptionId", json::Value::str(subId));
+            sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
+                         st.session->info().stateVersion, st.session->eventSeq());
+            auto control = std::make_shared<PumpControl>();
+            st.pumpControl = control;
+            st.subscriptionId = subId;
+            auto session = st.session;
+            auto connPtr = st.conn;
+            st.pumpThread = std::thread([&ctx, connPtr, session, subId, control, topics, since]() {
+                int64_t cursor = since;
+                while (!control->stop.load(std::memory_order_acquire) &&
+                       !ctx.stopRequested.load(std::memory_order_acquire)) {
+                    if (session->isClosing()) {
+                        json::Value m = json::Value::object();
+                        m.set("type", json::Value::str("event.session_closed"));
+                        m.set("subscriptionId", json::Value::str(subId));
+                        m.set("sessionId", json::Value::str(session->id()));
+                        std::string werr;
+                        connPtr->writeFrame(json::stringify(m), werr);
+                        break;
+                    }
+                    bool gap = false;
+                    auto evs = session->waitEvents(cursor, 200, 100, gap);
+                    if (gap) {
+                        json::Value m = json::Value::object();
+                        m.set("type", json::Value::str("event.gap"));
+                        m.set("subscriptionId", json::Value::str(subId));
+                        m.set("sessionId", json::Value::str(session->id()));
+                        m.set("code", json::Value::str("RESYNC_REQUIRED"));
+                        m.set("firstAvailableSeq", json::Value::integer(session->firstAvailableEventSeq()));
+                        m.set("eventSeq", json::Value::integer(session->eventSeq()));
+                        m.set("revision", json::Value::integer(session->revision()));
+                        std::string werr;
+                        if (!connPtr->writeFrame(json::stringify(m), werr))
+                            ctx.log("suscripcion " + subId + " fallo enviando gap: " + werr);
+                        break;
+                    }
+                    if (evs.empty()) continue;
+                    bool writeFailed = false;
+                    for (const auto& e : evs) {
+                        if (e.seq <= cursor) continue;
+                        cursor = e.seq;
+                        if (!topicsMatch(e.topics, topics)) continue;
+                        json::Value m = json::Value::object();
+                        m.set("type", json::Value::str("event"));
+                        m.set("subscriptionId", json::Value::str(subId));
+                        m.set("sessionId", json::Value::str(session->id()));
+                        m.set("event", daw::core::session::eventToJson(e));
+                        std::string werr;
+                        if (!connPtr->writeFrame(json::stringify(m), werr)) {
+                            writeFailed = true;
+                            control->stop.store(true, std::memory_order_release);
+                            connPtr->close();
+                            break;
+                        }
+                    }
+                    if (writeFailed) break;
+                }
+                control->done.store(true, std::memory_order_release);
+            });
+            continue;
+        }
+
+        if (type == "events.unsubscribe") {
+            std::string unknown;
+            if (!checkAllowedFields(msg, {"type", "id", "protocol"}, unknown)) {
+                sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
+                continue;
+            }
+            const bool had = st.pumpThread.joinable();
+            stopPump(st, false);
+            json::Value result = json::Value::object();
+            result.set("unsubscribed", json::Value::boolean(had));
+            sendResponse(ctx, st, id, true, result, json::Value::null(), st.session->revision(),
+                         st.session->info().stateVersion, st.session->eventSeq());
             continue;
         }
 
@@ -645,21 +991,29 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
                 continue;
             }
+            stopPump(st, false);
             const std::string sid = st.identity.sessionId;
+            const std::string closeCid = st.identity.clientId;
             const int64_t rev = st.session->revision();
+            const int64_t sv = st.session->info().stateVersion;
             const int64_t es = st.session->eventSeq();
-            if (st.clientRegistered && st.session) st.session->removeClient();
+            st.session->appendSessionEvent("session", "session", st.identity.actor, st.identity.clientId, "",
+                                           [] { json::Value d = json::Value::object(); d.set("action", json::Value::str("close")); return d; }());
+            if (st.clientRegistered && st.session) {
+                st.session->removeClient();
+                ctx.manager.releaseClientConnection(sid, closeCid);
+            }
             st.clientRegistered = false;
             std::string sel;
             const bool closed = ctx.manager.closeSession(sid, sel);
             st.session.reset();
             if (!closed) {
-                sendError(ctx, st, id, "SESSION_NOT_FOUND", sel);
+                sendResponse(ctx, st, id, false, json::Value::null(), errorObj("SESSION_NOT_FOUND", sel), rev, sv, es);
                 continue;
             }
             json::Value result = json::Value::object();
             result.set("closed", json::Value::str(sid));
-            sendResponse(ctx, st, id, true, result, json::Value::null(), rev, rev, es);
+            sendResponse(ctx, st, id, true, result, json::Value::null(), rev, sv, es);
             ctx.log("sesion cerrada " + sid);
             continue;
         }
@@ -686,10 +1040,18 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendError(ctx, st, id, "VALIDATION_UNKNOWN_FIELD", "campo no permitido: " + unknown, unknown);
                 continue;
             }
+            std::string code, message;
+            const bool owner = st.session && st.identity.canManageSession;
+            const std::string sid = st.session ? st.identity.sessionId : std::string();
+            const std::string cid = st.session ? st.identity.clientId : std::string();
+            if (!ctx.manager.canShutdown(sid, cid, owner, code, message)) {
+                sendError(ctx, st, id, code, message);
+                continue;
+            }
             json::Value result = json::Value::object();
             result.set("shuttingDown", json::Value::boolean(true));
             sendResponse(ctx, st, id, true, result, json::Value::null());
-            ctx.log("apagado solicitado por cliente autenticado");
+            ctx.log("apagado solicitado por cliente " + (owner ? ("owner de " + sid) : std::string("autenticado sin sesiones")));
             ctx.requestStop();
             break;
         }
@@ -719,7 +1081,7 @@ int main(int argc, char** argv) {
             if (idleTimeoutSeconds < 0) { std::cerr << "idle-timeout invalido\n"; return 2; }
             continue;
         }
-        if (a == "--audio") { /* reserved: per-session audio=true is explicit */ continue; }
+        if (a == "--audio") { continue; }
         if (a == "--no-audio") { continue; }
         std::cerr << "opcion no reconocida: " << a << "\n";
         printHelp();

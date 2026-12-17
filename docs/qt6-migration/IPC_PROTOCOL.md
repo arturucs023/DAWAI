@@ -1,8 +1,9 @@
-# IPC_PROTOCOL - Protocolo v1 del daemon compartido (Fase 2B.1)
+# IPC_PROTOCOL - Protocolo v1 del daemon compartido (Fase 2B.1 + extensiones 2B.2)
 
-- **Estado:** protocolo v1 implementado y probado en 2B.1; evolutivo para 2B.2.
-- **Implementacion:** `src/ipc/Protocol.{hpp,cpp}`, `src/ipc/NamedPipeTransport_Win32.{hpp,cpp}`, `src/daemon/main.cpp`, `src/client/CoreClient.{hpp,cpp}`.
+- **Estado:** protocolo **v1** (sin cambiar `kProtocolVersion=1`) con extensiones compatibles 2B.2 negociadas por `capabilities`; implementado y probado en 2B.1/2B.2.
+- **Implementacion:** `src/ipc/Protocol.{hpp,cpp}`, `src/ipc/NamedPipeTransport_Win32.{hpp,cpp}`, `src/daemon/main.cpp`, `src/client/CoreClient.{hpp,cpp}`, `src/client/SessionEventStream.{hpp,cpp}`, `src/core/session/*`.
 - **Transporte:** Windows named pipes locales. No hay TCP, HTTP, WebSocket ni puertos de red. La interfaz `ITransportServer`/`IConnection` permite anadir Unix domain sockets en el futuro sin cambiar protocolo/sesiones.
+- **Compatibilidad v1:** un cliente 2B.1 que ignora las nuevas capabilities sigue funcionando (mismos tipos base, `hello` con `protocol:1`, mismas respuestas); las nuevas capacidades son aditivas y se anuncian en `hello.result.capabilities`. Un daemon sin `snapshot.v1`/`subscriptions.v1`/`changesets.v1` provoca `PROTOCOL_VERSION_UNSUPPORTED` en el cliente 2B.2 (estado UI `Version incompatible`).
 
 ---
 
@@ -10,7 +11,7 @@
 
 - **Named pipe:** `\\.\pipe\<nombre>` (por defecto `dawai-core`; configurable con `--pipe`). El servidor crea la primera instancia con `FILE_FLAG_FIRST_PIPE_INSTANCE`, modo byte (`PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT`) y `PIPE_REJECT_REMOTE_CLIENTS`.
 - **ACL:** DACL `D:P(A;;GA;;;<SID usuario actual>)(A;;GA;;;SYSTEM)`; solo el usuario actual y SYSTEM pueden abrir el pipe. No se aceptan conexiones remotas.
-- **Limites de transporte:** maximo 32 conexiones simultaneas (las extra se rechazan); buffers de pipe 64 KiB; una conexion sirve peticiones secuencialmente (peticion -> respuesta); clientes lentos solo bloquean su propio hilo de conexion, nunca el hilo de control.
+- **Limites de transporte:** maximo 32 conexiones simultaneas (las extra se rechazan); buffers de pipe 64 KiB; una conexion sirve peticiones secuencialmente (peticion -> respuesta); clientes lentos solo bloquean su propio hilo de conexion, nunca el hilo de control. En 2B.2 una conexion con suscripcion push activa sondea con `PeekNamedPipe` (`IConnection::waitReadable`) en lugar de quedar bloqueada en `ReadFile`, para que el hilo pump pueda escribir eventos en el mismo handle sincrono sin serializarse con la lectura; `writeFrame` no usa `FlushFileBuffers` (evita bloquear al escritor hasta que el peer lea) y `close()` no llama `DisconnectNamedPipe` (permite drenar respuestas finales ya escritas).
 - **Framing:** cada mensaje es `uint32_t little-endian length` + `length` bytes de payload JSON UTF-8. `length` no puede ser 0 ni superar **8 MiB** (`kMaxFrameBytes = 8*1024*1024`). El servidor rechaza longitudes invalidas y cierra la conexion (no se asigna memoria por encima del limite).
 - **Validacion estricta:** antes de parsear JSON se valida UTF-8 estricto (rechaza NUL, secuencias sobrelargas, truncadas, sustitutos y puntos de codigo > U+10FFFF). El parser JSON tiene profundidad maxima 200 y rechaza JSON invalido. Los errores de parseo responden con `PROTOCOL_ERROR` y cierran la conexion tras 8 errores de parseo.
 - **IDs:** cada mensaje cliente incluye `id` entero; la respuesta lleva el mismo `id`. Un `id` ausente/no entero recibe `PROTOCOL_ERROR`.
@@ -40,9 +41,10 @@ Respuesta:
 {
   "type":"response","id":1,"ok":true,
   "result":{
-    "protocol":1,"daemonVersion":"0.1.0-2b1",
-    "clientId":"conn_<hex>","maxFrameBytes":8388608,
-    "capabilities":["sessions.v1","events.poll.v1"]
+    "protocol":1,"daemonVersion":"0.2.0-2b2",
+    "connectionId":"conn_<hex>","clientId":"conn_<hex>","maxFrameBytes":8388608,
+    "capabilities":["sessions.v1","events.poll.v1","changesets.v1","subscriptions.v1",
+                     "snapshot.v1","resume.v1","session.list.v1","telemetry.v1"]
   },
   "revision":0,"stateVersion":0,"eventSeq":0
 }
@@ -88,9 +90,9 @@ En todos los mensajes, `type` e `id` son obligatorios. Cada tipo tiene una lista
 {"type":"session.attach","id":3,"sessionId":"ses_...","sessionToken":"<token>","label":"client-b"}
 ```
 
-- `sessionId`, `sessionToken` obligatorios; `label` <=128 opcional.
-- Token invalido/sesion inexistente -> `AUTH_FAILED`. Si la sesion esta cerrada -> `AUTH_FAILED`/`SESSION_CLOSED`.
-- Respuesta: `sessionId`, `clientId` (nuevo por conexion), `actor` (`client:<clientId>`), `profile`, `permissions`, `revision`, `eventSeq`. Una conexion solo puede adjuntar una sesion; otra -> `INVALID_OPERATION`.
+- `sessionId`, `sessionToken` obligatorios; `label` <=128 opcional; `resumeToken` opcional (2B.2, ver 8.1).
+- Token invalido/sesion inexistente -> `AUTH_FAILED`. Si la sesion esta cerrada -> `SESSION_CLOSED`. `resumeToken` invalido o de otra credencial -> `AUTH_FAILED`.
+- Respuesta: `sessionId`, `connectionId` (conexion fisica), `clientId` (identidad logica `cli_...`, reanudable con `resumeToken`), `actor` (`client:<clientId>`), `profile`, `permissions`, `resumeToken`, `resumed`, `revision`, `eventSeq`. Una conexion solo puede adjuntar una sesion; otra -> `INVALID_OPERATION`.
 
 #### `session.info` (requiere sesion adjunta)
 
@@ -187,7 +189,7 @@ Respuesta de exito:
 ],"nextSeq":1,"lastSeq":12}
 ```
 
-El journal es un anillo de 4096 eventos en memoria por sesion. Si un cliente pide un `sinceSeq` anterior al evento mas antiguo disponible no hay resync automatico en 2B.1 (`events.poll` devuelve los eventos disponibles); el resync/ChangeSets llegan en 2B.2. Los eventos de replay idempotente llevan `idempotentReplay:true`.
+El journal es un anillo de 4096 eventos en memoria por sesion. Desde 2B.2, si un cliente pide un `sinceSeq` anterior al evento mas antiguo disponible (`hasGapSince`) `events.poll` devuelve `resyncRequired:true` y `events:[]` (nunca historia incompleta como completa); `events.subscribe` con `sinceSeq` eviccionado responde `resyncRequired:true, reason:"EVENTS_EVICTED"` sin crear suscripcion, y una suscripcion activa recibe `event.gap`. El detalle de suscripciones, ChangeSets, snapshot y resume esta en la seccion 8. Los eventos de replay idempotente llevan `idempotentReplay:true`.
 
 ---
 
@@ -281,5 +283,47 @@ Los mensajes de error nunca incluyen tokens ni credenciales.
 
 - Version actual: **1**. El campo `protocol` permite rechazar versiones futuras con `PROTOCOL_VERSION_UNSUPPORTED`; el daemon y `CoreClient` comparten `kProtocolVersion = 1`.
 - Formato de proyecto: **sin cambios en 2B.1**, sigue siendo v7; no se introduce v8.
-- 2B.2 anadira eventos incrementales/ChangeSets con suscripcion, resync y `CommandTransport` Qt/Ipc; se mantendra compatibilidad con el sobre v1 actual o se versionara explicitamente.
+- **2B.2 (implementado):** las extensiones 2B.2 son aditivas sobre protocolo v1 y se anuncian por `capabilities`: `changesets.v1`, `subscriptions.v1`, `snapshot.v1`, `resume.v1`, `session.list.v1`, `telemetry.v1`. Incluyen `resumeToken`/`resumed` en `session.create/attach`, `session.list`, `session.detach`, `session.snapshot` paginado, `telemetry.get`, `events.poll` con `resyncRequired`, `events.subscribe/unsubscribe` con pump push, eventos `changeset`, reglas de `daemon.shutdown`, y campos `revision/stateVersion/eventSeq/idempotentReplay` en respuestas. Los clientes 2B.1 que no usan estas extensiones siguen siendo compatibles con el sobre v1.
+
+---
+
+## 8. Extensiones 2B.2 sobre protocolo v1
+
+### 8.1 Identidad logica y resume
+
+- `session.create` y `session.attach` devuelven `connectionId` (id de conexion fisica), `clientId` (id logico `cli_...`), `actor` (`client:<clientId>`), `profile`, `permissions`, `resumeToken`, `resumed` y `revision`/`eventSeq`.
+- `session.attach` acepta opcionalmente `resumeToken`. El servidor solo lo acepta si pertenece a la misma sesion, fue emitido para el **mismo token de sesion** y mismo perfil; entonces reutiliza `clientId`/`actor`/`profile` y responde `resumed:true`. Token invalido o de otra credencial -> `AUTH_FAILED`. El cliente no puede enviar `clientId`/`actor`/`permissions`/`confirm` (campos no permitidos -> `VALIDATION_UNKNOWN_FIELD`).
+- Varias conexiones (RPC + stream de eventos) pueden reanudar el mismo cliente logico con el mismo `resumeToken`; `SessionManager` cuenta conexiones por `clientId` para la autorizacion de apagado.
+- `resumeToken` y tokens de sesion viven en memoria del daemon: no sobreviven a un reinicio del daemon.
+
+### 8.2 `session.list`, `session.detach`, `session.snapshot`, `telemetry.get`
+
+- `session.list`: `{"type":"session.list","id":N,"tokens":["<sessionToken>",...]}` (max 64; puede usarse sin sesion adjunta). Devuelve solo `SessionInfo` + `profile`/`label` de sesiones cuyos tokens coincidan con los enviados, mas la sesion propia adjunta si existe. El token de daemon sin tokens de sesion no lista nada. Las respuestas no incluyen tokens.
+- `session.detach`: desadjunta la conexion de la sesion (no la cierra), desregistra la conexion logica y conserva la sesion.
+- `session.snapshot`: `{"since..."}` no; campos `trackOffset` (>=0) y `trackLimit` (0 = todas las restantes). Ejecuta en el hilo de control; devuelve `{sessionId, revision, stateVersion, eventSeq, trackOffset, trackLimit, trackCount, complete, nextTrackOffset, project}`; si la pagina excede ~6 MiB reduce `trackLimit`; si una sola pista excede el limite -> `FRAME_TOO_LARGE`. El cliente debe comprobar que `revision`/`eventSeq` no cambian entre paginas y reintentar (resync) si cambian.
+- `telemetry.get`: sin parametros; devuelve `{sessionId, revision, stateVersion, eventSeq, tempoBpm, sampleRate, dirty, clientCount, jobsActive, audioReady, playing, positionTick, positionSamples, outputPeak, engineSampleRate, channels, deviceName, audioError}`. No genera eventos ni muta el proyecto.
+
+### 8.3 Eventos, ChangeSet y suscripciones
+
+- El sobre de cada evento (`eventToJson`) incluye `seq`, `revision`, `previousRevision`, `type` (`changeset`|`command`|`session`|`permission`), `command`, `actor`, `clientId`, `opId?`, `ok`, `errorCode?`, `idempotentReplay?`, `stateVersion`, `timestampMs`, `topics`, `topic` y `details?`. Los `changeset` incluyen `changeSet` con `sessionId`, `eventSeq`, `timestampMs`, `previousRevision`, `revision`, `actor`, `clientId`, `opId?`, `command`, `batch`, `batchItems?`, `batchStart?`, `batchEnd?`, `batchIndex?`, `requiresRefresh`, `notesTruncated?`, `affectedClipIds?`, `topics`, `changes[]`.
+- Cada cambio: `{topic, entity, kind ("created"|"updated"|"deleted"|"reset"), id?, trackId?, clipId?, effectId?, clipKind?, fields?[], data?}`. Se derivan del estado autoritativo del proyecto (`diffProjects`), no de los parametros del comando.
+- `system.batch` produce un unico ChangeSet/revision con `batch:true`, `batchStart:true`, `batchEnd:true`, `batchItems:N`. `simulate`, fallo y replay idempotente no producen ChangeSet (solo evento `command`).
+- `events.poll` (`sinceSeq`, `limit` 1..1000) devuelve `{events, nextSeq, lastSeq, firstAvailableSeq, resyncRequired}`; `resyncRequired:true` si hubo eviccion.
+- `events.subscribe` (`sinceSeq`, `topics[]` opcional, `"*"` o nombres; max 32): si no hay gap responde `{resyncRequired:false, firstAvailableSeq, eventSeq, revision, topics, subscriptionId}` y arranca un hilo pump que envia frames:
+  - `{"type":"event","subscriptionId","sessionId","event":{...}}` en orden creciente de `seq` (el pump avanza el cursor global aunque filtre topics);
+  - `{"type":"event.gap","subscriptionId","sessionId","code":"RESYNC_REQUIRED","firstAvailableSeq","eventSeq","revision"}` y termina;
+  - `{"type":"event.session_closed","subscriptionId","sessionId"}` y termina.
+  Si `sinceSeq` esta eviccionado responde `resyncRequired:true, reason:"EVENTS_EVICTED", subscriptionId:""` sin pump. Los suscriptores lentos solo bloquean su pump; el handler de la conexion usa `waitReadable` para no bloquear la escritura de eventos.
+- `events.unsubscribe`: detiene el pump de la conexion y responde `{unsubscribed:true|false}`.
+- El GUI (`IpcWorker`) usa un **segundo named pipe dedicado** (`SessionEventStream`) y `topics:["*"]`; justificacion en `SESSION_AND_EVENT_MODEL.md`.
+
+### 8.4 `daemon.shutdown` con sesiones
+
+- Sin sesiones activas: permitido con cualquier conexion autenticada por token de daemon (`daemon.info`/`daemon.shutdown` no requieren sesion adjunta).
+- Con sesiones activas: requiere que el solicitante este adjunto como `owner` (`canManageSession`), que en su sesion no haya otros clientes logicos distintos ni cambios sin guardar (`dirty`), jobs activos ni reproduccion; y que ninguna otra sesion tenga clientes, cambios sin guardar, jobs ni reproduccion. Si no -> `PERMISSION_DENIED` (sin owner/sesion) o `SESSION_BUSY` (sucio/ocupado). Las conexiones multiples del mismo `clientId` (RPC + stream) cuentan como un solo cliente logico.
+- Respuesta correcta `{shuttingDown:true}` y el daemon inicia apagado ordenado (cierra sesiones, servidor y sale 0).
+
+### 8.5 Errores y codigos nuevos
+
+`SESSION_NOT_FOUND`, `SESSION_CLOSED`, `AUTH_FAILED`, `PROTOCOL_VERSION_UNSUPPORTED`, `STALE_REVISION`, `IDEMPOTENCY_CONFLICT`, `CONFIRMATION_REQUIRED`, `PERMISSION_DENIED`, `INVALID_OPERATION`, `VALIDATION_UNKNOWN_FIELD`, `QUEUE_FULL`, `FRAME_TOO_LARGE`, `RESYNC_REQUIRED`, `SESSION_BUSY`, `TRANSPORT_ERROR`, `OUTCOME_UNKNOWN` (este ultimo generado por clientes cuando una mutacion pudo quedar incierta por perdida de conexion/timeout). Todos los errores de protocolo llevan `{code,message,field?,retryable,details?}` y el sobre incluye `revision`, `stateVersion`, `eventSeq`.
 - El `transport` abstracto (`ITransportServer`/`IConnection`) permite implementar Unix domain sockets en el futuro sin cambiar el protocolo JSON/framing.

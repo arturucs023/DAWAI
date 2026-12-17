@@ -1,9 +1,9 @@
-# SHARED_CORE_ARCHITECTURE - Nucleo compartido y daemon local (Fase 2B.1)
+# SHARED_CORE_ARCHITECTURE - Nucleo compartido y daemon local (Fases 2B.1 + 2B.2)
 
-- **Fecha:** 2026-12-17
+- **Fecha:** 2026-12-17 (actualizado tras Fase 2B.2)
 - **Rama:** `feature/qt6-migration`
-- **Alcance:** Fase 2B.1 (Shared Core Daemon) ejecutada; **no** implementa 2B.2 (migracion de GUI/MCP/API/SDK al daemon, push de eventos/ChangeSets, reconexion de UI), 2B.3 (Live Agent Follow), 2B.4-2B.8 (grafos/DSP/modular), 2B.9 (aprobaciones/control compartido) ni Fase 3. El formato de proyecto sigue siendo **v7**.
-- **Documentos relacionados:** `IPC_PROTOCOL.md`, `SECURITY_CHANGES_2B1.md`, `PHASE_2B1_REPORT.md`, `LEARNING_GUIDE_PHASE_2B1.md`, `PHASE_2B_AUDIT.md`, `PHASE_2B_IMPLEMENTATION_PLAN.md`, evidencia en `phase2b1/`.
+- **Alcance:** Fases **2B.1 (aprobada, commit `ae68003`)** y **2B.2 (ejecutada, pendiente de aprobacion)**. La Fase 2B.2 migra GUI Qt (transporte IPC + modelos incrementales), MCP (`daw.exe mcp --connect`), API (`daw.exe serve --connect`), CLI y SDK Python a la **misma sesion compartida** del daemon, con ChangeSets derivados del estado, suscripciones push en named pipe dedicado, snapshots paginados/coherentes, reconexion segura con identidad logica resumible y demo real multi-proceso. **No** implementa 2B.3 (Live Follow), 2B.4-2B.8 (grafos/DSP modular), 2B.9 (aprobaciones/control compartido) ni Fase 3. El formato de proyecto sigue siendo **v7**.
+- **Documentos relacionados:** `SESSION_AND_EVENT_MODEL.md`, `COMMAND_TRANSPORT_ARCHITECTURE.md`, `CLIENT_INTEGRATION_GUIDE.md`, `MCP_SHARED_SESSION_GUIDE.md`, `PHASE_2B2_REPORT.md`, `LEARNING_GUIDE_PHASE_2B2.md`, `IPC_PROTOCOL.md`, `SECURITY_CHANGES_2B1.md`, `PHASE_2B1_REPORT.md`, `LEARNING_GUIDE_PHASE_2B1.md`, `PHASE_2B_AUDIT.md`, `PHASE_2B_IMPLEMENTATION_PLAN.md`, evidencia en `phase2b1/` y `phase2b2/`.
 
 ---
 
@@ -11,7 +11,9 @@
 
 `dawai-core` es un proceso local headless en C++20 **sin Qt** que posee sesiones de proyecto. Cada sesion tiene **un hilo de control propio** que es el unico dueno de su `Dispatcher`, `Project`, historial/undo, revisiones y `WasapiEngine` (si la sesion pidio audio). Los clientes se conectan por **named pipe local de Windows** con ACL del usuario actual; nunca por red. Varios clientes independientes pueden adjuntarse a la misma sesion usando tokens de sesion emitidos por el servidor y perfiles de permisos (`owner`, `editor`, `restricted`).
 
-La comunicacion es solicitud/respuesta con framing de longitud + JSON UTF-8 estricto, autenticacion por token de daemon y token de sesion, `expectedRevision` opcional, `opId` idempotente, `simulate`, y errores estructurados. El journal de eventos es un anillo acotado por sesion consultable con `events.poll`; el push incremental/ChangeSets completos pertenecen a 2B.2.
+La comunicacion es solicitud/respuesta con framing de longitud + JSON UTF-8 estricto, autenticacion por token de daemon y token de sesion, `expectedRevision` opcional, `opId` idempotente, `simulate`, y errores estructurados.
+
+**Actualizacion 2B.2:** el journal de eventos (anillo de 4096) ya no es solo poll: `ProjectSession` deriva **ChangeSets** del estado autoritativo antes/despues de cada mutacion (un ChangeSet por lote atomico), `ActivityJournal`/`EventJournal` soporta espera/gap, `events.subscribe` crea un pump push sobre un named pipe dedicado, `session.snapshot` sirve snapshots paginados/coherentes, `session.attach` admite `resumeToken` emitido por el servidor (identidad logica reanudable `clientId`/`actor` ligada a la credencial), `session.list` solo revela sesiones autorizadas por tokens y `daemon.shutdown` exige owner unico limpio o cero sesiones. GUI Qt, MCP, `daw serve`, CLI y SDK Python usan ya la misma sesion por IPC (`CommandTransport`/`IpcTransport`, `ConnectedMcpServer`, `runServeConnected`, `SharedSessionClient`); el modo standalone se conserva explicito.
 
 El modo standalone existente (`daw.exe serve/mcp/render`, GUI Qt in-process, GUI Win32 `daw-gui`) sigue funcionando, con las correcciones de seguridad de 2B.1 documentadas en `SECURITY_CHANGES_2B1.md`.
 
@@ -37,6 +39,12 @@ El modo standalone existente (`daw.exe serve/mcp/render`, GUI Qt in-process, GUI
 | CLI cliente | `src/client/main.cpp` (target `dawai-client`) | Utilidad de linea de comandos para arrancar sesiones, emitir tokens a fichero, pedir comandos, conceder/revocar rutas, consultar eventos y cerrar |
 | Noyau modificado | `src/core/Commands.{hpp,cpp}`, `src/audio/Wasapi.{hpp,cpp}`, `src/audio/SnapshotChannel.hpp`, `src/plugins/*Host.*`, `src/ui/bridge/ControlWorker.cpp`, `src/main.cpp`, `src/ai/McpServer.*` | Transacciones/revision/publicacion unicas, seguridad de rutas/extensiones/serve/MCP, snapshot publication base y correcciones de carreras |
 | Tests | `tests/tst_daemon.cpp` (target `tst_daemon`, CTest) y `tests/tests.cpp` | Pruebas unitarias + daemon real + flujo funcional obligatorio + concurrencia/crash/audio real; suite previa de 516 checks |
+| ChangeSets (2B.2) | `src/core/session/ChangeSet.{hpp,cpp}` | Diff autoritativo `Project` antes/despues -> cambios tipados por entidad/topic, reset de proyecto, `requiresRefresh`/truncado de notas, JSON de ChangeSet con metadatos batch/actor/cliente/opId |
+| Transporte GUI (2B.2) | `src/ui/bridge/{BridgeTypes,CommandTransport,InProcessTransport,IpcTransport}.{hpp,cpp}` | Contrato asincrono comun; standalone in-process y sesion compartida por IPC en hilo worker dedicado + stream de eventos + watchdog de timeout/reconexion/estados |
+| Cliente C++/eventos (2B.2) | `src/client/{CoreClient,SessionEventStream}.{hpp,cpp}` | `resumeToken`/`capabilities`/snapshot paginado coherente/list/telemetry; stream push dedicado en hilo lector |
+| MCP conectado (2B.2) | `src/client/ConnectedMcpServer.{hpp,cpp}`, `src/main.cpp` | Fachada MCP stdio sobre `CoreClient` sin `Project`/`Dispatcher` local, mismas herramientas + meta `session.status/snapshot/events`, notificaciones de eventos |
+| GUI/API/SDK conectados (2B.2) | `src/ui/*`, `src/client/main.cpp`, `sdk/python/dawai.py` | Modelos incrementales Qt, `daw serve --connect`, CLI ampliada, `SharedSessionClient`+`SessionEventStream` Python |
+| Tests 2B.2 | `tests/tst_sync.cpp`, `tests/qt/tst_shared_session.cpp`, `tests/python/test_shared_session.py`, `tests/bench_2b2.cpp`, `bench_studio_shared` | ChangeSets/batch/gap/slow/resume/conflictos/permisos/shutdown; GUI incremental + estados + MCP/API/SDK reales; demo 22 pasos con audio/persistencia; benchmarks |
 
 ---
 
@@ -90,7 +98,7 @@ Hilo de control UNICO por sesion (ProjectSession::runLoop)
 - **Adjuntar:** `session.attach` valida `sessionToken` en tiempo constante contra los tokens de la sesion y adjunta la conexion con el perfil asociado. Los clientes pueden desconectarse y reconectarse con el mismo token mientras la sesion siga viva; los cambios de proyecto y la revision persisten en la sesion.
 - **Desconexion de cliente:** al cerrarse una conexion se descuenta su presencia de la sesion; la sesion **no se cierra** automaticamente. Puede quedar viva sin clientes (hasta cierre explicito, apagado del daemon o idle timeout configurado y seguro).
 - **Cierre de sesion:** solo `owner` (`session.close`); detiene el hilo de control, drena la cola, detiene el audio, cancela/une jobs y libera el lease de persistencia. Devuelve la ultima revision/eventSeq.
-- **Apagado del daemon:** `daemon.shutdown` (requiere token de daemon autenticado) responde, detiene todas las sesiones y el servidor de pipe, y termina con codigo 0. El daemon sigue vivo tras cerrar clientes o sesiones; nunca guarda ni descarta cambios silenciosamente.
+- **Apagado del daemon (2B.2):** `daemon.shutdown` sin sesiones activas esta permitido con cualquier conexion autenticada por token de daemon. Con sesiones activas requiere que el solicitante sea `owner` de su sesion, sin otros clientes logicos, cambios sin guardar, jobs activos ni reproduccion, y que ninguna otra sesion tenga clientes/cambios/jobs/reproduccion; si no -> `PERMISSION_DENIED`/`SESSION_BUSY`. Las conexiones RPC+stream del mismo `clientId` cuentan como un cliente logico. El daemon sigue vivo tras cerrar clientes o sesiones (el cierre de Studio no lo apaga ni descarta cambios); nunca guarda ni descarta cambios silenciosamente.
 
 ---
 
@@ -235,6 +243,21 @@ $p.WaitForExit(5000) | Out-Null
 
 ---
 
-## 11. Preparacion para 2B.2 (sin iniciarla)
+## 11. Preparacion para 2B.2 (historico, ejecutada en Fase 2B.2)
 
 2B.1 deja listos: `CoreClient`, protocolo versionado, `ProjectSession`/`SessionManager`, revisiones/`expectedRevision`, cache de idempotencia, journal bounded, `PathGrants`, transporte abstracto, `SnapshotChannel` y la separacion de `stateVersion`/revision/eventSeq. 2B.2 debera anadir: `ChangeSet`/eventos incrementales con suscripcion/push y resync, backpressure por conexion/salida, `CommandTransport`/`IpcTransport` en Qt y fachadas MCP/API/CLI/SDK conectadas al daemon, reconexion de clientes, y las pruebas de contrato de paridad entre transportes. No se ha avanzado nada de esto en 2B.1.
+
+
+---
+
+## 12. Actualizacion Fase 2B.2 (implementada, pendiente de aprobacion)
+
+- **Sesion autoritativa unica:** Studio, MCP, `daw serve`, CLI y SDK se conectan a la misma sesion del daemon. Los clientes conectados no crean `Dispatcher`/`Project`/motor local; el modo standalone sigue disponible explicitamente (`--standalone`, sin `--connect`, `dawai-studio` sin flags de daemon).
+- **ChangeSets y eventos:** cada mutacion confirmada deriva un ChangeSet del estado antes/despues; `system.batch` = un ChangeSet/revision con `batchStart/batchEnd`; `simulate`/fallo/replay no duplican cambios; topics separados (proyecto/pista/clip/notas/instrumento/efectos/transporte/jobs/sesion/permisos/errores/actividad); telemetria separada. Journal acotado con `event.gap`/`resyncRequired` (nunca historia incompleta como completa).
+- **Suscripciones:** `events.subscribe` en conexion dedicada con pump por suscripcion; `SessionEventStream` en C++/Python y `IpcWorker` en Qt usan un segundo named pipe. Los clientes lentos no bloquean al hilo de control.
+- **Snapshots/resync:** `session.snapshot` paginado (~6 MiB/pagina, limite de frame 8 MiB) con revision+eventSeq coherentes; `fetchSnapshot` reintenta si cambia la revision entre paginas.
+- **Identidad/reconexion:** `resumeToken` emitido por el servidor y ligado a credencial+perfil; `resume.v1`; reconexion segura sin reenviar mutaciones inciertas (`OUTCOME_UNKNOWN`); sin exactly-once tras reinicio/caducidad de cache.
+- **Seguridad:** `session.list` solo por tokens de sesion; `daemon.shutdown` con sesiones exige owner unico limpio; destructivos siguen `CONFIRMATION_REQUIRED` hasta 2B.9; sin tokens en logs/eventos/errores; named pipes locales con ACL.
+- **GUI:** `CommandTransport` con `InProcessTransport`/`IpcTransport`; modelos Qt incrementales (`TrackListModel`, `ClipListModel`/`ClipFilterModel`, `MidiNoteModel`, `ProjectController`, `TransportController`, `MeterBridge`, `AppController`) sin `modelReset` en ediciones normales y preservando seleccion/espacio de trabajo; estados de conexion distintos y toasts entendibles; cerrar Studio no apaga el daemon.
+- **Rendimiento (evidencia `phase2b2/perf_*.json`):** IPC Studio<->daemon ~0.5 ms; MCP->GUI ~1.0 ms; actualizacion visual 100 notas ~2.1k updates/s; ChangeSet de edicion de nota ~767 bytes; snapshot 50/300/20k en ~86 ms (2.1 MB); stress 50 pistas/300 clips/20k notas; BlockRenderer::init ~1.03 ms para 20k notas; optimizacion 2B.2 de historial undo (JSON serializado + no copiar toda la pila) redujo el daemon idle de ~2.9 GiB a ~362 MiB en el stress.
+- **Limites:** snapshot de una sola pista >6 MiB devuelve `FRAME_TOO_LARGE`; edicion individual en proyecto de 20k notas ~30 ms (snapshot undo/diff completos); `dawai.piano` sin CC64/articulaciones/tempo map/piano sampleado; aprobaciones compartidas/control en 2B.9; Live Follow UI en 2B.3; sin garantia exactly-once entre reinicios.

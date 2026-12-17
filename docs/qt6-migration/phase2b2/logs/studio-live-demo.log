@@ -1,0 +1,10 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/phase2b2_studio_process_demo.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\qt-release\Release --out-dir C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b2
+[studio-live] Studio real creo sesion ses_18746ecf6fa7f8c6; PID 26116
+[studio-live] MCP creo mientras Studio estaba abierto: pistas=1 notas=5 nombre='Piano Creado por MCP' revision=4
+[studio-live] Studio #1 exit=0 stdout='SCREENSHOT OK C:/Users/artur/Documents/projects/DAW/docs/qt6-migration/phase2b2/studio_live_mcp_updates.png 1280x760' screenshot=True bytes=74974
+[studio-live] tras cerrar Studio: daemon vivo=True, sesiones autorizadas=1, revision=6
+[studio-live] Studio #2 (reopen) exit=0 stdout='SCREENSHOT OK C:/Users/artur/Documents/projects/DAW/docs/qt6-migration/phase2b2/studio_reopen_persisted.png 1280x760' screenshot=True bytes=73399
+[studio-live] estado final persistente: nombre='Renombrado Sin Studio' notas=6 revision=6 notificaciones_mcp=6
+[studio-live] RESULTADO: OK
+
+[exit=0 wall=14.12s]

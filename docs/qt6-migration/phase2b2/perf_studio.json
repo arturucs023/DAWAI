@@ -1,0 +1,35 @@
+{
+    "fullRefreshesDuringEdits": 0,
+    "ipcStudioDaemonMs": {
+        "avg": 0.5309194999999999,
+        "p50": 0.5015,
+        "p95": 0.7285
+    },
+    "mcpToGuiMs": {
+        "avg": 1.045076,
+        "p50": 0.891,
+        "p95": 1.7503,
+        "samples": 25
+    },
+    "modelResetsDuringEdits": 0,
+    "modelResetsIncludingResync": 6,
+    "reconnectMs": 5.0524,
+    "resyncSnapshotMs": 1.9914,
+    "singleNoteChangeSetBytes": {
+        "avg": 766.54,
+        "max": 767
+    },
+    "singleNoteRequestToModelMs": {
+        "avg": 1.8914659999999994,
+        "p95": 3.05
+    },
+    "studioIdle": {
+        "cpuPercentOver2s": 0,
+        "workingSetBytes": 33288192
+    },
+    "visualBatch": {
+        "changes": 100,
+        "ms": 46.6812,
+        "updatesPerSecond": 2142.190003684567
+    }
+}

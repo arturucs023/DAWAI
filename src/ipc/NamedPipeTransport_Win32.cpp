@@ -84,8 +84,10 @@ void NamedPipeConnection::close() {
     HANDLE h = static_cast<HANDLE>(handle_.exchange(nullptr, std::memory_order_acq_rel));
     if (h && h != INVALID_HANDLE_VALUE) {
         // Cancel any blocked synchronous I/O before closing the handle.
+        // Do NOT call DisconnectNamedPipe here: it discards unread outbound
+        // bytes, which can drop a final response on orderly closes. Closing
+        // the handle lets the peer drain buffered frames and then observe EOF.
         CancelIoEx(h, nullptr);
-        DisconnectNamedPipe(h);
         CloseHandle(h);
     }
 }
@@ -118,6 +120,23 @@ bool NamedPipeConnection::readFrame(std::string& payload, std::string& error) {
     return true;
 }
 
+bool NamedPipeConnection::waitReadable(uint32_t timeoutMs) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (open_.load(std::memory_order_acquire)) {
+        HANDLE h = static_cast<HANDLE>(handle_.load(std::memory_order_acquire));
+        if (!h || h == INVALID_HANDLE_VALUE) return false;
+        DWORD avail = 0;
+        if (!PeekNamedPipe(h, nullptr, 0, nullptr, &avail, nullptr)) {
+            open_.store(false, std::memory_order_release);
+            return false;
+        }
+        if (avail > 0) return true;
+        if (std::chrono::steady_clock::now() >= deadline) return false; // timeout, still open
+        Sleep(5);
+    }
+    return false;
+}
+
 bool NamedPipeConnection::writeFrame(const std::string& payload, std::string& error) {
     std::lock_guard<std::mutex> lk(writeMutex_);
     if (!open_.load(std::memory_order_acquire)) { error = "CLOSED"; return false; }
@@ -136,7 +155,11 @@ bool NamedPipeConnection::writeFrame(const std::string& payload, std::string& er
         if (wrote == 0) { error = "WRITE_FAILED"; open_.store(false, std::memory_order_release); return false; }
         done += wrote;
     }
-    FlushFileBuffers(h);
+    // Named pipes are memory-backed streams: WriteFile completion already
+    // hands the bytes to the kernel pipe buffer. FlushFileBuffers on a pipe
+    // would block the writer until the peer reads, deadlocking concurrent
+    // push streams and violating the "control thread never blocks on slow
+    // consumers" requirement (Fase 2B.2).
     return true;
 }
 

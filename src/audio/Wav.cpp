@@ -135,18 +135,23 @@ bool writeWav(const std::string& path, const float* samples, int64_t frames, int
     for (int64_t i = 0; i < total; ++i) {
         float f = samples ? samples[i] : 0.0f;
         if (!std::isfinite(f)) f = 0.0f;
-        f = std::max(-1.0f, std::min(1.0f, f));
-        if (depth == BitDepth::Pcm16) {
-            int32_t v = static_cast<int32_t>(std::lround(f * 32767.0f));
-            uint16_t u = static_cast<uint16_t>(static_cast<int16_t>(v));
-            buf.push_back(static_cast<unsigned char>(u)); buf.push_back(static_cast<unsigned char>(u >> 8));
-        } else if (depth == BitDepth::Pcm24) {
-            int32_t v = static_cast<int32_t>(std::lround(f * 8388607.0f));
-            uint32_t u = static_cast<uint32_t>(v);
-            buf.push_back(static_cast<unsigned char>(u)); buf.push_back(static_cast<unsigned char>(u >> 8)); buf.push_back(static_cast<unsigned char>(u >> 16));
-        } else {
-            uint32_t u; std::memcpy(&u, &f, 4);
+        if (depth == BitDepth::Float32) {
+            // Fase 2B.2: float32 conserva el headroom real (> 1.0) del mezclador;
+            // solo PCM16/PCM24 recortan a [-1, 1]. No se normaliza implicitamente.
+            uint32_t u;
+            std::memcpy(&u, &f, 4);
             for (int b = 0; b < 4; ++b) buf.push_back(static_cast<unsigned char>(u >> (8 * b)));
+        } else {
+            f = std::max(-1.0f, std::min(1.0f, f));
+            if (depth == BitDepth::Pcm16) {
+                int32_t v = static_cast<int32_t>(std::lround(f * 32767.0f));
+                uint16_t u = static_cast<uint16_t>(static_cast<int16_t>(v));
+                buf.push_back(static_cast<unsigned char>(u)); buf.push_back(static_cast<unsigned char>(u >> 8));
+            } else {
+                int32_t v = static_cast<int32_t>(std::lround(f * 8388607.0f));
+                uint32_t u = static_cast<uint32_t>(v);
+                buf.push_back(static_cast<unsigned char>(u)); buf.push_back(static_cast<unsigned char>(u >> 8)); buf.push_back(static_cast<unsigned char>(u >> 16));
+            }
         }
         if (buf.size() >= 65536) flushBuf();
     }

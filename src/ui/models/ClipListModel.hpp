@@ -53,6 +53,10 @@ public:
     bool findClip(qint64 clipId, Row& out) const;
 
     void resetFromProjectJson(const daw::json::Value& project);
+    // Aplica cambios incrementales de ChangeSet (created/updated/deleted).
+    bool upsertFromClipChangeJson(const daw::json::Value& clipData);
+    bool removeById(qint64 clipId);
+    bool updateNoteCount(qint64 clipId, int noteCount);
     void clear();
 
 signals:

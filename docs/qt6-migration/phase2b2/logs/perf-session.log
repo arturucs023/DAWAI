@@ -1,0 +1,15 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/phase2b2_bench.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\core-release\Release --out C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b2\perf_results.json
+[bench] sesion ses_719c437b77aba59b creada
+[bench] stress creado: 50 pistas (15.6 ms), 300 clips (49.6 ms), 20000 notas en 200 lotes (6187.5 ms)
+[bench] snapshot 50/300/20000: 90.0 ms, 2086708 bytes, revision=206
+[bench] single-note update IPC: avg=33.20 ms p50=33.19 p95=37.59 max=39.07
+[bench] push request->ChangeSet: avg=37.92 ms p50=41.41 p95=42.08 max=42.22
+[bench] ChangeSet single-note bytes: min=605 avg=813.4 max=818 changes_min=0 max=1
+[bench] batch 200 updates: 68.03 ms, revision +1, ChangeSet=43582 bytes
+[bench] durante playback real: device='Altavoces (Artur)' peak=4.42322 playing=True edit_avg=30.18 ms p95=32.05 ms
+[bench] reconnect=0.59 ms (mismo clientId, resumed), resync snapshot=90.14 ms (2371035 bytes)
+[bench] daemon idle: working_set=390840320 bytes (372.73 MiB), cpu=0.000%
+[bench] resultados escritos en C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b2\perf_results.json
+[bench] RESULT JSON: {"sessionId": "ses_719c437b77aba59b", "stress": {"tracks": 50, "clips": 300, "notes": 20000, "createTracksMs": 15.62, "createClipsMs": 49.6, "createNotesMs": 6187.54, "noteBatchCount": 200, "noteBatchAvgMs": 30.923, "noteBatchP95Ms": 50.333}, "snapshot": {"ms": 89.98, "bytes": 2086708, "revision": 206}, "singleNoteEdit": {"ipcAvgMs": 33.203, "ipcP50Ms": 33.191, "ipcP95Ms": 37.588, "pushAvgMs": 37.924, "pushP50Ms": 41.408, "pushP95Ms": 42.084, "changeSetBytesMin": 605, "changeSetBytesAvg": 813.4, "changeSetBytesMax": 818, "changesPerEvent": 1}, "bigBatch": {"commands": 200, "ms": 68.03, "changeSetBytes": 43582, "revisionDelta": 1}, "playback": {"audioReady": true, "device": "Altavoces (Artur)", "peak": 4.423221588134766, "playingDuring": true, "editAvgMs": 30.185, "editP95Ms": 32.052, "error": null}, "reconnectMs": 0.59, "resyncSnapshotMs": 90.14, "daemonIdle": {"workingSetBytes": 390840320, "cpuPercentOver2s": 0.0}}
+
+[exit=0 wall=11.89s]

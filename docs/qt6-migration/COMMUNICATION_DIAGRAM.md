@@ -1,11 +1,11 @@
 # COMMUNICATION_DIAGRAM — Comunicación GUI, MCP, API y motor; evaluación del proyecto compartido
 
-- **Estado:** documento de arquitectura y evaluaci?n. Refleja la realidad de la Fase 2 (puente Qt en proceso), la auditor?a 2B.0 y la **Fase 2B.1 (2026-12-17) ejecutada**: daemon local `dawai-core` (C++20 sin Qt), protocolo IPC v1 sobre named pipes con ACL, `SessionManager`/`ProjectSession`, `CoreClient`, transacciones/revisi?n/idempotencia base, seguridad de rutas/extensiones/serve/MCP y base de publicaci?n RT. **2B.2?2B.10 no est?n implementadas** (GUI/MCP/API/SDK a?n no migran al daemon; sin ChangeSets/push/reconexi?n; sin grafos v8; sin aprobaciones 2B.9). Evidencia 2B.1 en `SHARED_CORE_ARCHITECTURE.md`, `IPC_PROTOCOL.md`, `PHASE_2B1_REPORT.md` y `phase2b1/`. Auditor?a/plan en `PHASE_2B_AUDIT.md` y `PHASE_2B_IMPLEMENTATION_PLAN.md`.
+- **Estado (actualizado tras 2B.2, 2026-12-17):** el proyecto compartido en vivo ya existe: **Fase 2B.1 aprobada** (commit `ae68003`) y **Fase 2B.2 ejecutada, pendiente de aprobacion**: `dawai-core` es la sesion autoritativa compartida por DAWAI Studio (transporte `CommandTransport`/`IpcTransport`), `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y SDK Python, con ChangeSets derivados del estado, suscripciones push en named pipe dedicado, snapshots paginados/coherentes, `resumeToken` de servidor y reconexion segura. La seccion 1 y la respuesta historica de la seccion 2 describen la Fase 2 previa y se conservan como contexto; **2B.3 (Live Follow), 2B.4-2B.8 (grafos/DSP modular), 2B.9 (aprobaciones/control compartido) y Fase 3 no estan implementadas**. Evidencia 2B.2 en `PHASE_2B2_REPORT.md`, `SESSION_AND_EVENT_MODEL.md`, `COMMAND_TRANSPORT_ARCHITECTURE.md` y `phase2b2/`.
 - **Regla:** un solo núcleo musical (`dawlib`), un solo `Dispatcher` como única vía de mutación por proyecto, ningún segundo motor ni lógica musical en QML.
 
 ---
 
-## 1. Arquitectura actual (Fase 2, Release)
+## 1. Arquitectura Fase 2 standalone (historica; superada en modo conectado por la seccion 4B)
 
 ```mermaid
 flowchart LR
@@ -67,11 +67,11 @@ flowchart LR
 
 ---
 
-## 2. Respuesta a la pregunta clave: ¿un cliente MCP externo y la GUI pueden operar sobre el mismo proyecto activo?
+## 2. Respuesta a la pregunta clave: un cliente MCP externo y la GUI pueden operar sobre el mismo proyecto activo?
 
-**No, con la arquitectura actual.** Un cliente MCP externo (`daw.exe mcp`) y la GUI son procesos independientes con estados en memoria independientes. Lo único compartido es el archivo `.daw.json`: si ambos escriben, gana la última escritura y se pierden cambios del otro; si uno guarda mientras el otro tiene el proyecto abierto, el segundo no se entera. No hay forma de que un agente lea el estado vivo de la GUI, reciba notificaciones de sus ediciones, aplique un `system.batch` sobre la revisión actual, comparta undo/redo, use los permisos concedidos en la sesión de la GUI ni cancele un job de otro proceso.
+**Estado tras Fase 2B.2: SI, en modo conectado.** `dawai-core` posee la sesion viva; DAWAI Studio, `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y el SDK Python se adjuntan a la misma sesion con perfiles/tokens emitidos por el servidor. Un agente MCP puede crear pistas/clips/notas y la GUI los recibe por ChangeSets push sin recarga manual; la GUI puede renombrar/editar y el agente ve el estado/revision actualizados; ambos comparten revision, `expectedRevision`, idempotencia (`opId`), undo/redo de sesion, permisos y telemetria. El propio proceso MCP/API conectado **no** crea `Dispatcher`/`Project` local.
 
-**No se debe suponer ni simular lo contrario.** La Fase 2 no añade un "MCP dentro de QML" ni un servidor falso: la limitación queda documentada y se proponen alternativas abajo.
+**Contexto historico (Fase 2, previo a 2B.1/2B.2):** con la arquitectura standalone cada proceso tenia su propio `Dispatcher`/`Project`; lo unico compartido era el archivo `.daw.json` (ultima escritura gana, sin notificaciones ni concurrencia). Ese modo standalone se conserva explicitamente (sin `--connect` / sin flags de daemon en Studio), pero ya no es la unica opcion ni la recomendada para trabajo multi-cliente. No existe ningun "MCP dentro de QML" ni servidor simulado: el proyecto compartido es el daemon real por named pipes locales.
 
 ---
 
@@ -213,3 +213,36 @@ flowchart LR
 - La persistencia usa lease cooperativo por ruta (sesiones daemon persistentes, standalone transitorio) y huella de contenido; dos sesiones sobre la misma ruta -> `PROJECT_LOCKED`; modificaci?n externa -> `EXTERNAL_MODIFICATION`; archivo existente desconocido -> `FILE_EXISTS`.
 - El hilo RT adopta snapshots inmutables sin destruir renderers/plugins ni cerrar editores; la reclamaci?n ocurre en el hilo de control/GUI; `outputPeak` se corrigi? y se valid? con salida WASAPI real cuando hay dispositivo.
 - **Pendiente para 2B.2:** `ChangeSet`/eventos incrementales push con resync, backpressure por suscriptor, `CommandTransport`/`IpcTransport` en Qt, fachadas MCP/API/CLI/SDK conectadas al daemon, reconexi?n de UI. **Pendiente para fases posteriores:** grafos v8 (2B.4-2B.8), aprobaciones/modos (2B.9), validaci?n final y plugins RT-safe (2B.10). El modo standalone y los 164 comandos/516 checks previos se conservan.
+
+
+---
+
+## 4B. Arquitectura conectada tras Fase 2B.2
+
+```mermaid
+flowchart LR
+    subgraph QA["DAWAI Studio (Qt 6)"]
+        QML2["QML shell / controladores / modelos incrementales"]
+        DC["DispatcherClient"]
+        CT["CommandTransport<br/>InProcessTransport | IpcTransport"]
+        IW["IpcWorker (QThread)<br/>CoreClient + SessionEventStream"]
+        QML2 --> DC --> CT --> IW
+    end
+    subgraph MCPP["daw.exe mcp --connect"]
+        CM["ConnectedMcpServer (stdio JSON-RPC)<br/>sin Project/Dispatcher local"]
+    end
+    subgraph APIP["daw.exe serve --connect / CLI / SDK Python"]
+        CLI2["CoreClient / SharedSessionClient<br/>SessionEventStream"]
+    end
+    subgraph D["dawai-core (C++20, sin Qt)"]
+        S["Named pipe servidor (RPC)<br/>hello -> session.attach/create -> request"]
+        E["Named pipe dedicado eventos<br/>events.subscribe pump"]
+        H["Hilo de control por sesion<br/>Dispatcher/Project/WasapiEngine/ChangeSet diff/Journal"]
+        S --> H
+        E --> H
+    end
+    IW -- "RPC pipe" --> S
+    IW -- "event pipe" --> E
+    CM -- RPC --> D
+    CLI2 -- RPC + event pipe --> D
+```

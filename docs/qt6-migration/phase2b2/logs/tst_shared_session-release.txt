@@ -1,0 +1,26 @@
+********* Start testing of SharedSessionTest *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+INFO   : SharedSessionTest::initTestCase() entering
+PASS   : SharedSessionTest::initTestCase()
+INFO   : SharedSessionTest::incrementalSyncConflictAndLifecycle() entering
+PASS   : SharedSessionTest::incrementalSyncConflictAndLifecycle()
+INFO   : SharedSessionTest::connectionStatesAndAutoStart() entering
+PASS   : SharedSessionTest::connectionStatesAndAutoStart()
+INFO   : SharedSessionTest::mcpServeProcesses() entering
+PASS   : SharedSessionTest::mcpServeProcesses()
+INFO   : SharedSessionTest::demo22StepsWithAudioAndPersistence() entering
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 1-2 sesion vacia creada por Studio: "ses_390532d414098757"
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 5-6 pista creada por MCP visible en Studio sin reload
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 7 clip+notas MCP visibles incrementalmente en modelos Qt
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 8 rename GUI visible en MCP
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 9 SDK Python edito nota y parametros; convergencia Qt verificada
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 10 audio real: Altavoces (Artur) peak= 0.271574
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 10-11 reproduccion real y edicion durante playback
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 12-14 cerrar/reabrir Studio: persistencia y resume verificados
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 15-17 guardado y render WAV verificados: "C:/Users/artur/AppData/Local/Temp/dawai-demo-1c8fafea/demo22.daw.json" "C:/Users/artur/AppData/Local/Temp/dawai-demo-1c8fafea/demo22.wav"
+QINFO  : SharedSessionTest::demo22StepsWithAudioAndPersistence() [demo] 18-22 cierre ordenado completado
+PASS   : SharedSessionTest::demo22StepsWithAudioAndPersistence()
+INFO   : SharedSessionTest::cleanupTestCase() entering
+PASS   : SharedSessionTest::cleanupTestCase()
+Totals: 6 passed, 0 failed, 0 skipped, 0 blacklisted, 3742ms
+********* Finished testing of SharedSessionTest *********

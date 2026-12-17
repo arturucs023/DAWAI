@@ -15,6 +15,7 @@ public:
 
     bool readFrame(std::string& payload, std::string& error) override;
     bool writeFrame(const std::string& payload, std::string& error) override;
+    bool waitReadable(uint32_t timeoutMs) override;
     void close() override;
     bool isOpen() const override;
 

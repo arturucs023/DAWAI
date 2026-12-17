@@ -1,0 +1,31 @@
+$ cmake --build --preset core-debug --parallel 8
+Versión de MSBuild 17.14.60+43b635718 para .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawlib.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawlib.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  daw_tests.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw_tests.exe
+  bench_2b2.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\bench_2b2.exe
+  daw_test_clap.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw-test.clap
+  daw_test_vst3.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw-test-vst.vst3
+  dawclient.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawclient.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawai-core.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawai-core.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  tst_sync.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_sync.exe
+  daw.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw.exe
+  daw-gui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw-gui.exe
+  dawai-client.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawai-client.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  tst_daemon.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_daemon.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+
+[exit=0 wall=2.77s]

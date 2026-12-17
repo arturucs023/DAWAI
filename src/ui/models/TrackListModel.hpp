@@ -61,6 +61,7 @@ public:
     void resetFromProjectJson(const daw::json::Value& project);
     // Actualiza una fila existente (o la inserta si no existe) desde el resumen de `track.create/update`.
     bool upsertFromSummaryJson(const daw::json::Value& trackSummary);
+    bool removeById(qint64 trackId);
     void clear();
 
 signals:

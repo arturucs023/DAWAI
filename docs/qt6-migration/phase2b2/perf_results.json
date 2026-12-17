@@ -1,0 +1,52 @@
+{
+  "sessionId": "ses_719c437b77aba59b",
+  "stress": {
+    "tracks": 50,
+    "clips": 300,
+    "notes": 20000,
+    "createTracksMs": 15.62,
+    "createClipsMs": 49.6,
+    "createNotesMs": 6187.54,
+    "noteBatchCount": 200,
+    "noteBatchAvgMs": 30.923,
+    "noteBatchP95Ms": 50.333
+  },
+  "snapshot": {
+    "ms": 89.98,
+    "bytes": 2086708,
+    "revision": 206
+  },
+  "singleNoteEdit": {
+    "ipcAvgMs": 33.203,
+    "ipcP50Ms": 33.191,
+    "ipcP95Ms": 37.588,
+    "pushAvgMs": 37.924,
+    "pushP50Ms": 41.408,
+    "pushP95Ms": 42.084,
+    "changeSetBytesMin": 605,
+    "changeSetBytesAvg": 813.4,
+    "changeSetBytesMax": 818,
+    "changesPerEvent": 1
+  },
+  "bigBatch": {
+    "commands": 200,
+    "ms": 68.03,
+    "changeSetBytes": 43582,
+    "revisionDelta": 1
+  },
+  "playback": {
+    "audioReady": true,
+    "device": "Altavoces (Artur)",
+    "peak": 4.423221588134766,
+    "playingDuring": true,
+    "editAvgMs": 30.185,
+    "editP95Ms": 32.052,
+    "error": null
+  },
+  "reconnectMs": 0.59,
+  "resyncSnapshotMs": 90.14,
+  "daemonIdle": {
+    "workingSetBytes": 390840320,
+    "cpuPercentOver2s": 0.0
+  }
+}

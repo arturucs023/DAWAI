@@ -17,6 +17,7 @@ add_library(dawlib STATIC
     src/core/Commands.cpp
     src/core/session/PathGrants.cpp
     src/core/session/ProjectFileGuard.cpp
+    src/core/session/ChangeSet.cpp
     src/core/session/SessionTypes.cpp
     src/core/session/IdempotencyCache.cpp
     src/core/session/EventJournal.cpp
@@ -50,11 +51,13 @@ target_include_directories(dawlib PRIVATE third_party/vst3sdk)
 target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid advapi32 bcrypt)
 
 add_executable(daw src/main.cpp)
-target_link_libraries(daw PRIVATE dawlib)
+target_link_libraries(daw PRIVATE dawclient dawlib)
 
 # Fase 2B.1: cliente C++ reutilizable + daemon local headless + CLI de cliente.
 add_library(dawclient STATIC
     src/client/CoreClient.cpp
+    src/client/SessionEventStream.cpp
+    src/client/ConnectedMcpServer.cpp
 )
 target_include_directories(dawclient PUBLIC src)
 target_link_libraries(dawclient PUBLIC dawlib)
@@ -124,6 +127,22 @@ add_test(NAME daw_tests COMMAND daw_tests)
 add_executable(tst_daemon tests/tst_daemon.cpp)
 target_link_libraries(tst_daemon PRIVATE dawclient)
 add_test(NAME tst_daemon COMMAND tst_daemon)
+
+# Fase 2B.2: sincronizacion compartida (ChangeSets, eventos push, resync, resume).
+add_executable(tst_sync tests/tst_sync.cpp)
+target_link_libraries(tst_sync PRIVATE dawclient)
+add_test(NAME tst_sync COMMAND tst_sync)
+
+# Benchmark manual C++ (sin Qt): render peak float vs PCM y BlockRenderer init.
+add_executable(bench_2b2 tests/bench_2b2.cpp)
+target_link_libraries(bench_2b2 PRIVATE dawlib)
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    add_test(NAME tst_python_sdk
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_shared_session.py
+                --exe-dir $<TARGET_FILE_DIR:dawai-core>)
+endif()
 
 # ---------------------------------------------------------------------------
 # DAWAI Studio (Qt 6 + QML) - opcional segun DAWAI_BUILD_QT_UI
@@ -234,9 +253,13 @@ if(DAWAI_QT_UI_ENABLED)
     # Libreria estatica con el puente, modelos, controladores, items Scene Graph
     # y el modulo QML Dawai.Studio (compartida por dawai-studio y los tests Qt).
     qt_add_library(dawai_studio_ui STATIC
+        src/ui/bridge/BridgeTypes.cpp
+        src/ui/bridge/CommandTransport.hpp
         src/ui/bridge/PermissionPolicy.cpp
         src/ui/bridge/PluginEditorTypes.cpp
         src/ui/bridge/ControlWorker.cpp
+        src/ui/bridge/InProcessTransport.cpp
+        src/ui/bridge/IpcTransport.cpp
         src/ui/bridge/DispatcherClient.cpp
         src/ui/app/PluginEditorBridge.cpp
         src/ui/app/StudioResources.cpp
@@ -266,6 +289,7 @@ if(DAWAI_QT_UI_ENABLED)
     target_include_directories(dawai_studio_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/items")
     target_link_libraries(dawai_studio_ui PUBLIC
         dawlib
+        dawclient
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg
     )
 
@@ -336,16 +360,34 @@ if(DAWAI_QT_UI_ENABLED)
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
     )
 
+    qt_add_executable(tst_shared_session tests/qt/tst_shared_session.cpp)
+    target_link_libraries(tst_shared_session PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+    target_compile_definitions(tst_shared_session PRIVATE
+        DAWAI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+
+    # Benchmark manual (no registrado en CTest): IPC Studio, MCP->GUI, resync, idle.
+    qt_add_executable(bench_studio_shared tests/qt/bench_shared_session.cpp)
+    target_link_libraries(bench_studio_shared PRIVATE
+        dawai_studio_ui
+        Qt6::Core psapi
+    )
+    set_target_properties(bench_studio_shared PROPERTIES WIN32_EXECUTABLE FALSE)
+
     add_test(NAME tst_studio_smoke COMMAND tst_studio_smoke)
     add_test(NAME tst_qml_shell COMMAND tst_qml_shell)
     add_test(NAME tst_bridge COMMAND tst_bridge)
     add_test(NAME tst_models COMMAND tst_models)
+    add_test(NAME tst_shared_session COMMAND tst_shared_session)
     add_test(NAME dawai_studio_smoke COMMAND dawai-studio --smoke-test)
 
     # Los tests son aplicaciones de consola para que CTest capture la salida de Qt Test.
-    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models PROPERTIES WIN32_EXECUTABLE FALSE)
+    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session PROPERTIES WIN32_EXECUTABLE FALSE)
 
-    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models dawai_studio_smoke)
+    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session dawai_studio_smoke)
         set_tests_properties(${_t} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"

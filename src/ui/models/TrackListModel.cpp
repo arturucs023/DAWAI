@@ -154,4 +154,14 @@ bool TrackListModel::upsertFromSummaryJson(const daw::json::Value& t) {
     return true;
 }
 
+bool TrackListModel::removeById(qint64 trackId) {
+    const int row = rowForId(trackId);
+    if (row < 0) return false;
+    beginRemoveRows(QModelIndex(), row, row);
+    m_rows.removeAt(row);
+    endRemoveRows();
+    emit countChanged();
+    return true;
+}
+
 } // namespace daw::ui
