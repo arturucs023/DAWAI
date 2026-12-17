@@ -1,0 +1,6 @@
+[RUN] backup-stress,loudness,batch,mcp,stems-analysis,delay-echo,activity-events,native-effects,sound-intel -> exit=0 99 ok / 0 fallos (22655 ms)
+[RUN] extensions,json,transport,render-wav,automation-buses,library,mp3,learning,advanced-audio -> exit=0 144 ok / 0 fallos (2521 ms)
+[RUN] jobs,validation,midi-crud,audio-clip,midi-processing,effects,vst3-host,native-instruments,music-eval -> exit=0 131 ok / 0 fallos (2365 ms)
+[RUN] recording -> exit=0 23 ok / 0 fallos (1440 ms)
+[RUN] vst3-integration,mcp-acceptance,persistence,acceptance,clap-host,pdc,plugin-state,composition,project-publish -> exit=0 119 ok / 0 fallos (461 ms)
+RESULTADO: 516 ok, 0 fallos | wall=22.7s suites=37/37 informe=docs\qt6-migration\phase2b1\logs\core-tests-core-release.json

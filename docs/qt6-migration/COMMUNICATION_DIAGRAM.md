@@ -1,6 +1,6 @@
 # COMMUNICATION_DIAGRAM — Comunicación GUI, MCP, API y motor; evaluación del proyecto compartido
 
-- **Estado:** documento de arquitectura y evaluación. Refleja la realidad de la Fase 2 (puente Qt en proceso) y la **auditoría 2B.0 (2026-12-17)** que confirma sus limitaciones y riesgos; propone la evolución a núcleo compartido entre clientes y un plan por subfases (2B.1–2B.10). **Los cambios de núcleo propuestos no están implementados**; requieren aprobación explícita antes de tocarlos. Evidencia detallada en `PHASE_2B_AUDIT.md`; plan en `PHASE_2B_IMPLEMENTATION_PLAN.md`.
+- **Estado:** documento de arquitectura y evaluaci?n. Refleja la realidad de la Fase 2 (puente Qt en proceso), la auditor?a 2B.0 y la **Fase 2B.1 (2026-12-17) ejecutada**: daemon local `dawai-core` (C++20 sin Qt), protocolo IPC v1 sobre named pipes con ACL, `SessionManager`/`ProjectSession`, `CoreClient`, transacciones/revisi?n/idempotencia base, seguridad de rutas/extensiones/serve/MCP y base de publicaci?n RT. **2B.2?2B.10 no est?n implementadas** (GUI/MCP/API/SDK a?n no migran al daemon; sin ChangeSets/push/reconexi?n; sin grafos v8; sin aprobaciones 2B.9). Evidencia 2B.1 en `SHARED_CORE_ARCHITECTURE.md`, `IPC_PROTOCOL.md`, `PHASE_2B1_REPORT.md` y `phase2b1/`. Auditor?a/plan en `PHASE_2B_AUDIT.md` y `PHASE_2B_IMPLEMENTATION_PLAN.md`.
 - **Regla:** un solo núcleo musical (`dawlib`), un solo `Dispatcher` como única vía de mutación por proyecto, ningún segundo motor ni lógica musical en QML.
 
 ---
@@ -158,3 +158,58 @@ flowchart TB
 5. `daw mcp`, `daw serve`, CLI y SDK conservan compatibilidad y suites verdes; `core-only` sin Qt sigue compilando y testeando.
 6. Pruebas de seguridad: acceso denegado a otro usuario del sistema, permisos insuficientes, rutas no concedidas, confirmación destructiva ausente, límites de carga.
 7. Sin regresiones de audio: el hilo RT no toma locks nuevos ni ejecuta código de clientes; los medidores/telemetría son lecturas atómicas/publicaciones acotadas.
+
+---
+
+## 6. Estado tras la Fase 2B.1 (implementado y verificado)
+
+La Fase 2B.1 materializa la primera pieza de la alternativa A sin migrar todav?a a los clientes existentes:
+
+```mermaid
+flowchart LR
+    subgraph CORE["Proceso dawai-core (C++20, sin Qt)"]
+        PIPE["NamedPipeServer (ACL usuario+SYSTEM, reject remote)<br/>frames 4B len + JSON UTF-8, max 8 MiB"]
+        SM["SessionManager<br/>sesiones/tokens/perfiles"]
+        PS["ProjectSession (hilo de control unico por sesion)<br/>cola 256 ? Dispatcher ? revision ? idempotencia ? journal ? grants"]
+        EXT["Puente extensiones local autenticado<br/>(pipe + token unico, pump en hilo control)"]
+        RT["WasapiEngine / hilo RT<br/>SnapshotChannel (adopcion en frontera de bloque)"]
+        STORE["ProjectFileLease + FileStamp<br/>writeTextAtomic (.tmp/.bak/MoveFileEx)"]
+        PIPE --> SM --> PS
+        PS --> EXT
+        PS --> RT
+        PS --> STORE
+    end
+
+    subgraph CLIENT["Clientes actuales de 2B.1"]
+        CLI["dawai-client / CoreClient C++"]
+        A["Cliente A owner"]
+        B["Cliente B editor/restricted"]
+        RAW["tests raw protocolo/seguridad"]
+    end
+
+    CLI -- "hello + token daemon<br/>session.create/attach + request/events" --> PIPE
+    A --> PIPE
+    B --> PIPE
+    RAW --> PIPE
+
+    subgraph LEGACY["Modo standalone conservado (sin daemon)"]
+        QTGUI["dawai-studio (Qt in-process)"]
+        W32["daw-gui (Win32)"]
+        SERVE["daw serve/mcp/script"]
+        CLI2["daw render/info"]
+    end
+    QTGUI --> STORE
+    W32 --> STORE
+    SERVE --> STORE
+    CLI2 --> STORE
+```
+
+**Hechos verificados en 2B.1:**
+
+- `dawai-core.exe` y `dawai-client.exe` se compilan en core-only sin Qt; el daemon enlaza `dawlib` y no importa DLLs de Qt.
+- Dos clientes reales (`CoreClient`/proceso cliente independiente en `tst_daemon`) comparten la misma sesi?n: A crea pista MIDI, B la observa y crea clip, A consulta, ambos a?aden notas y convergen; lotes v?lidos/inv?lidos, revisi?n obsoleta, `opId` idempotente, permisos restringidos, reconexi?n y persistencia de sesi?n est?n cubiertos.
+- La sesi?n tiene un hilo de control ?nico; las conexiones solo encolan/responden; los jobs trabajan sobre copias; el puente de extensiones ya no ejecuta en el socket ni reentra el Dispatcher.
+- Las rutas se canonicalizan y los grants se revocan; el cwd y el padre del proyecto ya no se conceden impl?citamente. Las GUIs Win32/Qt conceden el directorio elegido expl?citamente por el usuario.
+- La persistencia usa lease cooperativo por ruta (sesiones daemon persistentes, standalone transitorio) y huella de contenido; dos sesiones sobre la misma ruta -> `PROJECT_LOCKED`; modificaci?n externa -> `EXTERNAL_MODIFICATION`; archivo existente desconocido -> `FILE_EXISTS`.
+- El hilo RT adopta snapshots inmutables sin destruir renderers/plugins ni cerrar editores; la reclamaci?n ocurre en el hilo de control/GUI; `outputPeak` se corrigi? y se valid? con salida WASAPI real cuando hay dispositivo.
+- **Pendiente para 2B.2:** `ChangeSet`/eventos incrementales push con resync, backpressure por suscriptor, `CommandTransport`/`IpcTransport` en Qt, fachadas MCP/API/CLI/SDK conectadas al daemon, reconexi?n de UI. **Pendiente para fases posteriores:** grafos v8 (2B.4-2B.8), aprobaciones/modos (2B.9), validaci?n final y plugins RT-safe (2B.10). El modo standalone y los 164 comandos/516 checks previos se conservan.

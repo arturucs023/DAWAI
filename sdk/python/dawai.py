@@ -25,13 +25,24 @@ class DawError(RuntimeError):
 
 class DawClient:
     def __init__(self, exe=None, permissions=("read", "edit", "export", "file"),
-                 actor="script", allow_dirs=(), cwd=None, bridge_port=None):
+                 actor="script", allow_dirs=(), cwd=None, bridge_pipe=None, bridge_token=None,
+                 bridge_port=None):
         self._sock = None
+        self._bridge = None
         if bridge_port:
-            # Modo puente: conectado al dispatcher anfitrión (extensiones).
-            self._sock = socket.create_connection(("127.0.0.1", int(bridge_port)), timeout=30)
-            self._rfile = self._sock.makefile("r", encoding="utf-8")
-            self._wfile = self._sock.makefile("w", encoding="utf-8")
+            # El antiguo puente TCP loopback sin autenticacion fue retirado en Fase 2B.1.
+            raise DawError("UNSUPPORTED", "bridge_port TCP fue retirado; usa bridge_pipe y bridge_token")
+        if bridge_pipe:
+            # Puente local autenticado (named pipe + token de extension).
+            if not bridge_token:
+                raise DawError("AUTH_FAILED", "bridge_token requerido para el named pipe")
+            import struct  # local import; only bridge/extension mode needs framing
+            self._struct = struct
+            self._bridge = open(str(bridge_pipe), "r+b", buffering=0)
+            self._write_bridge_frame({"auth": str(bridge_token)})
+            reply = self._read_bridge_frame()
+            if not isinstance(reply, dict) or not reply.get("ok"):
+                raise DawError("AUTH_FAILED", "autenticacion del puente fallida")
             self.proc = None
             self.permissions = list(permissions)
             self.actor = actor
@@ -52,6 +63,33 @@ class DawClient:
         )
         self._next_id = 0
 
+    # Framing length-prefixed (4 bytes little-endian + JSON UTF-8) para el puente local.
+    def _read_bridge_exact(self, n):
+        data = b""
+        while len(data) < n:
+            chunk = self._bridge.read(n - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return data
+
+    def _read_bridge_frame(self):
+        import json as _json
+        header = self._read_bridge_exact(4)
+        if len(header) != 4:
+            raise DawError("TRANSPORT_ERROR", "puente local cerrado")
+        (size,) = self._struct.unpack("<I", header)
+        if size == 0 or size > 8 * 1024 * 1024:
+            raise DawError("PROTOCOL_ERROR", "tamano de frame invalido en puente local")
+        payload = self._read_bridge_exact(size)
+        if len(payload) != size:
+            raise DawError("TRANSPORT_ERROR", "frame incompleto del puente local")
+        return _json.loads(payload.decode("utf-8"))
+
+    def _write_bridge_frame(self, obj):
+        payload = json.dumps(obj).encode("utf-8")
+        self._bridge.write(self._struct.pack("<I", len(payload)) + payload)
+
     def call(self, command, params=None, confirm=False, simulate=False, permissions=None):
         self._next_id += 1
         env = {
@@ -63,17 +101,16 @@ class DawClient:
             "simulate": simulate,
             "actor": self.actor,
         }
-        if self._sock is not None:
-            self._wfile.write(json.dumps(env) + "\n")
-            self._wfile.flush()
-            line = self._rfile.readline()
+        if self._bridge is not None:
+            self._write_bridge_frame(env)
+            resp = self._read_bridge_frame()
         else:
             self.proc.stdin.write(json.dumps(env) + "\n")
             self.proc.stdin.flush()
             line = self.proc.stdout.readline()
-        if not line:
-            raise DawError("TRANSPORT_ERROR", f"sin respuesta de {command}: daw serve termino")
-        resp = json.loads(line)
+            if not line:
+                raise DawError("TRANSPORT_ERROR", f"sin respuesta de {command}: daw serve termino")
+            resp = json.loads(line)
         if not resp.get("ok"):
             err = resp.get("error") or {}
             raise DawError(err.get("code", "UNKNOWN"), err.get("message", "error sin codigo"))
@@ -88,15 +125,17 @@ class DawClient:
 
     def close(self):
         try:
-            if self._sock is not None:
-                self._wfile.close()
-                self._sock.close()
+            if self._bridge is not None:
+                self._bridge.close()
+                self._bridge = None
                 return
-            self.proc.stdin.close()
-            self.proc.wait(timeout=10)
+            if self.proc is not None:
+                self.proc.stdin.close()
+                self.proc.wait(timeout=10)
         except Exception:
             try:
-                self.proc.kill()
+                if self.proc is not None:
+                    self.proc.kill()
             except Exception:
                 pass
 

@@ -1,0 +1,5 @@
+exe=C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\daw-gui.exe
+started_alive=True
+windows=[(34868286, 'DawaiStudioWindow', 'DAWAI Studio - AI-Native DAW', True), (5964432, 'IME', 'Default IME', False), (9833494, 'MSCTFIME UI', 'MSCTFIME UI', False)]
+closed_gracefully=True
+exit_code=0

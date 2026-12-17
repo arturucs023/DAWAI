@@ -11,8 +11,9 @@ namespace daw::ai {
 
 class McpServer {
 public:
-    McpServer(daw::core::Dispatcher& dispatcher, std::vector<std::string> permissions)
-        : dispatcher_(dispatcher), permissions_(std::move(permissions)) {}
+    McpServer(daw::core::Dispatcher& dispatcher, std::vector<std::string> permissions,
+              std::string actor = "mcp")
+        : dispatcher_(dispatcher), permissions_(std::move(permissions)), actor_(std::move(actor)) {}
 
     // Procesa un mensaje JSON-RPC. nullopt = notificación (sin respuesta).
     std::optional<json::Value> handleMessage(const json::Value& msg);
@@ -27,6 +28,7 @@ private:
 
     daw::core::Dispatcher& dispatcher_;
     std::vector<std::string> permissions_;
+    std::string actor_ = "mcp";
     bool initialized_ = false;
     int64_t lastNotifiedSeq_ = 0;
 };

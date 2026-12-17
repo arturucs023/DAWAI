@@ -52,6 +52,12 @@ jobs:
           python scripts/run_tests.py --exe build/core-release/Release/daw_tests.exe --level full --jobs 4 --report build/core-release/test-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Tests daemon compartido (CTest)
+        shell: pwsh
+        run: |
+          ctest --test-dir build/core-release -C Release -R "tst_daemon" --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Smoke daw.exe info
         shell: pwsh
         run: |

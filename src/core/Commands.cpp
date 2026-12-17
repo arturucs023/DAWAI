@@ -1,10 +1,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
 #include "Commands.hpp"
+#include "core/session/PathGrants.hpp"
+#include "ipc/NamedPipeTransport_Win32.hpp"
+#include "ipc/Protocol.hpp"
+#include "ipc/Security.hpp"
 #include "audio/Analysis.hpp"
 #include "audio/AudioFile.hpp"
 #include "audio/Loudness.hpp"
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -134,36 +136,59 @@ Value statsToJson(const audio::RenderStats& st) {
 }
 
 std::string canonicalString(const fs::path& p) {
-    std::error_code ec;
-    fs::path abs = fs::absolute(p, ec);
-    fs::path canon = fs::weakly_canonical(abs, ec);
-    return canon.string();
+    const auto u8 = p.u8string();
+    std::string raw(u8.begin(), u8.end());
+    CanonicalPath cp = canonicalizePath(raw);
+    if (!cp.ok) return raw;
+    return cp.path;
+}
+
+std::wstring utf8ToWidePath(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) {
+        n = MultiByteToWideChar(CP_ACP, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+        if (n <= 0) return {};
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_ACP, 0, s.c_str(), static_cast<int>(s.size()), w.data(), n);
+        return w;
+    }
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), static_cast<int>(s.size()), w.data(), n);
+    return w;
 }
 
 bool writeTextAtomic(const std::string& path, const std::string& content, std::string& error) {
-    fs::path target(path);
-    fs::path tmp = target;
-    tmp += ".tmp";
-    {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-        if (!o) { error = "no se puede escribir: " + tmp.string(); return false; }
-        o.write(content.data(), static_cast<std::streamsize>(content.size()));
-        o.flush();
-        if (!o) { error = "error escribiendo"; return false; }
+    std::wstring wtarget = utf8ToWidePath(path);
+    if (wtarget.empty()) { error = "ruta invalida"; return false; }
+    std::wstring wtmp = wtarget + L".tmp";
+    HANDLE h = CreateFileW(wtmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { error = "no se puede escribir: " + path; return false; }
+    bool ok = true;
+    size_t done = 0;
+    while (done < content.size()) {
+        DWORD wrote = 0;
+        DWORD chunk = static_cast<DWORD>(std::min<size_t>(content.size() - done, 1u << 20));
+        if (!WriteFile(h, content.data() + done, chunk, &wrote, nullptr) || wrote == 0) { ok = false; break; }
+        done += wrote;
     }
-    std::error_code ec;
-    // Recuperación (Fase 9 base): la versión anterior queda como .bak.
-    if (fs::exists(target)) {
-        fs::path bak = target;
-        bak += ".bak";
-        fs::copy_file(target, bak, fs::copy_options::overwrite_existing, ec);
-        ec.clear();
+    if (ok) FlushFileBuffers(h);
+    CloseHandle(h);
+    if (!ok) {
+        DeleteFileW(wtmp.c_str());
+        error = "error escribiendo";
+        return false;
     }
-    fs::rename(tmp, target, ec);
-    if (ec) {
-        fs::remove(target, ec);
-        fs::rename(tmp, target, ec);
-        if (ec) { error = "no se pudo publicar el archivo: " + ec.message(); fs::remove(tmp, ec); return false; }
+    DWORD attr = GetFileAttributesW(wtarget.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        std::wstring wbak = wtarget + L".bak";
+        CopyFileW(wtarget.c_str(), wbak.c_str(), FALSE);
+    }
+    if (!MoveFileExW(wtmp.c_str(), wtarget.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DWORD e = GetLastError();
+        DeleteFileW(wtmp.c_str());
+        error = "no se pudo publicar el archivo (error " + std::to_string(static_cast<unsigned long>(e)) + ")";
+        return false;
     }
     return true;
 }
@@ -224,29 +249,23 @@ ProcResult runProcessCapture(const std::vector<std::string>& args, int timeoutMs
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     char buf[4096];
     while (true) {
-        DWORD avail = 0;
-        if (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+        // Check deadline/exit even if the child keeps producing output (timeout starvation fix).
+        DWORD wr = WaitForSingleObject(pi.hProcess, 0);
+        for (;;) {
+            DWORD avail = 0;
+            if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) break;
             DWORD n = 0;
-            if (ReadFile(hRead, buf, static_cast<DWORD>(std::min<size_t>(sizeof(buf), avail)), &n, nullptr) && n > 0)
-                res.output.append(buf, n);
-            continue;
+            if (!ReadFile(hRead, buf, static_cast<DWORD>(std::min<size_t>(sizeof(buf), avail)), &n, nullptr) || n == 0) break;
+            if (res.output.size() < 8u * 1024u * 1024u) res.output.append(buf, n);
         }
-        DWORD wr = WaitForSingleObject(pi.hProcess, 50);
-        if (wr == WAIT_OBJECT_0) {
-            DWORD avail2 = 0;
-            while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail2, nullptr) && avail2 > 0) {
-                DWORD n = 0;
-                if (!ReadFile(hRead, buf, static_cast<DWORD>(std::min<size_t>(sizeof(buf), avail2)), &n, nullptr) || n == 0) break;
-                res.output.append(buf, n);
-            }
-            break;
-        }
+        if (wr == WAIT_OBJECT_0) break;
         if (std::chrono::steady_clock::now() > deadline) {
             res.timedOut = true;
             TerminateProcess(pi.hProcess, 124);
             WaitForSingleObject(pi.hProcess, 5000);
             break;
         }
+        Sleep(5);
     }
     GetExitCodeProcess(pi.hProcess, &res.exitCode);
     CloseHandle(pi.hThread);
@@ -288,136 +307,189 @@ std::string findDawExe() {
     return "";
 }
 
-// Puente de extensiones: escucha en 127.0.0.1:puerto efímero y ejecuta en
-// ESTE dispatcher (mismo proyecto) con los permisos efectivos de la extension.
-struct ExtensionBridge {
-    SOCKET listenSock = INVALID_SOCKET;
-    std::thread th;
-    int port = 0;
-    std::atomic<bool> stop{false};
+// Puente de extensiones autenticado (Fase 2B.1): named pipe local con ACL del
+// usuario, token de un solo uso y ejecucion de peticiones en el hilo del
+// Dispatcher (nunca desde el hilo del pipe). Sustituye al antiguo TCP loopback.
+struct BridgeReplySlot {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool ready = false;
+    std::string responseJson;
 };
 
-std::string recvLineFromSocket(SOCKET s, std::string& leftover) {
-    char buf[4096];
+struct ExtensionCallState {
+    std::string token;
+    std::mutex mutex;
+    struct Pending {
+        json::Value id;
+        std::string command;
+        json::Value params;
+        std::shared_ptr<BridgeReplySlot> slot;
+    };
+    std::deque<Pending> pending;
+    bool stopping = false;
+};
+
+void resolveExtensionSlot(const std::shared_ptr<BridgeReplySlot>& slot, const std::string& json) {
+    {
+        std::lock_guard<std::mutex> lk(slot->mutex);
+        slot->responseJson = json;
+        slot->ready = true;
+    }
+    slot->cv.notify_all();
+}
+
+void extensionConnectionHandler(std::shared_ptr<daw::ipc::IConnection> conn,
+                                std::shared_ptr<ExtensionCallState> state) {
+    std::string err;
+    std::string frame;
+    if (!conn->readFrame(frame, err)) { conn->close(); return; }
+    json::Value authMsg;
+    if (!daw::ipc::parseJsonUtf8(frame, authMsg, err) || !authMsg.isObject()) { conn->close(); return; }
+    const json::Value* tok = authMsg.find("auth");
+    if (!tok || !tok->isString() || !daw::ipc::constantTimeEquals(tok->asString(), state->token)) {
+        conn->close();
+        return;
+    }
+    json::Value ok = json::Value::object();
+    ok.set("ok", json::Value::boolean(true));
+    if (!conn->writeFrame(json::stringify(ok), err)) { conn->close(); return; }
     while (true) {
-        size_t nl = leftover.find('\n');
-        if (nl != std::string::npos) {
-            std::string line = leftover.substr(0, nl);
-            leftover = leftover.substr(nl + 1);
-            return line;
+        std::string f;
+        if (!conn->readFrame(f, err)) break;
+        json::Value msg;
+        if (!daw::ipc::parseJsonUtf8(f, msg, err) || !msg.isObject()) {
+            json::Value resp = json::Value::object();
+            resp.set("id", json::Value::null());
+            resp.set("ok", json::Value::boolean(false));
+            json::Value ev = json::Value::object();
+            ev.set("code", json::Value::str("PARSE_ERROR"));
+            ev.set("message", json::Value::str("mensaje del puente invalido"));
+            resp.set("error", std::move(ev));
+            conn->writeFrame(json::stringify(resp), err);
+            continue;
         }
-        int n = recv(s, buf, static_cast<int>(sizeof(buf)), 0);
-        if (n <= 0) return "";
-        leftover.append(buf, buf + n);
-    }
-}
-
-std::shared_ptr<ExtensionBridge> startExtensionBridge(Dispatcher* disp, std::vector<std::string> effectivePerms,
-                                                      const std::string& actor) {
-    static std::once_flag wsaOnce;
-    std::call_once(wsaOnce, []() {
-        WSADATA wsa{};
-        WSAStartup(MAKEWORD(2, 2), &wsa);
-    });
-    auto bridge = std::make_shared<ExtensionBridge>();
-    bridge->listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (bridge->listenSock == INVALID_SOCKET) return nullptr;
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0;
-    if (bind(bridge->listenSock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
-        listen(bridge->listenSock, 4) != 0) {
-        closesocket(bridge->listenSock);
-        return nullptr;
-    }
-    int len = sizeof(addr);
-    if (getsockname(bridge->listenSock, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
-        closesocket(bridge->listenSock);
-        return nullptr;
-    }
-    bridge->port = ntohs(addr.sin_port);
-    SOCKET lsock = bridge->listenSock;
-    bridge->th = std::thread([bridge, disp, effectivePerms, actor, lsock]() {
-        auto* self = bridge.get();
-        while (!self->stop.load()) {
-            fd_set rfds;
-            FD_ZERO(&rfds);
-            FD_SET(lsock, &rfds);
-            timeval tv{};
-            tv.tv_sec = 0;
-            tv.tv_usec = 100000;
-            int sel = select(0, &rfds, nullptr, nullptr, &tv);
-            if (sel <= 0) continue;
-            SOCKET conn = accept(lsock, nullptr, nullptr);
-            if (conn == INVALID_SOCKET) break;
-            u_long noblock = 0;
-            ioctlsocket(conn, FIONBIO, &noblock);
-            std::string leftover;
-            while (!self->stop.load()) {
-                std::string line = recvLineFromSocket(conn, leftover);
-                if (line.empty()) break;
-                auto parsed = json::parse(line);
-                json::Value resp = json::Value::object();
-                if (!parsed.value) {
-                    resp.set("ok", json::Value::boolean(false));
-                    resp.set("error", json::Value::object());
-                    resp.findMut("error")->set("code", json::Value::str("PARSE_ERROR"));
-                    resp.findMut("error")->set("message", json::Value::str(parsed.error));
-                } else {
-                    const json::Value& env = *parsed.value;
-                    std::string command;
-                    json::Value params = json::Value::object();
-                    json::Value jid = json::Value::null();
-                    bool confirm = false;
-                    if (env.isObject()) {
-                        if (env.has("id")) jid = *env.find("id");
-                        if (env.has("command") && env.find("command")->isString()) command = env.find("command")->asString();
-                        if (env.has("params") && env.find("params")->isObject()) params = *env.find("params");
-                        if (env.has("confirm")) confirm = env.find("confirm")->asBool();
-                    }
-                    CallContext ctx;
-                    ctx.permissions = effectivePerms;
-                    ctx.actor = actor;
-                    ctx.confirm = confirm;
-                    ExecResult r = disp->execute(command, params, ctx);
-                    resp.set("id", jid);
-                    resp.set("command", json::Value::str(command));
-                    resp.set("ok", json::Value::boolean(r.ok));
-                    resp.set("stateVersion", json::Value::integer(disp->stateVersion()));
-                    if (r.ok) {
-                        resp.set("result", r.result);
-                    } else {
-                        json::Value ev = json::Value::object();
-                        ev.set("code", json::Value::str(r.error.code));
-                        ev.set("message", json::Value::str(r.error.message));
-                        if (!r.error.field.empty()) ev.set("field", json::Value::str(r.error.field));
-                        resp.set("error", std::move(ev));
-                    }
-                }
-                std::string outStr = json::stringify(resp) + "\n";
-                send(conn, outStr.c_str(), static_cast<int>(outStr.size()), 0);
+        const json::Value* idv = msg.find("id");
+        json::Value id = idv ? *idv : json::Value::null();
+        std::string command;
+        if (const json::Value* cv = msg.find("command"); cv && cv->isString()) command = cv->asString();
+        json::Value params = json::Value::object();
+        if (const json::Value* pv = msg.find("params"); pv && pv->isObject()) params = *pv;
+        if (command.empty()) {
+            json::Value resp = json::Value::object();
+            resp.set("id", id);
+            resp.set("ok", json::Value::boolean(false));
+            json::Value ev = json::Value::object();
+            ev.set("code", json::Value::str("VALIDATION_MISSING_FIELD"));
+            ev.set("message", json::Value::str("falta command"));
+            resp.set("error", std::move(ev));
+            conn->writeFrame(json::stringify(resp), err);
+            continue;
+        }
+        auto slot = std::make_shared<BridgeReplySlot>();
+        bool queueFull = false;
+        {
+            std::lock_guard<std::mutex> lk(state->mutex);
+            if (state->stopping) break;
+            if (state->pending.size() >= 64) {
+                queueFull = true;
+            } else {
+                ExtensionCallState::Pending p;
+                p.id = id;
+                p.command = command;
+                p.params = std::move(params);
+                p.slot = slot;
+                state->pending.push_back(std::move(p));
             }
-            closesocket(conn);
         }
-    });
-    return bridge;
+        if (queueFull) {
+            json::Value resp = json::Value::object();
+            resp.set("id", id);
+            resp.set("ok", json::Value::boolean(false));
+            json::Value ev = json::Value::object();
+            ev.set("code", json::Value::str("QUEUE_FULL"));
+            ev.set("message", json::Value::str("demasiadas peticiones pendientes del puente"));
+            resp.set("error", std::move(ev));
+            conn->writeFrame(json::stringify(resp), err);
+            continue;
+        }
+        std::string response;
+        {
+            std::unique_lock<std::mutex> lk(slot->mutex);
+            slot->cv.wait(lk, [&]() { return slot->ready; });
+            response = slot->responseJson;
+        }
+        if (!conn->writeFrame(response, err)) break;
+    }
+    conn->close();
 }
 
-void stopExtensionBridge(const std::shared_ptr<ExtensionBridge>& bridge) {
-    if (!bridge) return;
-    bridge->stop.store(true);
-    if (bridge->listenSock != INVALID_SOCKET) {
-        closesocket(bridge->listenSock);
-        bridge->listenSock = INVALID_SOCKET;
+bool spawnProcessForExtension(const std::vector<std::string>& args, HANDLE& hProcess, HANDLE& hRead, std::string& error) {
+    hProcess = nullptr;
+    hRead = nullptr;
+    std::string cmdline;
+    for (const auto& a : args) {
+        if (!cmdline.empty()) cmdline.push_back(' ');
+        cmdline += quoteArg(a);
     }
-    if (bridge->th.joinable()) bridge->th.join();
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE readPipe = nullptr, writePipe = nullptr;
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) { error = "CreatePipe fallo"; return false; }
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul ? nul : INVALID_HANDLE_VALUE;
+    si.hStdOutput = writePipe;
+    si.hStdError = writePipe;
+    PROCESS_INFORMATION pi{};
+    std::wstring wcmd;
+    {
+        int len = MultiByteToWideChar(CP_UTF8, 0, cmdline.c_str(), -1, nullptr, 0);
+        wcmd.assign(static_cast<size_t>(std::max(0, len - 1)), L'\0');
+        if (len > 1) MultiByteToWideChar(CP_UTF8, 0, cmdline.c_str(), -1, wcmd.data(), len);
+    }
+    BOOL ok = CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(writePipe);
+    if (nul) CloseHandle(nul);
+    if (!ok) {
+        CloseHandle(readPipe);
+        error = "no se pudo lanzar el subproceso de extension";
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    hProcess = pi.hProcess;
+    hRead = readPipe;
+    return true;
 }
 
 bool readTextFile(const std::string& path, std::string& out, std::string& error) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) { error = "no se puede abrir: " + path; return false; }
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::wstring w = utf8ToWidePath(path);
+    if (w.empty()) { error = "ruta invalida"; return false; }
+    HANDLE h = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { error = "no se puede abrir: " + path; return false; }
+    out.clear();
+    char buf[64 * 1024];
+    while (true) {
+        DWORD got = 0;
+        if (!ReadFile(h, buf, sizeof(buf), &got, nullptr)) {
+            CloseHandle(h);
+            error = "error leyendo: " + path;
+            return false;
+        }
+        if (got == 0) break;
+        out.append(buf, got);
+        if (out.size() > 128u * 1024u * 1024u) {
+            CloseHandle(h);
+            error = "archivo demasiado grande: " + path;
+            return false;
+        }
+    }
+    CloseHandle(h);
     return true;
 }
 
@@ -495,7 +567,7 @@ std::vector<CommandSpec> buildSpecs() {
            P{"bitDepth", "string", false, "pcm16|pcm24|float32"}}),
         S("transport.get", "Estado del transporte.", "read", false, false, {}),
         S("transport.set_tempo", "Fija el tempo del proyecto (20..300 BPM).", "edit", false, true, {P{"bpm", "number", true, ""}}),
-        S("transport.set_position", "Mueve la posición de reproducción (ticks).", "edit", false, true, {P{"tick", "integer", true, ">=0"}}),
+        S("transport.set_position", "Mueve la posición de reproducción (ticks).", "edit", false, false, {P{"tick", "integer", true, ">=0"}}),
         S("transport.play", "Reproduce (error TRANSPORT_ERROR si no hay motor/dispositivo).", "edit", false, false, {}),
         S("transport.stop", "Detiene la reproducción.", "edit", false, false, {}),
         S("mixer.get_channel", "Canal de mezcla de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
@@ -539,7 +611,7 @@ std::vector<CommandSpec> buildSpecs() {
         S("extensions.list", "Extensiones registradas en la sesion.", "read", false, false, {}),
         S("extensions.info", "Ficha de una extension registrada.", "read", false, false, {P{"extensionId", "string", true, ""}}),
         S("extensions.unload", "Retira una extension del registro.", "edit", false, false, {P{"extensionId", "string", true, ""}}),
-        S("extensions.call", "Ejecuta una accion de extension (subproceso Python, permisos minimos).", "edit", false, false,
+        S("extensions.call", "Ejecuta una accion de extension (subproceso Python, permisos minimos).", "edit", false, true,
           {P{"extensionId", "string", true, ""}, P{"action", "string", true, ""}, P{"params", "object", false, ""}}),
         S("learn.list", "Catalogo de lecciones interactivas del Learning System.", "read", false, false, {}),
         S("learn.start", "Inicia (o continua) una leccion interactiva.", "read", false, false, {P{"lessonId", "string", true, ""}}),
@@ -715,33 +787,33 @@ std::vector<CommandSpec> buildSpecs() {
         S("library.list", "Lista bibliotecas registradas y colecciones.", "read", false, false, {}),
         S("library.add", "Registra una carpeta como biblioteca y la escanea (no copia archivos).", "file", false, false,
           {P{"path", "string", true, ""}, P{"name", "string", false, ""}}),
-        S("library.remove", "Elimina una biblioteca del registro (no borra archivos).", "edit", false, true,
+        S("library.remove", "Elimina una biblioteca del registro (no borra archivos).", "edit", false, false,
           {P{"libraryId", "string", true, ""}}),
         S("library.scan", "Escaneo incremental de bibliotecas (detecta nuevos/modificados/eliminados/duplicados).", "file", false, false,
           {P{"libraryId", "string", false, "defecto: todas"}}),
         S("library.get_metadata", "Metadatos completos (con picos) de una entrada indexada por ruta.", "read", false, false,
           {P{"path", "string", true, ""}}),
-        S("library.set_tags", "Fija las etiquetas de una entrada.", "edit", false, true,
+        S("library.set_tags", "Fija las etiquetas de una entrada.", "edit", false, false,
           {P{"path", "string", true, ""}, P{"tags", "array", true, ""}}),
-        S("library.set_favorite", "Marca/desmarca una entrada como favorita.", "edit", false, true,
+        S("library.set_favorite", "Marca/desmarca una entrada como favorita.", "edit", false, false,
           {P{"path", "string", true, ""}, P{"favorite", "boolean", true, ""}}),
-        S("library.set_metadata", "Correccion manual de BPM/tonalidad estimados.", "edit", false, true,
+        S("library.set_metadata", "Correccion manual de BPM/tonalidad estimados.", "edit", false, false,
           {P{"path", "string", true, ""}, P{"bpm", "number", false, "20..300"}, P{"key", "string", false, ""}}),
         S("library.preview", "Previsualiza un sample indexado (motor separado).", "file", false, false,
           {P{"path", "string", true, ""}}),
         S("library.stop_preview", "Detiene la previsualizacion.", "edit", false, false, {}),
         S("library.get_collections", "Lista colecciones de sonidos.", "read", false, false, {}),
-        S("library.create_collection", "Crea una coleccion vacia.", "edit", false, true,
+        S("library.create_collection", "Crea una coleccion vacia.", "edit", false, false,
           {P{"name", "string", true, ""}}),
-        S("library.add_to_collection", "Anade un sonido indexado a una coleccion.", "edit", false, true,
+        S("library.add_to_collection", "Anade un sonido indexado a una coleccion.", "edit", false, false,
           {P{"collectionId", "string", true, ""}, P{"path", "string", true, ""}}),
-        S("library.remove_from_collection", "Quita un sonido de una coleccion.", "edit", false, true,
+        S("library.remove_from_collection", "Quita un sonido de una coleccion.", "edit", false, false,
           {P{"collectionId", "string", true, ""}, P{"path", "string", true, ""}}),
         S("library.load_sample", "Carga un sample indexado en Playlist (clip) o en un Sampler.", "edit", false, true,
           {P{"path", "string", true, ""}, P{"trackId", "integer", false, ""},
            P{"target", "string", false, "playlist|sampler"}, P{"startTick", "integer", false, "defecto: fin de la pista"}}),
         S("effects.list", "Cadena de efectos de una pista.", "read", false, false, {P{"trackId", "integer", true, ""}}),
-        S("effects.add", "Añade un efecto interno (eq|compressor|delay) a la cadena.", "edit", false, true,
+        S("effects.add", "Añade un efecto interno de la cadena (18 tipos; ver effects.list/capabilities).", "edit", false, true,
           {P{"trackId", "integer", true, ""}, P{"kind", "string", true, "eq|compressor|delay"}, P{"enabled", "boolean", false, ""}}),
         S("effects.remove", "Elimina un efecto de la cadena (destructivo).", "delete", true, true,
           {P{"trackId", "integer", true, ""}, P{"effectId", "integer", true, ""}}),
@@ -755,13 +827,13 @@ std::vector<CommandSpec> buildSpecs() {
         S("pdc.set_enabled", "Activa/desactiva la compensacion de latencia del proyecto.", "edit", false, true,
           {P{"enabled", "boolean", true, ""}}),
         S("recording.list_devices", "Dispositivos de entrada disponibles.", "read", false, false, {}),
-        S("recording.start", "Inicia grabacion en una pista (toma nueva, nunca sobrescribe).", "edit", false, true,
+        S("recording.start", "Inicia grabacion en una pista (toma nueva, nunca sobrescribe).", "edit", false, false,
           {P{"trackId", "integer", true, ""}, P{"deviceIndex", "integer", false, "defecto -1 (por defecto)"},
            P{"channels", "integer", false, "1|2 def 2"}, P{"monitor", "boolean", false, "monitorizar en vivo"},
            P{"startTick", "integer", false, "posicion del clip al parar"}}),
         S("recording.stop", "Detiene y crea el clip de audio con la toma.", "edit", false, true,
           {P{"trackId", "integer", false, ""}, P{"name", "string", false, ""}, P{"startTick", "integer", false, ""}}),
-        S("recording.cancel", "Detiene y descarta la toma en curso.", "delete", false, true, {}),
+        S("recording.cancel", "Detiene y descarta la toma en curso.", "delete", false, false, {}),
         S("recording.status", "Estado de la grabacion en curso.", "read", false, false, {}),
     };
 }
@@ -769,7 +841,9 @@ std::vector<CommandSpec> buildSpecs() {
 } // namespace
 
 Dispatcher::Dispatcher() : specs_(buildSpecs()) {
-    allowDir(".");
+    // Fase 2B.1 security: the working directory is NOT an implicit universal
+    // exception. Callers must grant directories explicitly via allowDir() or a
+    // session PathGrants policy.
 }
 
 Dispatcher::~Dispatcher() {
@@ -780,6 +854,35 @@ Dispatcher::~Dispatcher() {
     }
     for (auto& j : jobs) {
         j->cancel->store(true);
+        if (j->th.joinable()) j->th.join();
+    }
+}
+
+bool Dispatcher::hasActiveJobs() const {
+    std::vector<std::shared_ptr<Job>> jobs;
+    {
+        std::lock_guard<std::mutex> lk(jobsMutex_);
+        for (const auto& kv : jobs_) jobs.push_back(kv.second);
+    }
+    for (const auto& j : jobs) {
+        std::lock_guard<std::mutex> lk(j->mutex);
+        if (j->state == "running") return true;
+    }
+    return false;
+}
+
+void Dispatcher::reapFinishedJobThreads() {
+    std::vector<std::shared_ptr<Job>> done;
+    {
+        std::lock_guard<std::mutex> lk(jobsMutex_);
+        for (const auto& kv : jobs_) {
+            auto& j = kv.second;
+            std::lock_guard<std::mutex> jl(j->mutex);
+            if ((j->state == "done" || j->state == "failed" || j->state == "cancelled") && j->th.joinable())
+                done.push_back(j);
+        }
+    }
+    for (auto& j : done) {
         if (j->th.joinable()) j->th.join();
     }
 }
@@ -915,9 +1018,27 @@ bool Dispatcher::restore(const json::Value& snap) {
 }
 
 void Dispatcher::allowDir(const std::string& path) {
-    std::string canon = canonicalString(fs::path(path));
-    if (std::find(allowedDirs_.begin(), allowedDirs_.end(), canon) == allowedDirs_.end())
-        allowedDirs_.push_back(canon);
+    CanonicalPath cp = canonicalizePath(path);
+    if (!cp.ok) return;
+    if (std::find(allowedDirs_.begin(), allowedDirs_.end(), cp.path) == allowedDirs_.end())
+        allowedDirs_.push_back(cp.path);
+}
+
+void Dispatcher::revokeDir(const std::string& path) {
+    CanonicalPath cp = canonicalizePath(path);
+    if (!cp.ok) return;
+    allowedDirs_.erase(std::remove_if(allowedDirs_.begin(), allowedDirs_.end(),
+                                      [&](const std::string& d) { return pathWithinDirectory(d, cp.path) && pathWithinDirectory(cp.path, d); }),
+                       allowedDirs_.end());
+}
+
+void Dispatcher::clearAllowedDirs() {
+    allowedDirs_.clear();
+}
+
+void Dispatcher::setAllowedDirs(const std::vector<std::string>& dirs) {
+    allowedDirs_.clear();
+    for (const auto& d : dirs) allowDir(d);
 }
 
 std::string Dispatcher::projectDirString() const {
@@ -925,27 +1046,22 @@ std::string Dispatcher::projectDirString() const {
         fs::path p(project_.filePath);
         if (p.has_parent_path()) return p.parent_path().string();
     }
-    return canonicalString(".");
+    CanonicalPath cp = canonicalizePath(".");
+    return cp.ok ? cp.path : ".";
 }
 
 bool Dispatcher::pathAllowed(const std::string& path, std::string& canonicalOut) const {
-    std::string canon = canonicalString(fs::path(path));
-    canonicalOut = canon;
-    if (allowedDirs_.empty()) return false;
-    for (const auto& dir : allowedDirs_) {
-        std::string d = canonicalString(fs::path(dir));
-        if (canon == d) return true;
-        if (canon.size() > d.size() && canon.compare(0, d.size(), d) == 0 &&
-            (canon[d.size()] == '\\' || canon[d.size()] == '/')) return true;
-    }
-    return false;
+    std::string err;
+    if (!pathAllowedByDirs(path, allowedDirs_, canonicalOut, err)) return false;
+    return true;
 }
 
-void Dispatcher::afterMutation() {
+std::optional<std::string> Dispatcher::afterMutation() {
     if (transport.publish) {
         auto err = transport.publish(project_);
-        (void)err; // el aviso de fallo de publicación se refleja en comandos de transporte/render
+        if (err) return err;
     }
+    return std::nullopt;
 }
 
 void Dispatcher::appendLog(LogEntry entry) {
@@ -1016,6 +1132,36 @@ ExecResult Dispatcher::execute(const std::string& command, const json::Value& pa
     return r;
 }
 
+ExecResult Dispatcher::executeNested(const std::string& command, const json::Value& params, const CallContext& ctx) {
+    ExecResult res;
+    if (nestedDepth_ >= 8) {
+        res.error = validationError("INVALID_OPERATION", "anidamiento de comandos demasiado profundo");
+        return res;
+    }
+    if (command == "system.batch") {
+        res.error = validationError("INVALID_OPERATION", "system.batch no puede anidarse");
+        return res;
+    }
+    const CommandSpec* spec = findSpec(command);
+    if (!spec) { res.error = validationError("UNSUPPORTED", "comando no disponible: " + command); return res; }
+    if (!isObjectOrNull(params)) { res.error = validationError("VALIDATION_INVALID_TYPE", "params debe ser un objeto"); return res; }
+    if (!ctx.hasPermission(spec->permission)) {
+        res.error = validationError("PERMISSION_DENIED", "falta el permiso '" + spec->permission + "' para " + command);
+        return res;
+    }
+    if (spec->destructive && !ctx.confirm) {
+        res.error = validationError("CONFIRMATION_REQUIRED", "operaci?n destructiva: exige confirm:true");
+        return res;
+    }
+    nestedDepth_++;
+    struct DepthGuard { int& d; ~DepthGuard() { --d; } } guard{nestedDepth_};
+    Outcome out = handle(command, params, ctx);
+    if (!out.ok) { res.error = out.error; res.failedIndex = out.failedIndex; return res; }
+    res.ok = true;
+    res.result = std::move(out.result);
+    return res;
+}
+
 ExecResult Dispatcher::executeInternal(const std::string& command, const json::Value& params, const CallContext& ctx) {
     ExecResult res;
     const CommandSpec* spec = findSpec(command);
@@ -1032,32 +1178,27 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
         return res;
     }
     if (spec->destructive && !ctx.confirm) {
-        res.error = validationError("CONFIRMATION_REQUIRED", "operación destructiva: exige confirm:true");
+        res.error = validationError("CONFIRMATION_REQUIRED", "operaci?n destructiva: exige confirm:true");
         return res;
     }
 
-    // Lote atómico: un solo snapshot e historial para todo el lote.
+    bool effectiveMutating = spec->mutating;
     if (command == "system.batch") {
-        if (auto e = checkUnknown(params, *spec)) { res.error = *e; return res; }
-        const Value* cmds = params.find("commands");
-        if (!cmds || !cmds->isArray()) { res.error = validationError("VALIDATION_MISSING_FIELD", "falta commands (array)", "commands"); return res; }
-        std::vector<BatchItem> items;
-        for (const auto& it : cmds->asArray()) {
-            if (!it.isObject()) { res.error = validationError("VALIDATION_INVALID_TYPE", "cada comando del lote debe ser objeto"); return res; }
-            const Value* c = it.find("command");
-            if (!c || !c->isString()) { res.error = validationError("VALIDATION_MISSING_FIELD", "falta command en el lote", "command"); return res; }
-            BatchItem bi;
-            bi.command = c->asString();
-            if (const Value* pr = it.find("params")) bi.params = *pr;
-            items.push_back(std::move(bi));
+        effectiveMutating = false;
+        if (const Value* cmds = params.find("commands"); cmds && cmds->isArray()) {
+            for (const auto& it : cmds->asArray()) {
+                if (!it.isObject()) continue;
+                const Value* c = it.find("command");
+                if (!c || !c->isString()) continue;
+                const CommandSpec* sub = findSpec(c->asString());
+                if (sub && sub->mutating) { effectiveMutating = true; break; }
+            }
         }
-        return executeBatch(items, ctx);
     }
 
-    // Estado completo previo (proyecto + historial + versión) para rollback/simulate.
-    Value preSnap = snapshot();
-    auto preUndo = undoStack_;
-    auto preRedo = redoStack_;
+    const bool needSnapshot = effectiveMutating || ctx.simulate;
+    Value preSnap;
+    std::vector<Value> preUndo, preRedo;
     int64_t preVersion = stateVersion_;
     int64_t preLogicalPos = logicalPositionTick_;
     bool preHasRender = hasLastRender_;
@@ -1066,47 +1207,81 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
     auto preSubs = subscriptions_;
     int64_t preNextSub = nextSubscriptionId_;
     LearnSession preLearn = learnSession_;
+    Value preLearnProgress = learnProgress_;
+    bool preLearnLoaded = learnLoaded_;
+    Value preLibraryDb = libraryDb_;
+    bool preLibraryLoaded = libraryDbLoaded_;
+    bool preHasLibrary = hasLibrary_;
+    Value preLibrary = lastLibrary_;
+    bool preHasPluginScan = hasPluginScan_;
+    Value prePluginScan = lastPluginScan_;
     std::string preFilePath = project_.filePath;
+    std::string prePreviewPath = lastPreviewPath_;
+    auto preExtensions = extensions_;
+    if (needSnapshot) {
+        preSnap = snapshot();
+        preUndo = undoStack_;
+        preRedo = redoStack_;
+    }
 
-    Outcome out = handle(command, params, ctx);
-    if (!out.ok) {
-        restore(preSnap);
-        undoStack_ = preUndo; redoStack_ = preRedo;
-        stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
-        hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
+    auto rollback = [&]() {
+        if (needSnapshot) {
+            restore(preSnap);
+            undoStack_ = preUndo;
+            redoStack_ = preRedo;
+        }
+        stateVersion_ = preVersion;
+        logicalPositionTick_ = preLogicalPos;
+        hasLastRender_ = preHasRender;
+        lastRenderStats_ = preRenderStats;
         allowedDirs_ = preAllowed;
         subscriptions_ = preSubs;
         nextSubscriptionId_ = preNextSub;
         learnSession_ = preLearn;
+        learnProgress_ = preLearnProgress;
+        learnLoaded_ = preLearnLoaded;
+        libraryDb_ = preLibraryDb;
+        libraryDbLoaded_ = preLibraryLoaded;
+        hasLibrary_ = preHasLibrary;
+        lastLibrary_ = preLibrary;
+        hasPluginScan_ = preHasPluginScan;
+        lastPluginScan_ = prePluginScan;
         project_.filePath = preFilePath;
+        lastPreviewPath_ = prePreviewPath;
+        extensions_ = preExtensions;
+    };
+
+    Outcome out = handle(command, params, ctx);
+    if (!out.ok) {
+        rollback();
         res.error = out.error;
+        res.failedIndex = out.failedIndex;
         return res;
     }
 
     const bool specialHistory = (command == "project.create" || command == "project.load" ||
                                  command == "project.load_backup" ||
                                  command == "history.undo" || command == "history.redo");
-    if (spec->mutating) {
+    if (ctx.simulate) {
+        // Simulate must never commit a revision, undo entry, publish or mutate
+        // session state. External side effects are guarded by handlers.
+        rollback();
+        if (out.result.isObject()) out.result.set("simulated", Value::boolean(true));
+    } else if (effectiveMutating) {
         if (!specialHistory) {
             undoStack_.push_back(preSnap);
             if (undoStack_.size() > 100) undoStack_.erase(undoStack_.begin());
             redoStack_.clear();
         }
         stateVersion_ = preVersion + 1;
-    }
-    if (ctx.simulate) {
-        restore(preSnap);
-        undoStack_ = preUndo; redoStack_ = preRedo;
-        stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
-        hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
-        allowedDirs_ = preAllowed;
-        subscriptions_ = preSubs;
-        nextSubscriptionId_ = preNextSub;
-        learnSession_ = preLearn;
-        project_.filePath = preFilePath;
-        if (out.result.isObject()) out.result.set("simulated", Value::boolean(true));
-    } else if (spec->mutating) {
-        afterMutation();
+        if (auto pubErr = afterMutation()) {
+            // The project and engine must not silently diverge: rollback the
+            // logical transaction and report the publish error. External side
+            // effects already performed by handlers are documented as non-rollbackable.
+            rollback();
+            res.error = validationError("PUBLISH_FAILED", "no se pudo publicar el proyecto al motor: " + *pubErr);
+            return res;
+        }
     }
     res.ok = true;
     res.result = std::move(out.result);
@@ -1114,77 +1289,16 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
 }
 
 ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const CallContext& ctx) {
-    ExecResult res;
-    Value preSnap = snapshot();
-    auto preUndo = undoStack_;
-    auto preRedo = redoStack_;
-    int64_t preVersion = stateVersion_;
-    int64_t preLogicalPos = logicalPositionTick_;
-    bool preHasRender = hasLastRender_;
-    Value preRenderStats = lastRenderStats_;
-    auto preAllowed = allowedDirs_;
-    auto preSubs = subscriptions_;
-    int64_t preNextSub = nextSubscriptionId_;
-    LearnSession preLearn = learnSession_;
-    std::string preFilePath = project_.filePath;
-
-    // En simulate, cada subcomando trabaja sobre el estado simulado acumulado
-    // y al final se restaura todo (mismo restore de abajo, sin historial nuevo).
-    Value results = Value::array();
-    bool anyMutating = false;
-    for (size_t i = 0; i < items.size(); ++i) {
-        // Bypass de la gestión de historial por comando: ejecutamos vía execute()
-        // pero restauramos/pisamos su historial al final del lote.
-        ExecResult sub = execute(items[i].command, items[i].params, ctx);
-        if (!sub.ok) {
-            restore(preSnap);
-            undoStack_ = preUndo; redoStack_ = preRedo;
-            stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
-            hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
-            allowedDirs_ = preAllowed;
-            subscriptions_ = preSubs;
-            nextSubscriptionId_ = preNextSub;
-            learnSession_ = preLearn;
-            project_.filePath = preFilePath;
-            res.error = sub.error;
-            res.failedIndex = static_cast<int>(i);
-            return res;
-        }
-        if (const CommandSpec* s = findSpec(items[i].command)) if (s->mutating) anyMutating = true;
+    Value params = Value::object();
+    Value arr = Value::array();
+    for (const auto& it : items) {
         Value entry = Value::object();
-        entry.set("command", Value::str(items[i].command));
-        entry.set("result", sub.result);
-        results.push(std::move(entry));
+        entry.set("command", Value::str(it.command));
+        entry.set("params", it.params);
+        arr.push(std::move(entry));
     }
-    if (ctx.simulate) {
-        restore(preSnap);
-        undoStack_ = preUndo; redoStack_ = preRedo;
-        stateVersion_ = preVersion; logicalPositionTick_ = preLogicalPos;
-        hasLastRender_ = preHasRender; lastRenderStats_ = preRenderStats;
-        allowedDirs_ = preAllowed;
-        subscriptions_ = preSubs;
-        nextSubscriptionId_ = preNextSub;
-        learnSession_ = preLearn;
-        project_.filePath = preFilePath;
-    } else {
-        // Historial del lote = una sola entrada (el estado previo al lote).
-        undoStack_ = preUndo;
-        redoStack_ = preRedo;
-        if (anyMutating) {
-            undoStack_.push_back(preSnap);
-            if (undoStack_.size() > 100) undoStack_.erase(undoStack_.begin());
-            redoStack_.clear();
-            stateVersion_ = preVersion + 1;
-            afterMutation();
-        }
-    }
-    res.ok = true;
-    Value r = Value::object();
-    r.set("results", std::move(results));
-    r.set("count", Value::integer(static_cast<int64_t>(items.size())));
-    if (ctx.simulate) r.set("simulated", Value::boolean(true));
-    res.result = std::move(r);
-    return res;
+    params.set("commands", std::move(arr));
+    return execute("system.batch", params, ctx);
 }
 
 Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Value& params, const CallContext& ctx) {
@@ -1193,6 +1307,38 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     if (auto e = checkUnknown(params, *spec)) return errOut(*e);
     Project& p = project_;
     Error err;
+
+    if (name == "system.batch") {
+        const Value* cmds = params.find("commands");
+        if (!cmds || !cmds->isArray())
+            return errOut("VALIDATION_MISSING_FIELD", "falta commands (array)", "commands");
+        Value results = Value::array();
+        for (size_t i = 0; i < cmds->asArray().size(); ++i) {
+            const auto& it = cmds->asArray()[i];
+            if (!it.isObject()) return errOut("VALIDATION_INVALID_TYPE", "cada comando del lote debe ser objeto");
+            const Value* c = it.find("command");
+            if (!c || !c->isString())
+                return errOut("VALIDATION_MISSING_FIELD", "falta command en el lote", "command");
+            Value subParams = Value::object();
+            if (const Value* pr = it.find("params")) subParams = *pr;
+            ExecResult sub = executeNested(c->asString(), subParams, ctx);
+            if (!sub.ok) {
+                Outcome o;
+                o.ok = false;
+                o.error = sub.error;
+                o.failedIndex = static_cast<int>(i);
+                return o;
+            }
+            Value entry = Value::object();
+            entry.set("command", Value::str(c->asString()));
+            entry.set("result", sub.result);
+            results.push(std::move(entry));
+        }
+        Value r = Value::object();
+        r.set("results", std::move(results));
+        r.set("count", Value::integer(static_cast<int64_t>(cmds->asArray().size())));
+        return okOut(std::move(r));
+    }
 
     auto needTrack = [&](int64_t tid, Track*& out) -> std::optional<Outcome> {
         out = p.findTrack(tid);
@@ -1236,6 +1382,10 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         Project np;
         np.id = 1; np.nextId = 2; np.name = pname; np.tempoBpm = bpm;
         p = np;
+        if (!ctx.simulate) {
+            projectLease_.reset();
+            savedStamp_ = FileStamp{};
+        }
         undoStack_.clear(); redoStack_.clear();
         logicalPositionTick_ = 0;
         hasLastRender_ = false; lastRenderStats_ = Value::null();
@@ -1252,11 +1402,45 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (!pathAllowed(path, canon))
             return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
         std::string content = json::stringify(projectDocumentToJson(p), pretty);
-        if (!ctx.simulate) {
+        const bool simulateSave = ctx.simulate;
+        if (!simulateSave) {
+            // Fase 2B.1: cooperative per-path lease (duplicate sessions/procs)
+            // plus external-modification check before overwriting.
+            const bool persistentSame = persistentProjectLock_ && projectLease_ &&
+                                        sameCanonicalPath(projectLease_->canonicalPath(), canon);
+            std::unique_ptr<ProjectFileLease> newLease;
+            if (!persistentSame) {
+                newLease = std::make_unique<ProjectFileLease>();
+                bool busy = false;
+                std::string lerr;
+                if (!newLease->acquire(canon, busy, lerr))
+                    return errOut(busy ? "PROJECT_LOCKED" : "IO_ERROR", lerr, "path");
+            }
+            const bool exists = projectFileExists(canon);
+            if (savedStamp_.valid && sameCanonicalPath(savedStamp_.canonicalPath, canon)) {
+                if (!exists)
+                    return errOut("EXTERNAL_MODIFICATION", "el archivo del proyecto fue eliminado externamente", "path");
+                FileStamp current;
+                std::string ferr;
+                if (!computeFileStamp(canon, current, ferr))
+                    return errOut("EXTERNAL_MODIFICATION", "no se pudo verificar el archivo antes de guardar: " + ferr, "path");
+                if (!sameFileStamp(savedStamp_, current))
+                    return errOut("EXTERNAL_MODIFICATION",
+                                  "el archivo fue modificado externamente desde la ultima carga/guardado", "path");
+            } else if (exists) {
+                return errOut("FILE_EXISTS",
+                              "el archivo ya existe y no fue cargado/guardado por esta sesion; evite sobrescritura silenciosa",
+                              "path");
+            }
             std::string werr;
             if (!writeTextAtomic(canon, content, werr)) return errOut("IO_ERROR", werr, "path");
+            FileStamp newStamp;
+            std::string serr;
+            if (!computeFileStamp(canon, newStamp, serr))
+                return errOut("IO_ERROR", "guardado realizado pero no se pudo verificar el archivo: " + serr, "path");
+            savedStamp_ = newStamp;
+            if (persistentProjectLock_ && newLease) projectLease_ = std::move(newLease);
             p.filePath = canon;
-            allowDir(fs::path(canon).parent_path().string());
         }
         Value j = Value::object();
         j.set("path", Value::str(canon));
@@ -1272,6 +1456,16 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         std::string canon;
         if (!pathAllowed(path, canon))
             return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        const bool persistentSame = persistentProjectLock_ && projectLease_ &&
+                                    sameCanonicalPath(projectLease_->canonicalPath(), canon);
+        std::unique_ptr<ProjectFileLease> newLease;
+        if (!ctx.simulate && !persistentSame) {
+            newLease = std::make_unique<ProjectFileLease>();
+            bool busy = false;
+            std::string lerr;
+            if (!newLease->acquire(canon, busy, lerr))
+                return errOut(busy ? "PROJECT_LOCKED" : "IO_ERROR", lerr, "path");
+        }
         std::string content;
         std::string rerr;
         if (!readTextFile(canon, content, rerr)) return errOut("IO_ERROR", rerr, "path");
@@ -1279,12 +1473,19 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (!parsed.value) return errOut("PARSE_ERROR", "JSON inválido: " + parsed.error);
         Project loaded;
         if (auto e = projectFromDocumentJson(*parsed.value, loaded)) return errOut(*e);
+        FileStamp loadedStamp;
+        if (!ctx.simulate) {
+            std::string ferr;
+            if (!computeFileStamp(canon, loadedStamp, ferr))
+                return errOut("IO_ERROR", "no se pudo verificar el archivo cargado: " + ferr, "path");
+        }
         loaded.filePath = canon;
         p = std::move(loaded);
         if (!ctx.simulate) {
+            savedStamp_ = loadedStamp;
+            if (persistentProjectLock_ && newLease) projectLease_ = std::move(newLease);
             undoStack_.clear(); redoStack_.clear();
             logicalPositionTick_ = 0;
-            allowDir(fs::path(canon).parent_path().string());
             // La publicacion al motor la hace Dispatcher::execute via afterMutation().
             // (Antes project.load no era mutating-effectivo y el hilo WASAPI se
             //  quedaba con el renderer vacio del arranque: transporte en silencio.)
@@ -1781,7 +1982,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return okOut(std::move(j));
         }
         if (name == "audio.preview_stop") {
-            if (transport.previewStop) transport.previewStop();
+            if (!ctx.simulate && transport.previewStop) transport.previewStop();
             return okOut(Value::object());
         }
         std::string src;
@@ -1792,11 +1993,13 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         audio::WavData wav;
         std::string werr;
         if (!audio::readWav(canon, wav, werr)) return errOut("IO_ERROR", werr, "path");
-        if (!transport.previewPlay) return errOut("TRANSPORT_ERROR", "sin motor de preview configurado en este proceso");
-        if (auto perr = transport.previewPlay(canon)) return errOut("TRANSPORT_ERROR", *perr, "path");
-        lastPreviewPath_ = canon;
+        if (!ctx.simulate) {
+            if (!transport.previewPlay) return errOut("TRANSPORT_ERROR", "sin motor de preview configurado en este proceso");
+            if (auto perr = transport.previewPlay(canon)) return errOut("TRANSPORT_ERROR", *perr, "path");
+            lastPreviewPath_ = canon;
+        }
         Value j = Value::object();
-        j.set("playing", Value::boolean(true));
+        j.set("playing", Value::boolean(!ctx.simulate));
         j.set("path", Value::str(canon));
         j.set("durationSeconds", Value::number(wav.durationSeconds()));
         return okOut(std::move(j));
@@ -3376,8 +3579,10 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (!pathAllowed(dir, canon))
             return errOut("PERMISSION_DENIED", "directory fuera de los directorios permitidos: " + dir, "directory");
         std::error_code ec;
-        fs::create_directories(canon, ec);
-        if (ec) return errOut("IO_ERROR", "no se pudo crear el directorio: " + ec.message(), "directory");
+        if (!ctx.simulate) {
+            fs::create_directories(canon, ec);
+            if (ec) return errOut("IO_ERROR", "no se pudo crear el directorio: " + ec.message(), "directory");
+        }
         audio::RenderOptions opt;
         opt.sampleRate = p.sampleRate;
         opt.channels = 2;
@@ -3499,6 +3704,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     };
 
     if (name == "plugin.scan") {
+        if (ctx.simulate) return errOut("INVALID_OPERATION", "simulate no disponible para plugin.scan (ejecuta plugins externos)");
         std::vector<std::string> dirs;
         if (const Value* arr = params.find("directories")) {
             if (!arr->isArray()) return errOut("VALIDATION_INVALID_TYPE", "directories debe ser array de rutas", "directories");
@@ -3511,8 +3717,15 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             }
         }
         if (dirs.empty()) {
-            dirs = {"C:\\Program Files\\Common Files\\CLAP", "C:\\Program Files\\Common Files\\VST3",
-                    "C:\\Program Files\\VSTPlugins", projectDirString()};
+            std::vector<std::string> candidates = {
+                "C:\\Program Files\\Common Files\\CLAP",
+                "C:\\Program Files\\Common Files\\VST3",
+                "C:\\Program Files\\VSTPlugins",
+                projectDirString()};
+            for (const auto& cand : candidates) {
+                std::string canonDir;
+                if (pathAllowed(cand, canonDir)) dirs.push_back(canonDir);
+            }
         }
         Value results = Value::array();
         for (const auto& dir : dirs) {
@@ -3520,6 +3733,10 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (!fs::exists(dir)) continue;
             for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
                 if (!it->is_regular_file(ec)) continue;
+                // Resolve symlinks/junctions per entry and verify containment in the allowed dir.
+                CanonicalPath fileCanon = canonicalizePath(it->path().string());
+                if (!fileCanon.ok || !pathWithinDirectory(fileCanon.path, dir)) continue;
+                const std::string scanPath = fileCanon.path;
                 std::string fname = it->path().filename().string();
                 auto endsWith = [&](const char* suf) {
                     size_t n = std::strlen(suf);
@@ -3529,9 +3746,9 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                     daw::plugins::PluginInfo info;
                     std::string serr;
                     Value entry = Value::object();
-                    entry.set("path", Value::str(it->path().string()));
+                    entry.set("path", Value::str(scanPath));
                     entry.set("format", Value::str("clap"));
-                    if (daw::plugins::scanClapPlugin(it->path().string(), info, serr)) {
+                    if (daw::plugins::scanClapPlugin(scanPath, info, serr)) {
                         entry = pluginInfoJson(info);
                     } else {
                         entry.set("loadable", Value::boolean(false));
@@ -3540,7 +3757,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                     results.push(std::move(entry));
                 } else if (endsWith(".vst3")) {
                     std::string serr;
-                    auto classes = daw::plugins::scanVst3Classes(it->path().string(), serr);
+                    auto classes = daw::plugins::scanVst3Classes(scanPath, serr);
                     if (classes.empty()) {
                         Value entry = Value::object();
                         entry.set("path", Value::str(it->path().string()));
@@ -3928,7 +4145,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 sc.unchanged = static_cast<int>(oldByPath.size());
                 if (apply) {
                     lib.set("available", Value::boolean(false));
-                    saveLibraryDb();
+                    if (!ctx.simulate) saveLibraryDb();
                 }
                 return sc;
             }
@@ -4033,7 +4250,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                         if (alive.count(ip.asString())) items.push(ip);
                     col.set("items", std::move(items));
                 }
-                saveLibraryDb();
+                if (!ctx.simulate) saveLibraryDb();
             }
             return sc;
         };
@@ -4374,8 +4591,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         }
         if (name == "library.preview" || name == "library.stop_preview") {
             if (name == "library.stop_preview") {
-                if (transport.previewStop) transport.previewStop();
-                lastPreviewPath_.clear();
+                if (!ctx.simulate && transport.previewStop) transport.previewStop();
+                if (!ctx.simulate) lastPreviewPath_.clear();
                 return okOut(Value::object());
             }
             std::string path;
@@ -4387,7 +4604,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 return errOut("CONFLICT", "formato sin decodificacion en este motor (solo metadatos)", "path");
             Value prm = Value::object();
             prm.set("path", *entriesArr[static_cast<size_t>(ei)].find("path"));
-            ExecResult inner = execute("audio.preview", prm, ctx);
+            ExecResult inner = executeNested("audio.preview", prm, ctx);
             if (!inner.ok) return errOut(inner.error);
             return okOut(inner.result);
         }
@@ -4784,6 +5001,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         return okOut(std::move(j));
     }
     if (name == "recording.start") {
+        if (ctx.simulate) return errOut("INVALID_OPERATION", "simulate no soportado para recording.start (efecto externo)");
         if (!ctx.hasPermission("file"))
             return errOut("PERMISSION_DENIED", "recording.start exige ademas el permiso 'file'");
         if (recActive_) return errOut("CONFLICT", "ya hay una grabacion en curso");
@@ -4840,6 +5058,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         return okOut(std::move(j));
     }
     if (name == "recording.stop" || name == "recording.cancel") {
+        if (ctx.simulate) return errOut("INVALID_OPERATION", "simulate no soportado para recording (efecto externo)");
         if (!recActive_) return errOut("INVALID_OPERATION", "no hay grabacion en curso");
         Track* t = p.findTrack(recTrackId_);
         if (name == "recording.stop" && params.has("trackId")) {
@@ -4975,6 +5194,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         return okOut(std::move(j));
     }
     if (name == "plugin.open_editor" || name == "plugin.close_editor") {
+        if (ctx.simulate) return errOut("INVALID_OPERATION", "simulate no disponible para editores de plugin (efecto externo)");
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         Track* t = nullptr;
@@ -5117,9 +5337,15 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     }
     // ---- Fase 4 B2: operaciones largas (jobs)
     if (name == "jobs.list") {
+        reapFinishedJobThreads();
+        std::vector<std::pair<int64_t, std::shared_ptr<Job>>> jobs;
+        {
+            std::lock_guard<std::mutex> lk(jobsMutex_);
+            for (const auto& kv : jobs_) jobs.push_back(kv);
+        }
         Value arr = Value::array();
-        std::lock_guard<std::mutex> lk(jobsMutex_);
-        for (const auto& kv : jobs_) {
+        for (const auto& kv : jobs) {
+            std::lock_guard<std::mutex> jl(kv.second->mutex);
             Value j = Value::object();
             j.set("jobId", Value::integer(kv.first));
             j.set("kind", Value::str(kv.second->kind));
@@ -5127,7 +5353,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             j.set("progress", Value::number(kv.second->progress.load()));
             arr.push(std::move(j));
         }
-        return okOut(arr);
+        return okOut(std::move(arr));
     }
     if (name == "jobs.status") {
         int64_t jobId = 0;
@@ -5140,16 +5366,19 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             job = it->second;
         }
         Value j = Value::object();
-        j.set("jobId", Value::integer(job->id));
-        j.set("kind", Value::str(job->kind));
-        j.set("state", Value::str(job->state));
-        j.set("progress", Value::number(job->progress.load()));
-        if (job->state == "done") j.set("result", job->result);
-        if (job->state == "failed") {
-            Value ev = Value::object();
-            ev.set("code", Value::str(job->error.code));
-            ev.set("message", Value::str(job->error.message));
-            j.set("error", std::move(ev));
+        {
+            std::lock_guard<std::mutex> jl(job->mutex);
+            j.set("jobId", Value::integer(job->id));
+            j.set("kind", Value::str(job->kind));
+            j.set("state", Value::str(job->state));
+            j.set("progress", Value::number(job->progress.load()));
+            if (job->state == "done") j.set("result", job->result);
+            if (job->state == "failed") {
+                Value ev = Value::object();
+                ev.set("code", Value::str(job->error.code));
+                ev.set("message", Value::str(job->error.message));
+                j.set("error", std::move(ev));
+            }
         }
         return okOut(std::move(j));
     }
@@ -5163,11 +5392,18 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (it == jobs_.end()) return errOut("NOT_FOUND", "job no encontrado", "jobId");
             job = it->second;
         }
-        bool terminal = job->state == "done" || job->state == "failed" || job->state == "cancelled";
+        bool terminal = false;
+        std::string state;
+        {
+            std::lock_guard<std::mutex> jl(job->mutex);
+            state = job->state;
+            terminal = state == "done" || state == "failed" || state == "cancelled";
+            if (!terminal) state = "cancelling";
+        }
         if (!terminal) job->cancel->store(true);
         Value j = Value::object();
         j.set("jobId", Value::integer(jobId));
-        j.set("state", Value::str(job->state));
+        j.set("state", Value::str(state));
         j.set("cancelling", Value::boolean(!terminal));
         return okOut(std::move(j));
     }
@@ -5236,11 +5472,13 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
         }
 
+        reapFinishedJobThreads();
         auto job = std::make_shared<Job>();
         {
             std::lock_guard<std::mutex> lk(jobsMutex_);
             job->id = nextJobId_++;
             job->kind = kind;
+            job->state = "running";
             jobs_[job->id] = job;
         }
         Project projCopy = p;
@@ -5249,18 +5487,23 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         bool simulate = ctx.simulate;
         job->th = std::thread([this, job, projCopy, jparams, opt, canon, baseDir, actor, simulate, kind, bitrate]() mutable {
             auto complete = [&](const std::string& state, Error jobErr, Value result) {
-                job->state = state;
-                job->error = std::move(jobErr);
-                if (state == "done") {
-                    job->result = std::move(result);
-                    job->progress.store(1.0);
+                std::string errorCode;
+                {
+                    std::lock_guard<std::mutex> jl(job->mutex);
+                    job->state = state;
+                    job->error = std::move(jobErr);
+                    errorCode = job->error.code;
+                    if (state == "done") {
+                        job->result = std::move(result);
+                        job->progress.store(1.0);
+                    }
                 }
                 LogEntry le;
                 le.category = "jobs";
                 le.command = "jobs." + kind;
                 le.actor = actor;
                 le.ok = state == "done";
-                le.errorCode = job->error.code;
+                le.errorCode = errorCode;
                 appendLog(std::move(le));
             };
             if (kind == "analysis.wav") {
@@ -5352,8 +5595,13 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         fs::path mp(canon);
         std::error_code ec;
         if (fs::is_directory(mp, ec)) mp /= "extension.json";
+        CanonicalPath manifestCp = canonicalizePath(mp.string());
+        if (!manifestCp.ok) return errOut("IO_ERROR", "manifiesto invalido: " + manifestCp.error, "path");
+        std::string manifestCanon;
+        if (!pathAllowed(manifestCp.path, manifestCanon))
+            return errOut("PERMISSION_DENIED", "manifiesto fuera de los directorios permitidos", "path");
         std::string content, rerr;
-        if (!readTextFile(mp.string(), content, rerr)) return errOut("IO_ERROR", rerr, "path");
+        if (!readTextFile(manifestCanon, content, rerr)) return errOut("IO_ERROR", rerr, "path");
         auto parsed = json::parse(content);
         if (!parsed.value) return errOut("PARSE_ERROR", "manifiesto JSON invalido: " + parsed.error);
         const Value& m = *parsed.value;
@@ -5388,10 +5636,28 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 info.permissions.push_back(pv.asString());
             }
         }
-        fs::path entryPath = fs::path(entry);
-        if (entryPath.is_relative()) entryPath = mp.parent_path() / entryPath;
-        if (!fs::exists(entryPath, ec)) return errOut("IO_ERROR", "entry no encontrado: " + entryPath.string(), "entry");
-        info.entryPath = entryPath.string();
+        for (unsigned char ch : info.id) {
+            const bool okc = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                             (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+            if (!okc || info.id.size() > 128)
+                return errOut("VALIDATION_OUT_OF_RANGE", "id de extension invalido", "id");
+        }
+        if (info.id.empty()) return errOut("VALIDATION_OUT_OF_RANGE", "id de extension vacio", "id");
+        CanonicalPath mdir = canonicalizePath(mp.parent_path().string());
+        CanonicalPath manifestDir = canonicalizePath(fs::path(manifestCanon).parent_path().string());
+        if (!mdir.ok || !manifestDir.ok)
+            return errOut("IO_ERROR", "directorio de extension invalido", "path");
+        mdir = manifestDir;
+        std::string candidate = fs::path(entry).is_absolute() ? entry : (mdir.path + "\\" + entry);
+        CanonicalPath entryCanon = canonicalizePath(candidate);
+        if (!entryCanon.ok) return errOut("IO_ERROR", "entry invalido: " + entryCanon.error, "entry");
+        if (!pathWithinDirectory(entryCanon.path, mdir.path))
+            return errOut("PERMISSION_DENIED", "entry fuera del directorio de la extension", "entry");
+        std::string allowedEntry;
+        if (!pathAllowed(entryCanon.path, allowedEntry))
+            return errOut("PERMISSION_DENIED", "entry fuera de los directorios permitidos", "entry");
+        if (!fs::exists(fs::path(entryCanon.path), ec)) return errOut("IO_ERROR", "entry no encontrado", "entry");
+        info.entryPath = entryCanon.path;
         bool replaced = extensions_.count(info.id) != 0;
         extensions_[info.id] = info;
         Value j = extJson(info);
@@ -5415,13 +5681,14 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         return okOut(std::move(j));
     }
     if (name == "extensions.call") {
+        if (ctx.simulate)
+            return errOut("INVALID_OPERATION", "simulate no disponible para extensions.call (subproceso externo)");
         std::string eid, action;
         if (auto e = reqStr(params, "extensionId", eid)) return errOut(*e);
         if (auto e = reqStr(params, "action", action)) return errOut(*e);
         auto it = extensions_.find(eid);
         if (it == extensions_.end()) return errOut("NOT_FOUND", "extension no registrada", "extensionId");
-        const ExtensionInfo& info = it->second;
-        // Permisos efectivos: manifiesto ∩ llamante (nunca mas que ambos).
+        ExtensionInfo info = it->second; // copy: bridge callbacks cannot invalidate the map reference
         std::vector<std::string> effective;
         for (const auto& perm : info.permissions)
             if (ctx.hasPermission(perm)) effective.push_back(perm);
@@ -5434,20 +5701,34 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (dawExe.empty())
             return errOut("UNSUPPORTED", "daw.exe no encontrado junto al ejecutable actual");
         Value eparams = Value::object();
-        if (const Value* ep = params.find("params")) eparams = *ep;
-        // Fichero temporal de parametros.
+        if (const Value* ep = params.find("params"); ep && ep->isObject()) eparams = *ep;
         char tmpBuf[MAX_PATH] = {};
         GetTempPathA(MAX_PATH, tmpBuf);
-        fs::path tmpFile = fs::path(tmpBuf) / ("dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" + eid + ".json");
+        std::string tmpName = "dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" +
+                              daw::ipc::generateSecureToken(6) + ".json";
+        fs::path tmpFile = fs::path(tmpBuf) / tmpName;
         {
-            std::ofstream o(tmpFile, std::ios::binary | std::ios::trunc);
-            if (!o) return errOut("IO_ERROR", "no se pudo escribir params temporales");
-            o << json::stringify(eparams);
+            std::string werr;
+            if (!daw::ipc::writePrivateFileUtf8(tmpFile.string(), json::stringify(eparams), werr))
+                return errOut("IO_ERROR", "no se pudo escribir params temporales: " + werr);
         }
+        auto cleanupTmp = [&]() { std::error_code ec; fs::remove(tmpFile, ec); };
         std::string allowJoin;
         for (const auto& perm : effective) { if (!allowJoin.empty()) allowJoin += ","; allowJoin += perm; }
-        auto bridge = startExtensionBridge(this, effective, "extension:" + eid);
-        if (!bridge) return errOut("IO_ERROR", "no se pudo abrir el puente de extension");
+
+        auto state = std::make_shared<ExtensionCallState>();
+        state->token = daw::ipc::generateSecureToken(32);
+        std::string shortPipe = "dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" +
+                                daw::ipc::generateSecureToken(6);
+        daw::ipc::NamedPipeServer bridgeServer(daw::ipc::kMaxFrameBytes, 4);
+        std::string berr;
+        if (!bridgeServer.start(shortPipe, [state](std::shared_ptr<daw::ipc::IConnection> c) {
+                extensionConnectionHandler(std::move(c), state);
+            }, berr)) {
+            cleanupTmp();
+            return errOut("IO_ERROR", "no se pudo abrir el puente local de extension: " + berr);
+        }
+        const std::string fullPipe = daw::ipc::NamedPipeServer::normalizePipeName(shortPipe);
         std::vector<std::string> args = {findPythonExe(), runner,
                                          "--entry", info.entryPath,
                                          "--action", action,
@@ -5455,19 +5736,126 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                                          "--exe", dawExe,
                                          "--allow", allowJoin,
                                          "--actor", "extension:" + eid,
-                                         "--bridge-port", std::to_string(bridge->port)};
-        ProcResult pr = runProcessCapture(args, 30000);
-        stopExtensionBridge(bridge);
-        std::error_code ec;
-        fs::remove(tmpFile, ec);
-        if (!pr.spawned) return errOut("UNSUPPORTED", "no se pudo lanzar el proceso de la extension (python disponible?)");
-        if (pr.timedOut) return errOut("IO_ERROR", "extension timeout (30 s): " + eid + "/" + action);
-        // Extraer RESULT_JSON.
+                                         "--bridge-pipe", fullPipe,
+                                         "--bridge-token", state->token};
+        HANDLE hProcess = nullptr, hRead = nullptr;
+        std::string spawnErr;
+        if (!spawnProcessForExtension(args, hProcess, hRead, spawnErr)) {
+            bridgeServer.stop();
+            cleanupTmp();
+            return errOut("UNSUPPORTED", spawnErr + " (python disponible?)");
+        }
+
+        auto runOnePending = [&](ExtensionCallState::Pending& req) {
+            Value resp = Value::object();
+            resp.set("id", req.id);
+            resp.set("command", Value::str(req.command));
+            ExecResult rr;
+            if (req.command == "system.batch") {
+                rr.error = validationError("INVALID_OPERATION", "system.batch no permitido desde extension");
+            } else {
+                CallContext bctx;
+                bctx.permissions = effective;
+                bctx.actor = "extension:" + eid;
+                bctx.confirm = false; // sensitive confirmations cannot be self-asserted
+                bctx.simulate = false;
+                rr = executeNested(req.command, req.params, bctx);
+            }
+            resp.set("ok", Value::boolean(rr.ok));
+            resp.set("stateVersion", Value::integer(stateVersion_));
+            if (rr.ok) resp.set("result", rr.result);
+            else {
+                Value ev = Value::object();
+                ev.set("code", Value::str(rr.error.code));
+                ev.set("message", Value::str(rr.error.message));
+                if (!rr.error.field.empty()) ev.set("field", Value::str(rr.error.field));
+                resp.set("error", std::move(ev));
+            }
+            resolveExtensionSlot(req.slot, json::stringify(resp));
+        };
+
+        std::string output;
+        bool timedOut = false;
+        bool exited = false;
+        DWORD exitCode = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(30000);
+        char pipeBuf[4096];
+        while (true) {
+            // Process bridge calls strictly on the Dispatcher thread (no concurrent Dispatcher access).
+            for (;;) {
+                ExtensionCallState::Pending req;
+                {
+                    std::lock_guard<std::mutex> lk(state->mutex);
+                    if (state->pending.empty()) break;
+                    req = std::move(state->pending.front());
+                    state->pending.pop_front();
+                }
+                runOnePending(req);
+            }
+            // Non-blocking read of child stdout/stderr.
+            for (;;) {
+                DWORD avail = 0;
+                if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr)) break;
+                if (avail == 0) break;
+                DWORD got = 0;
+                if (!ReadFile(hRead, pipeBuf, static_cast<DWORD>(std::min<DWORD>(avail, sizeof(pipeBuf))), &got, nullptr) || got == 0) break;
+                if (output.size() < 4u * 1024u * 1024u) output.append(pipeBuf, got);
+            }
+            if (!exited) {
+                DWORD wr = WaitForSingleObject(hProcess, 0);
+                if (wr == WAIT_OBJECT_0) {
+                    exited = true;
+                    GetExitCodeProcess(hProcess, &exitCode);
+                    // Drain final output.
+                    for (;;) {
+                        DWORD avail = 0;
+                        if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) break;
+                        DWORD got = 0;
+                        if (!ReadFile(hRead, pipeBuf, static_cast<DWORD>(std::min<DWORD>(avail, sizeof(pipeBuf))), &got, nullptr) || got == 0) break;
+                        if (output.size() < 4u * 1024u * 1024u) output.append(pipeBuf, got);
+                    }
+                    break;
+                }
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                timedOut = true;
+                TerminateProcess(hProcess, 124);
+                WaitForSingleObject(hProcess, 5000);
+                break;
+            }
+            Sleep(2);
+        }
+        // Resolve any request that raced with child exit so bridge connection threads unblock.
+        for (;;) {
+            ExtensionCallState::Pending req;
+            {
+                std::lock_guard<std::mutex> lk(state->mutex);
+                if (state->pending.empty()) {
+                    state->stopping = true;
+                    break;
+                }
+                req = std::move(state->pending.front());
+                state->pending.pop_front();
+            }
+            Value resp = Value::object();
+            resp.set("id", req.id);
+            resp.set("ok", Value::boolean(false));
+            Value ev = Value::object();
+            ev.set("code", Value::str("CANCELLED"));
+            ev.set("message", Value::str("extension finalizada"));
+            resp.set("error", std::move(ev));
+            resolveExtensionSlot(req.slot, json::stringify(resp));
+        }
+        bridgeServer.stop();
+        CloseHandle(hRead);
+        CloseHandle(hProcess);
+        cleanupTmp();
+        if (timedOut) return errOut("IO_ERROR", "extension timeout (30 s): " + eid + "/" + action);
         const std::string marker = "RESULT_JSON: ";
-        size_t pos = pr.output.rfind(marker);
+        size_t pos = output.rfind(marker);
         if (pos == std::string::npos)
-            return errOut("IO_ERROR", "la extension no devolvio resultado (exit=" + std::to_string(pr.exitCode) + "): " + pr.output.substr(0, 300));
-        std::string jsonText = pr.output.substr(pos + marker.size());
+            return errOut("IO_ERROR", "la extension no devolvio resultado (exit=" + std::to_string(exitCode) + "): " + output.substr(0, 300));
+        std::string jsonText = output.substr(pos + marker.size());
         size_t nl = jsonText.find('\n');
         if (nl != std::string::npos) jsonText = jsonText.substr(0, nl);
         auto parsed = json::parse(jsonText);
@@ -5484,6 +5872,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
     // ---- Fase 4 B5: estado y presets de plugins via IA
     if (name == "plugin.get_state" || name == "plugin.save_state" ||
         name == "plugin.load_state" || name == "plugin.presets") {
+        if (name == "plugin.save_state" && ctx.simulate)
+            return errOut("INVALID_OPERATION", "simulate no disponible para plugin.save_state (captura estado vivo)");
         int64_t tid = 0;
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         Track* t = nullptr;
@@ -6039,7 +6429,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             if (const Value* pv = params.find("params"); pv && pv->isObject()) prm = *pv;
             CallContext inner = ctx;
             inner.actor = "tutor";
-            ExecResult r = execute(command, prm, inner);
+            ExecResult r = executeNested(command, prm, inner);
             if (!r.ok) return errOut(r.error);
             Value j = Value::object();
             j.set("applied", Value::str(command));

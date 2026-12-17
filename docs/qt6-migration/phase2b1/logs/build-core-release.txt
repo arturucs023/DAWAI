@@ -1,0 +1,40 @@
+Versión de MSBuild 17.14.60+43b635718 para .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  daw_test_clap.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test.clap
+  Wasapi.cpp
+  daw_test_vst3.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test-vst.vst3
+  ProjectSession.cpp
+  NamedPipeTransport_Win32.cpp
+  Generando código...
+  dawlib.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawlib.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawclient.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawclient.lib
+  main.cpp
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  gui_studio_main.cpp
+  tst_daemon.cpp
+  dawai-client.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-client.exe
+  dawai-core.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-core.exe
+  daw_tests.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw_tests.exe
+C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(263,45): warning C4477: 'snprintf' : la cadena de formato '%s' requiere un argumento de tipo 'char *', pero el argumento variádico 2 tiene el tipo 'std::string' [C:\Users\artur\Documents\projects\DAW\build\core-release\daw-gui.vcxproj]
+C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35): warning C4477: 'snprintf' : la cadena de formato '%d' requiere un argumento de tipo 'int', pero el argumento variádico 1 tiene el tipo 'int64_t' [C:\Users\artur\Documents\projects\DAW\build\core-release\daw-gui.vcxproj]
+      C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35):
+      considere el uso de ' %lld' en la cadena de formato
+      C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35):
+      considere el uso de ' %Id' en la cadena de formato
+      C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35):
+      considere el uso de ' %I64d' en la cadena de formato
+  
+  daw.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw.exe
+  tst_daemon.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_daemon.exe
+  daw-gui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-gui.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt

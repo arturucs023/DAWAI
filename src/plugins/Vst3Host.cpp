@@ -346,7 +346,10 @@ bool Vst3PluginInstance::load(const std::string& path, const std::string& classI
     info_.loadError.clear();
     sampleRate_ = sampleRate;
     maxFrames_ = std::max(1, maxFrames);
-    pendingParams_.clear();
+    {
+        std::lock_guard<std::mutex> lk(pendingParamsMutex_);
+        pendingParams_.clear();
+    }
     auto fail = [&](const std::string& msg) {
         error = msg;
         info_.loadError = msg;
@@ -434,7 +437,11 @@ bool Vst3PluginInstance::load(const std::string& path, const std::string& classI
 
     im->hostApp = new HostApplication();
     im->handler = new ComponentHandlerHost();
-    im->handler->onPerform = [this](ParamID id, double v) { pendingParams_.push_back({id, v}); };
+    im->handler->onPerform = [this](ParamID id, double v) {
+        // May be invoked by plugin/UI threads; try_lock keeps RT callbacks safe.
+        std::unique_lock<std::mutex> lk(pendingParamsMutex_, std::try_to_lock);
+        if (lk.owns_lock()) pendingParams_.push_back({id, v});
+    };
     if (im->component->initialize(static_cast<FUnknown*>(static_cast<IHostApplication*>(im->hostApp))) != kResultTrue)
         return fail("IComponent::initialize falló");
     if (im->controller) {
@@ -540,7 +547,10 @@ bool Vst3PluginInstance::load(const std::string& path, const std::string& classI
     }
     for (const auto& kv : paramsToApply) {
         if (im->controller) im->controller->setParamNormalized(static_cast<ParamID>(kv.first), kv.second);
-        pendingParams_.push_back(kv);
+        {
+            std::lock_guard<std::mutex> lk(pendingParamsMutex_);
+            pendingParams_.push_back(kv);
+        }
     }
     // Editor disponible sin abrir (solo consulta).
     if (im->controller) {
@@ -635,8 +645,13 @@ bool Vst3PluginInstance::processInternal(const float* inInterleaved, float* outI
     // Parámetros: pendientes + eventos del bloque a offset 0.
     ParamChangesHost inChanges;
     {
-        std::vector<std::pair<uint32_t, double>> all = pendingParams_;
-        pendingParams_.clear();
+        std::vector<std::pair<uint32_t, double>> pendingCopy;
+        {
+            // Audio thread: try_lock only, never block RT; pending changes stay queued.
+            std::unique_lock<std::mutex> lk(pendingParamsMutex_, std::try_to_lock);
+            if (lk.owns_lock()) pendingCopy.swap(pendingParams_);
+        }
+        std::vector<std::pair<uint32_t, double>> all = pendingCopy;
         for (const auto& kv : paramEventsNormalized) all.push_back(kv);
         for (const auto& kv : all) {
             int32_t idx = 0;
@@ -750,7 +765,10 @@ void Vst3PluginInstance::allNotesOff(const std::vector<int>& pitches) {
 }
 
 void Vst3PluginInstance::setParamNormalized(uint32_t paramId, double value) {
-    pendingParams_.push_back({paramId, value});
+    {
+        std::lock_guard<std::mutex> lk(pendingParamsMutex_);
+        pendingParams_.push_back({paramId, value});
+    }
     if (impl_ && impl_->controller) impl_->controller->setParamNormalized(static_cast<ParamID>(paramId), value);
 }
 

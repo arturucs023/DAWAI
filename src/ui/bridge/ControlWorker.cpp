@@ -60,6 +60,36 @@ void ControlWorker::initialize() {
 
     if (m_options.audio) {
         m_engine = std::make_unique<daw::audio::WasapiEngine>();
+        m_engine->setEditorTaskRunner([host = m_options.editorHost, abort = m_abortFlag,
+                                       timeoutMs = m_options.editorTimeoutMs](std::function<void()> fn) -> bool {
+            if (!host) return false;
+            auto state = std::make_shared<EditorCallState>();
+            QMetaObject::invokeMethod(
+                host,
+                [state, fn = std::move(fn)]() {
+                    bool cancelled = false;
+                    {
+                        std::lock_guard<std::mutex> lk(state->mutex);
+                        cancelled = state->cancelled;
+                    }
+                    if (!cancelled) {
+                        try { fn(); } catch (...) {}
+                    }
+                    {
+                        std::lock_guard<std::mutex> lk(state->mutex);
+                        if (!state->done) {
+                            state->ok = !cancelled;
+                            state->done = true;
+                            if (cancelled) state->error = "tarea de editor cancelada";
+                        }
+                    }
+                    state->cv.notify_all();
+                },
+                Qt::QueuedConnection);
+            std::string err;
+            if (!waitForEditorCall(state, abort, timeoutMs, err)) return false;
+            return state->ok;
+        });
     }
     if (m_options.editorGate) {
         std::lock_guard<std::mutex> lk(m_options.editorGate->mutex);
@@ -242,29 +272,42 @@ std::optional<std::string> ControlWorker::runEditorCall(bool open, int64_t track
     QMetaObject::invokeMethod(
         host,
         [gate, state, open, trackId, effectId, parentHwnd]() {
-            std::unique_lock<std::mutex> stLock(state->mutex);
-            if (state->cancelled) {
-                state->done = true;
-                state->error = "peticion de editor cancelada";
-                state->cv.notify_all();
-                return;
+            {
+                std::lock_guard<std::mutex> stLock(state->mutex);
+                if (state->cancelled) {
+                    state->done = true;
+                    state->error = "peticion de editor cancelada";
+                    state->cv.notify_all();
+                    return;
+                }
             }
+            // Do not hold state->mutex while calling plugin code: otherwise a hung
+            // plugin makes waitForEditorCall's timeout unable to reacquire the mutex.
             std::lock_guard<std::mutex> gateLock(gate->mutex);
+            bool ok = false;
+            std::string err;
             if (!gate->engineValid || !gate->engine) {
-                state->ok = false;
-                state->error = "motor de audio no disponible";
+                ok = false;
+                err = "motor de audio no disponible";
             } else if (open) {
-                std::string err;
-                const bool ok = gate->engine->openEditorFor(
+                ok = gate->engine->openEditorFor(
                     trackId, effectId, reinterpret_cast<void*>(static_cast<uintptr_t>(parentHwnd)), err);
-                state->ok = ok;
-                state->error = err;
             } else {
                 const bool closed = gate->engine->closeEditorFor(trackId, effectId);
-                state->ok = closed;
-                state->error = closed ? "" : "no se pudo cerrar el editor del plugin";
+                ok = closed;
+                err = closed ? "" : "no se pudo cerrar el editor del plugin";
             }
-            state->done = true;
+            {
+                std::lock_guard<std::mutex> stLock(state->mutex);
+                if (state->cancelled && !state->done) {
+                    state->ok = false;
+                    state->error = "peticion de editor cancelada";
+                } else {
+                    state->ok = ok;
+                    state->error = err;
+                }
+                state->done = true;
+            }
             state->cv.notify_all();
         },
         Qt::QueuedConnection);

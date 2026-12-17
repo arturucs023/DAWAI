@@ -32,7 +32,8 @@ def main():
     parser.add_argument("--exe", default=None)
     parser.add_argument("--allow", default="read")
     parser.add_argument("--actor", default="extension")
-    parser.add_argument("--bridge-port", default=None)
+    parser.add_argument("--bridge-pipe", default=None)
+    parser.add_argument("--bridge-token", default=None)
     args = parser.parse_args()
 
     try:
@@ -41,8 +42,9 @@ def main():
         emit({"ok": False, "error": f"params ilegibles: {e}"})
         return 1
     perms = [p.strip() for p in args.allow.split(",") if p.strip()]
-    if args.bridge_port:
-        daw = DawClient(permissions=perms, actor=args.actor, bridge_port=int(args.bridge_port))
+    if args.bridge_pipe:
+        daw = DawClient(permissions=perms, actor=args.actor,
+                        bridge_pipe=args.bridge_pipe, bridge_token=args.bridge_token)
     else:
         daw = DawClient(exe=find_daw_exe(args.exe), permissions=perms, actor=args.actor)
     try:

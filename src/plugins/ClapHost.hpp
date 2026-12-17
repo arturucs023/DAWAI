@@ -5,6 +5,7 @@
 // documentada, no se promete lo contrario.
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -95,6 +96,7 @@ private:
     std::vector<float> outScratch_;
     std::vector<float*> inChannelPtrs_;
     std::vector<float*> outChannelPtrs_;
+    std::mutex pendingParamsMutex_;
     std::vector<std::pair<uint32_t, double>> pendingParams_; // se envían como eventos en el primer process
     int64_t steadyTime_ = 0;
     int nextNoteId_ = 1;

@@ -1,0 +1,1 @@
+dawai-core 0.1.0-2b1 (C++20, sin Qt)

@@ -4,6 +4,7 @@
 #include "audio/Recording.hpp"
 #include "audio/Render.hpp"
 #include "core/Project.hpp"
+#include "core/session/ProjectFileGuard.hpp"
 #include "json/Json.hpp"
 #include <cstdint>
 #include <atomic>
@@ -83,6 +84,7 @@ struct CommandOutcome {
     bool ok = false;
     json::Value result = json::Value::null();
     Error error;
+    int failedIndex = -1;
 };
 
 // Entrada de bitácora/evento (Fase 4): una sola fuente para auditoría y suscripciones.
@@ -117,7 +119,18 @@ public:
     size_t redoDepth() const { return redoStack_.size(); }
 
     void allowDir(const std::string& path);
+    void revokeDir(const std::string& path);
+    void clearAllowedDirs();
+    void setAllowedDirs(const std::vector<std::string>& dirs);
     std::vector<std::string> allowedDirs() const { return allowedDirs_; }
+    // Daemon sessions enable a persistent cooperative lease per project path
+    // (one session per project); standalone Dispatchers use transient locks
+    // per load/save and rely on the content stamp for external edits.
+    void setPersistentProjectLock(bool enabled) { persistentProjectLock_ = enabled; }
+    bool hasPersistentProjectLock() const { return persistentProjectLock_; }
+
+    // True while any background job is still running (guarded by Job::mutex).
+    bool hasActiveJobs() const;
 
     TransportHooks transport;
     bool hasLastRender() const { return hasLastRender_; }
@@ -136,17 +149,21 @@ public:
 
 private:
     ExecResult executeInternal(const std::string& command, const json::Value& params, const CallContext& ctx);
+    // Executes a command inside an already-open transaction (no snapshot/log/
+    // history/revision/publish). Used by system.batch, tutor.apply, library.preview.
+    ExecResult executeNested(const std::string& command, const json::Value& params, const CallContext& ctx);
     using Outcome = CommandOutcome;
 
     json::Value snapshot() const;
     bool restore(const json::Value& snap);
     std::string projectDirString() const;
     bool pathAllowed(const std::string& path, std::string& canonicalOut) const;
-    void afterMutation();
+    std::optional<std::string> afterMutation();
 
     Outcome handle(const std::string& name, const json::Value& params, const CallContext& ctx);
 
     Project project_;
+    int nestedDepth_ = 0;
     int64_t stateVersion_ = 0;
     int64_t logicalPositionTick_ = 0;
     std::vector<json::Value> undoStack_;
@@ -168,13 +185,15 @@ private:
         int64_t id = 0;
         std::string kind;
         std::atomic<double> progress{0.0};
+        mutable std::mutex mutex; // protects state/error/result
         std::string state = "running"; // running|done|failed|cancelled
         Error error;
         json::Value result = json::Value::null();
         std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
         std::thread th;
     };
-    std::mutex jobsMutex_;
+    void reapFinishedJobThreads();
+    mutable std::mutex jobsMutex_;
     std::map<int64_t, std::shared_ptr<Job>> jobs_;
     int64_t nextJobId_ = 1;
     // Registro de extensiones (Fase 4 B3)
@@ -220,6 +239,10 @@ private:
     std::string recFinalPath_;
     std::vector<std::string> allowedDirs_;
     std::vector<CommandSpec> specs_;
+    // Fase 2B.1: duplicate-path lease and external-modification stamp.
+    std::unique_ptr<ProjectFileLease> projectLease_;
+    FileStamp savedStamp_;
+    bool persistentProjectLock_ = false;
 };
 
 json::Value specToInputSchema(const CommandSpec& spec);

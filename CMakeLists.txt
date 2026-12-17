@@ -15,6 +15,16 @@ add_library(dawlib STATIC
     src/json/Json.cpp
     src/core/Project.cpp
     src/core/Commands.cpp
+    src/core/session/PathGrants.cpp
+    src/core/session/ProjectFileGuard.cpp
+    src/core/session/SessionTypes.cpp
+    src/core/session/IdempotencyCache.cpp
+    src/core/session/EventJournal.cpp
+    src/core/session/ProjectSession.cpp
+    src/core/session/SessionManager.cpp
+    src/ipc/Protocol.cpp
+    src/ipc/Security.cpp
+    src/ipc/NamedPipeTransport_Win32.cpp
     src/audio/Wav.cpp
     src/audio/Render.cpp
     src/audio/Wasapi.cpp
@@ -37,10 +47,23 @@ add_library(dawlib STATIC
 )
 target_include_directories(dawlib PUBLIC src third_party/clap/include)
 target_include_directories(dawlib PRIVATE third_party/vst3sdk)
-target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid ws2_32)
+target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid advapi32 bcrypt)
 
 add_executable(daw src/main.cpp)
 target_link_libraries(daw PRIVATE dawlib)
+
+# Fase 2B.1: cliente C++ reutilizable + daemon local headless + CLI de cliente.
+add_library(dawclient STATIC
+    src/client/CoreClient.cpp
+)
+target_include_directories(dawclient PUBLIC src)
+target_link_libraries(dawclient PUBLIC dawlib)
+
+add_executable(dawai-core src/daemon/main.cpp)
+target_link_libraries(dawai-core PRIVATE dawlib)
+
+add_executable(dawai-client src/client/main.cpp)
+target_link_libraries(dawai-client PRIVATE dawclient)
 
 # GUI Win32 legacy (Studio owner-drawn). Se conserva hasta superar el gate de
 # retirada definido en docs/qt6-migration/MIGRATION_PLAN.md.
@@ -96,6 +119,11 @@ enable_testing()
 add_executable(daw_tests tests/tests.cpp)
 target_link_libraries(daw_tests PRIVATE dawlib)
 add_test(NAME daw_tests COMMAND daw_tests)
+
+# Fase 2B.1: pruebas del daemon compartido, IPC, sesiones y RT base.
+add_executable(tst_daemon tests/tst_daemon.cpp)
+target_link_libraries(tst_daemon PRIVATE dawclient)
+add_test(NAME tst_daemon COMMAND tst_daemon)
 
 # ---------------------------------------------------------------------------
 # DAWAI Studio (Qt 6 + QML) - opcional segun DAWAI_BUILD_QT_UI

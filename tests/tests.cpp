@@ -2138,6 +2138,7 @@ static void testExtensionsAndScripting() {
     Dispatcher d;
     d.allowDir(g_tmp.string());
     d.allowDir(sdkDir.string());
+    d.allowDir(sdkDir.parent_path().string()); // ejemplos/extensiones + rutas del SDK (sin cwd implicito)
     d.allowDir(exeDir.string());
 
     fs::path midiTools = sdkDir.parent_path() / "examples" / "extensions" / "midi_tools";
@@ -2237,7 +2238,7 @@ static void testMcpAcceptance() {
     };
     auto tool = [&](int id, const std::string& name, const std::string& argsJson) {
         return rpc(id, "tools/call",
-                   "{\"name\":\"" + name + "\",\"arguments\":" + argsJson + ",\"_actor\":\"mcp-aceptacion\"}");
+                   "{\"name\":\"" + name + "\",\"arguments\":" + argsJson + "}");
     };
     auto toolResult = [&](const json::Value& r) -> const json::Value* {
         if (!r.isObject() || !r.has("result")) return nullptr;
@@ -2304,8 +2305,8 @@ static void testMcpAcceptance() {
     const json::Value* delRes = del.find("result");
     CHECK(delRes && delRes->find("isError") && delRes->find("isError")->asBool(),
           "agente sin delete: track.delete denegado via MCP");
-    // Bitacora con actor del agente.
-    auto act = exec(d, "activity.list", R"({"actor":"mcp-aceptacion","limit":1000})");
+    // Bitacora con actor efectivo determinado por el servidor MCP.
+    auto act = exec(d, "activity.list", R"({"actor":"mcp","limit":1000})");
     CHECK(act.ok && act.result.find("entries")->asArray().size() >= 8,
           "bitacora registra la actividad del agente MCP");
 }

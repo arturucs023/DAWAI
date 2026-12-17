@@ -11,6 +11,7 @@
 #include "core/Commands.hpp"
 #include "json/Json.hpp"
 #include <filesystem>
+#include <algorithm>
 #include <process.h>
 #include <cerrno>
 #include <cstring>
@@ -38,7 +39,7 @@ void printHelp() {
         "      Render offline sin GUI ni dispositivo.\n"
         "  daw info\n"
         "      Info del sistema/capacidades (JSON).\n"
-        "  daw script <script.py> [--allow perms] [--actor nombre] [--allow-dir RUTA] [-- args]\n"
+        "  daw script <script.py> [--allow perms] [--allow-dir RUTA] [-- args]\n"
         "      Ejecuta un script Python contra el dispatcher (SDK en sdk/python).\n";
 }
 
@@ -170,13 +171,24 @@ int runServe(const Args& args) {
         CallContext ctx;
         ctx.permissions = args.permissions;
         if (env.isObject() && env.has("permissions") && env.find("permissions")->isArray()) {
-            ctx.permissions.clear();
-            for (const auto& pv : env.find("permissions")->asArray()) if (pv.isString()) ctx.permissions.push_back(pv.asString());
+            // Security (Fase 2B.1): a request may only narrow the process
+            // permission profile; it can never self-grant additional permissions.
+            std::vector<std::string> requested;
+            for (const auto& pv : env.find("permissions")->asArray())
+                if (pv.isString()) requested.push_back(pv.asString());
+            std::vector<std::string> effective;
+            for (const auto& p : args.permissions) {
+                if (std::find(requested.begin(), requested.end(), p) != requested.end()) effective.push_back(p);
+            }
+            ctx.permissions = effective;
         }
+        // Actor identity is server-derived for this transport; client-supplied
+        // actor/confirm fields are ignored. Sensitive confirmations cannot be
+        // self-asserted; server-side approvals arrive in Fase 2B.9.
         ctx.actor = "local-api";
-        if (env.isObject() && env.has("actor") && env.find("actor")->isString()) ctx.actor = env.find("actor")->asString();
-        if (env.isObject() && env.has("confirm")) ctx.confirm = env.find("confirm")->asBool();
-        if (env.isObject() && env.has("simulate")) ctx.simulate = env.find("simulate")->asBool();
+        ctx.confirm = false;
+        if (env.isObject() && env.has("simulate") && env.find("simulate")->isBool())
+            ctx.simulate = env.find("simulate")->asBool();
         ExecResult r = d.execute(command, params, ctx);
         resp.set("id", id);
         resp.set("command", json::Value::str(command));
@@ -301,7 +313,7 @@ int main(int argc, char** argv) {
     if (mode == "script") {
         // daw script <script.py> [--allow ...] [--actor ...] [--allow-dir ...] [-- args...]
         if (parsed.positional.empty()) {
-            std::cerr << "uso: daw script <script.py> [--allow perms] [--actor nombre] [--allow-dir RUTA] [-- args]\n";
+            std::cerr << "uso: daw script <script.py> [--allow perms] [--allow-dir RUTA] [-- args]\n";
             return 2;
         }
         std::string script = parsed.positional[0];

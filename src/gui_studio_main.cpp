@@ -135,6 +135,13 @@ static CallContext ctx() {
 static ExecResult ex(const std::string& cmd, json::Value p = json::Value::object()) {
     return g_d.execute(cmd, p, ctx());
 }
+
+static void allowParentDir(const std::string& filePath) {
+    std::error_code ec;
+    fs::path p = fs::absolute(fs::path(filePath), ec);
+    if (ec) p = fs::path(filePath);
+    if (p.has_parent_path()) g_d.allowDir(p.parent_path().string());
+}
 static std::string sOf(const json::Value* v, const char* def = "") {
     return v && v->isString() ? v->asString() : std::string(def);
 }
@@ -1103,6 +1110,7 @@ static void outputTest() {
         setStatus("TEST: no se pudo generar el tono - " + err);
         return;
     }
+    allowParentDir(path);
     auto r = ex("audio.preview", obj({{"path", json::Value::str(path)}}));
     setStatus(r.ok ? "TEST DE SALIDA: tono 440 Hz reproducido - mira el medidor OUT"
                    : std::string("TEST: ") + r.error.code + " " + r.error.message);
@@ -1118,6 +1126,7 @@ static void renderWav() {
     of.Flags = OFN_OVERWRITEPROMPT;
     of.lpstrDefExt = "wav";
     if (!GetSaveFileNameA(&of)) return;
+    allowParentDir(path);
     auto rp = obj();
     rp.set("outputPath", json::Value::str(path));
     rp.set("targetLufs", json::Value::number(-14.0));
@@ -1135,6 +1144,7 @@ static void saveProject() {
     of.lStructSize = sizeof(of); of.hwndOwner = g_main; of.lpstrFilter = "DAWAI\0*.daw.json\0";
     of.lpstrFile = path; of.nMaxFile = MAX_PATH; of.Flags = OFN_OVERWRITEPROMPT; of.lpstrDefExt = "daw.json";
     if (!GetSaveFileNameA(&of)) return;
+    allowParentDir(path);
     auto r = ex("project.save", obj({{"path", json::Value::str(path)}}));
     setStatus(r.ok ? ("Guardado: " + std::string(path)) : std::string("Error: ") + r.error.code);
 }
@@ -1144,6 +1154,7 @@ static void loadProject() {
     of.lStructSize = sizeof(of); of.hwndOwner = g_main; of.lpstrFilter = "DAWAI\0*.daw.json\0";
     of.lpstrFile = path; of.nMaxFile = MAX_PATH; of.Flags = OFN_FILEMUSTEXIST;
     if (!GetOpenFileNameA(&of)) return;
+    allowParentDir(path);
     auto r = ex("project.load", obj({{"path", json::Value::str(path)}}));
     if (!r.ok) { setStatus("Error: " + r.error.code); return; }
     if (g_engine) { std::string e; g_engine->publish(g_d.project(), ".", e); }
@@ -1693,6 +1704,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (pidl) {
                     char dir[MAX_PATH];
                     if (SHGetPathFromIDListA(pidl, dir)) {
+                        g_d.allowDir(dir); // accion explicita: registrar esta carpeta de samples
                         auto p = obj(); p.set("path", json::Value::str(dir));
                         auto r = ex("library.add", p);
                         setStatusToast(r.ok ? "Biblioteca registrada" : std::string("Error: ") + r.error.code, r.ok);
@@ -1751,6 +1763,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         setStatusToast("Groove aplicado", true);
                         refreshAll();
                     } else {
+                        allowParentDir("build/ai_master.wav");
                         auto p = obj(); p.set("outputPath", json::Value::str("build/ai_master.wav"));
                         p.set("targetLufs", json::Value::number(-14.0)); p.set("ceilingDbTp", json::Value::number(-1.0));
                         auto r = ex("render.master", p);
@@ -1879,6 +1892,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR cmd, int show) {
             size_t e2 = arg.find(' ');
             if (e2 != std::string::npos) arg.resize(e2);
         }
+        allowParentDir(arg);
         auto r = ex("project.load", obj({{"path", json::Value::str(arg)}}));
         if (r.ok) {
             if (g_engine) { std::string e; g_engine->publish(g_d.project(), ".", e); }

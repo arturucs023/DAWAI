@@ -1,0 +1,23 @@
+Test project C:/Users/artur/Documents/projects/DAW/build/qt-debug
+    Start 1: daw_tests
+1/9 Test #1: daw_tests ........................   Passed  345.23 sec
+    Start 2: tst_daemon
+2/9 Test #2: tst_daemon .......................   Passed  114.41 sec
+    Start 3: tst_studio_smoke
+3/9 Test #3: tst_studio_smoke .................   Passed    0.65 sec
+    Start 4: tst_qml_shell
+4/9 Test #4: tst_qml_shell ....................   Passed    0.79 sec
+    Start 5: tst_bridge
+5/9 Test #5: tst_bridge .......................   Passed    1.17 sec
+    Start 6: tst_models
+6/9 Test #6: tst_models .......................   Passed    1.17 sec
+    Start 7: dawai_studio_smoke
+7/9 Test #7: dawai_studio_smoke ...............   Passed    0.65 sec
+    Start 8: tst_design_preview_controller
+8/9 Test #8: tst_design_preview_controller ....   Passed    0.23 sec
+    Start 9: tst_design_preview_ui
+9/9 Test #9: tst_design_preview_ui ............   Passed   71.85 sec
+
+100% tests passed out of 9
+
+Total Test time (real) = 536.16 sec

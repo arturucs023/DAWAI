@@ -1,0 +1,16 @@
+dawai-client - cliente CLI de dawai-core (Fase 2B.1)
+Uso:
+  dawai-client --pipe NOMBRE --token-file RUTA [--session ID --session-token-file RUTA] [--label L] COMANDO ...
+
+Comandos:
+  create-session [--name NOMBRE] [--audio] [--token-out RUTA]
+  request COMANDO [PARAMS_JSON] [--expected-revision N] [--op-id ID] [--simulate]
+  grant-path RUTA [--ttl SEGUNDOS]
+  revoke-path GRANT_ID
+  list-grants
+  issue-token --profile owner|editor|restricted [--label L] --token-out RUTA
+  poll-events [--since N] [--limit N]
+  close-session
+  shutdown-daemon
+
+Los tokens se leen de ficheros y nunca se escriben en logs.

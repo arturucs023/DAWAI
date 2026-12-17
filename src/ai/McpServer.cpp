@@ -63,11 +63,10 @@ Value McpServer::callTool(const Value& params) {
     }
     CallContext ctx;
     ctx.permissions = permissions_;
-    ctx.actor = "mcp";
-    if (const Value* a = params.find("_actor")) { if (a->isString()) ctx.actor = a->asString(); }
-    if (const Value* a = params.find("actor")) { if (a->isString()) ctx.actor = a->asString(); }
-    if (const Value* c = params.find("_confirm")) ctx.confirm = c->asBool();
-    if (const Value* c = params.find("confirm")) ctx.confirm = c->asBool();
+    // Fase 2B.1 security: effective actor and confirmation are server-side.
+    // Client-supplied actor/confirm fields are ignored (never trusted).
+    ctx.actor = actor_;
+    ctx.confirm = false;
     if (const Value* s = params.find("_simulate")) ctx.simulate = s->asBool();
     if (const Value* s = params.find("simulate")) ctx.simulate = s->asBool();
 

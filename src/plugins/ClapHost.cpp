@@ -230,7 +230,7 @@ bool ClapPluginInstance::load(const std::string& path, int sampleRate, int maxFr
     }
     // CLAP 1.2: los parámetros se fijan con eventos PARAM_VALUE en process()
     // (no hay set_value). Se encolan para el primer bloque.
-    pendingParams_ = paramsToApply;
+    pendingParams_ = paramsToApply; // load/setup before activation (single thread)
     if (plugin_->start_processing && !plugin_->start_processing(plugin_)) {
         error = "plugin->start_processing devolvió false: " + path;
         destroy();
@@ -241,6 +241,7 @@ bool ClapPluginInstance::load(const std::string& path, int sampleRate, int maxFr
 }
 
 void ClapPluginInstance::setParam(uint32_t paramId, double realValue) {
+    std::lock_guard<std::mutex> lk(pendingParamsMutex_);
     pendingParams_.push_back({paramId, realValue});
 }
 
@@ -268,9 +269,15 @@ bool ClapPluginInstance::processCommon(const float* inInterleaved, float* outInt
                     inInterleaved[static_cast<size_t>(f) * static_cast<size_t>(inChannels_) + c];
     }
 
+    std::vector<std::pair<uint32_t, double>> pendingCopy;
+    {
+        // Audio thread: try_lock only, never block RT; queue stays for next block.
+        std::unique_lock<std::mutex> lk(pendingParamsMutex_, std::try_to_lock);
+        if (lk.owns_lock()) pendingCopy.swap(pendingParams_);
+    }
     EventListCtx ctx;
-    ctx.params.reserve(pendingParams_.size());
-    for (const auto& kv : pendingParams_) {
+    ctx.params.reserve(pendingCopy.size());
+    for (const auto& kv : pendingCopy) {
         clap_event_param_value_t pv{};
         pv.header.type = CLAP_EVENT_PARAM_VALUE;
         pv.header.flags = 0;
@@ -285,7 +292,6 @@ bool ClapPluginInstance::processCommon(const float* inInterleaved, float* outInt
         pv.value = kv.second;
         ctx.params.push_back(pv);
     }
-    pendingParams_.clear();
     ctx.notes.reserve(events.size());
     for (const auto& e : events) {
         clap_event_note_t n{};

@@ -1,0 +1,13 @@
+{
+  "stats": {
+    "peak": 1.4721776247024536,
+    "rms": 0.30624060050326884,
+    "frames": 180000,
+    "durationSeconds": 3.75,
+    "sampleRate": 48000,
+    "channels": 2,
+    "silent": false
+  },
+  "bitDepth": "pcm16",
+  "outputPath": "C:\\Users\\artur\\AppData\\Local\\Temp\\dawai-2b1-standalone-5ae4d9ded16b4adf9f5aac9d83e10474\\demo-render.wav"
+}

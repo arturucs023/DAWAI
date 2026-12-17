@@ -4,6 +4,7 @@
 // nativo. Sin aislamiento por proceso todavía (limitación documentada).
 #include "plugins/ClapHost.hpp" // PluginInfo, PluginParamInfo, PluginNoteEvent
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -63,6 +64,7 @@ private:
     int maxFrames_ = 0;
     int inChannels_ = 0;
     int outChannels_ = 0;
+    std::mutex pendingParamsMutex_;
     std::vector<std::pair<uint32_t, double>> pendingParams_;
     std::vector<float> inScratch_, outScratch_;
     std::vector<float*> inPtrs_, outPtrs_;

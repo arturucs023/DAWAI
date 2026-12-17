@@ -1,0 +1,1053 @@
+{
+  "info": {
+    "app": "AI-Native DAW",
+    "phase": 1,
+    "stateVersion": 0,
+    "projectName": "Untitled",
+    "trackCount": 0,
+    "tempoBpm": 120.0,
+    "undoDepth": 0,
+    "redoDepth": 0,
+    "audioDevice": "",
+    "audioEngineAttached": false,
+    "formatVersion": 7,
+    "projectPath": ""
+  },
+  "capabilities": {
+    "phases": {
+      "phase0_specification": {
+        "available": true,
+        "note": "docs/01..05"
+      },
+      "phase1_core": {
+        "available": true,
+        "note": "Project Engine + transporte + WASAPI + render WAV + API/MCP"
+      },
+      "phase2_midi_piano_roll_gui": {
+        "available": true,
+        "note": "edición MIDI completa por API + piano roll GUI base (añadir/mover/borrar notas)"
+      },
+      "phase3_plugin_host_vst3_clap": {
+        "available": true,
+        "note": "hosts CLAP y VST3 reales verificados con fixtures propios (audio, params, estado, editor, latencia/PDC); sin plugins de terceros probados todavia"
+      },
+      "phase4_arrangement_mixer_automation": {
+        "available": true,
+        "note": "arrangement + mixer (buses/sends) + automatizacion gain/pan + PDC por rutas + cadenas EQ/compresor/delay"
+      },
+      "phase5_gui": {
+        "available": true,
+        "note": "GUI Win32 base (transporte, pistas, piano roll, guardar/cargar/render); sin editores avanzados ni docking"
+      },
+      "phase6_ai_control": {
+        "available": true,
+        "note": "registro, permisos, dry-run, lotes atómicos, MCP stdio, API local JSONL, SDK = dispatcher embebido"
+      },
+      "phase7_analysis_rendering": {
+        "available": true,
+        "note": "render WAV (PCM16/24/float) + MP3 (Media Foundation) + stems + LUFS BS.1770 real verificado"
+      },
+      "phase8_specialized_agents": {
+        "available": true,
+        "note": "examples/agents.py: compositor, productor, mezcla y análisis sobre la API pública"
+      },
+      "phase9_stability": {
+        "available": false,
+        "note": "escritura atómica + backup .bak + prueba de estrés; aislamiento de plugins por proceso y journal pendientes"
+      }
+    },
+    "tools": [
+      {
+        "name": "system.info",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "system.capabilities",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "system.batch",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "project.get",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "project.create",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "project.save",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "project.load",
+        "permission": "file",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "project.load_backup",
+        "permission": "file",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "track.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "track.get",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "track.create",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "track.update",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "track.delete",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "track.duplicate",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.create_clip",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.list_clips",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "midi.get_clip",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "midi.add_note",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.update_note",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.delete_note",
+        "permission": "delete",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.clear_clip",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "audio.create_clip",
+        "permission": "file",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "audio.list_clips",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "audio.delete_clip",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "audio.preview",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "audio.preview_stop",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "audio.preview_status",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "audio.process_stretch",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "analysis.transients",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "analysis.stereo",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "sound.analyze_samples",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "render.master",
+        "permission": "export",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "transport.get",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "transport.set_tempo",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "transport.set_position",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "transport.play",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "transport.stop",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "mixer.get_channel",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "mixer.set_gain_db",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "mixer.set_pan",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "mixer.set_mute",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "mixer.set_solo",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "mixer.set_master_gain",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "render.offline",
+        "permission": "export",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "analysis.project_summary",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "music.evaluate",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "analysis.render_stats",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "history.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "history.undo",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "history.redo",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "activity.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "activity.summary",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "events.subscribe",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "events.poll",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "events.unsubscribe",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "jobs.start",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "jobs.status",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "jobs.cancel",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "jobs.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "extensions.load",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "extensions.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "extensions.info",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "extensions.unload",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "extensions.call",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "learn.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "learn.start",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "learn.state",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "learn.check",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "learn.skip",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "learn.pause",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "learn.reset",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "tutor.ask",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "tutor.apply",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "automation.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "automation.create",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "automation.add_point",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "automation.update_point",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "automation.delete_point",
+        "permission": "delete",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "automation.delete_lane",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "mixer.create_send",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "mixer.list_sends",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "mixer.update_send",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "mixer.delete_send",
+        "permission": "delete",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "marker.create",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "marker.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "marker.delete",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "region.create",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "region.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "region.delete",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "group.create",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "group.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "group.assign",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "group.delete",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "midi.quantize",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.transpose",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.scale_velocity",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.duplicate_notes",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.swing_notes",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.generate_chords",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.generate_melody",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.generate_bass",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.generate_drums",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.arpeggiate",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.humanize",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.groove_humanize",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "midi.detect_key",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "midi.detect_chords",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "clip.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "clip.set_fades",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "clip.resize",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "clip.waveform",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "clip.move",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "clip.duplicate",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "clip.split",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "clip.delete",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "render.mp3",
+        "permission": "export",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "render.stems",
+        "permission": "export",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "analysis.wav",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "plugin.scan",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "plugin.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "instrument.set_clap",
+        "permission": "file",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "instrument.set_synth",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "instruments.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "instrument.set_native",
+        "permission": "file",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "instrument.set_params",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "instrument.get_params",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "instrument.set_param",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "instrument.set_vst3",
+        "permission": "file",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "effects.add_plugin",
+        "permission": "file",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "plugin.open_editor",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "plugin.close_editor",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "plugin.get_state",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "plugin.save_state",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "plugin.load_state",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "plugin.presets",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.index",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.search",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.add",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.remove",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.scan",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.get_metadata",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.set_tags",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.set_favorite",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.set_metadata",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.preview",
+        "permission": "file",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.stop_preview",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.get_collections",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.create_collection",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.add_to_collection",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.remove_from_collection",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "library.load_sample",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "effects.list",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "effects.add",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "effects.remove",
+        "permission": "delete",
+        "destructive": true,
+        "mutating": true
+      },
+      {
+        "name": "effects.update",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "effects.response",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "pdc.get",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "pdc.set_enabled",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "recording.list_devices",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "recording.start",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "recording.stop",
+        "permission": "edit",
+        "destructive": false,
+        "mutating": true
+      },
+      {
+        "name": "recording.cancel",
+        "permission": "delete",
+        "destructive": false,
+        "mutating": false
+      },
+      {
+        "name": "recording.status",
+        "permission": "read",
+        "destructive": false,
+        "mutating": false
+      }
+    ],
+    "formatVersion": 7,
+    "stateVersion": 0
+  },
+  "outputDevices": [
+    "KG273 X1 (NVIDIA High Definition Audio)",
+    "Speaker (Realtek(R) Audio)",
+    "Altavoces (Artur)"
+  ]
+}

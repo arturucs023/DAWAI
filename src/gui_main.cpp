@@ -194,6 +194,15 @@ static CallContext guiCtx() {
 static ExecResult exec(const std::string& cmd, json::Value params) {
     return g_d.execute(cmd, params, guiCtx());
 }
+
+// Fase 2B.1: el cwd ya no es una excepcion universal de permisos; cada accion
+// explicita del usuario concede solo el directorio implicado.
+static void allowParentDir(const std::string& filePath) {
+    std::error_code ec;
+    fs::path p = fs::absolute(fs::path(filePath), ec);
+    if (ec) p = fs::path(filePath);
+    if (p.has_parent_path()) g_d.allowDir(p.parent_path().string());
+}
 static json::Value obj() { return json::Value::object(); }
 static void setStatus(const std::string& s) {
     if (s == g_statusText) return; // sin cambios: no repintar (anti-parpadeo)
@@ -4594,6 +4603,7 @@ wmDrawDone:
             ofn.nMaxFile = MAX_PATH;
             ofn.Flags = OFN_OVERWRITEPROMPT;
             if (GetSaveFileNameA(&ofn)) {
+                allowParentDir(buf);
                 auto p = obj();
                 p.set("path", json::Value::str(buf));
                 auto r = exec("project.save", p);
@@ -4609,6 +4619,7 @@ wmDrawDone:
             ofn.nMaxFile = MAX_PATH;
             ofn.Flags = OFN_FILEMUSTEXIST;
             if (GetOpenFileNameA(&ofn)) {
+                allowParentDir(buf);
                 auto p = obj();
                 p.set("path", json::Value::str(buf));
                 auto r = exec("project.load", p);
@@ -4631,6 +4642,7 @@ wmDrawDone:
             ofn.nMaxFile = MAX_PATH;
             ofn.Flags = OFN_OVERWRITEPROMPT;
             if (GetSaveFileNameA(&ofn)) {
+                allowParentDir(buf);
                 auto p = obj();
                 p.set("outputPath", json::Value::str(buf));
                 auto r = exec("render.offline", p);
@@ -4654,6 +4666,10 @@ wmDrawDone:
             }
         } else if (id == IDC_SCANPLUGINS) {
             setStatus("Escaneando plugins (workers aislados)...");
+            // Accion explicita del usuario: concede solo los directorios estandar de plugins.
+            g_d.allowDir("C:\\Program Files\\Common Files\\CLAP");
+            g_d.allowDir("C:\\Program Files\\Common Files\\VST3");
+            g_d.allowDir("C:\\Program Files\\VSTPlugins");
             auto r = exec("plugin.scan", obj());
             g_brPlugins.clear();
             if (r.ok) {
@@ -4733,6 +4749,7 @@ wmDrawDone:
             json::Value dirs = json::Value::array();
             dirs.push(json::Value::str(exeDir));
             p.set("directories", std::move(dirs));
+            g_d.allowDir(exeDir); // accion explicita: indexar samples junto al ejecutable
             auto r = exec("library.index", p);
             if (r.ok) {
                 g_brSamples.clear();
@@ -5248,6 +5265,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nShow) {
             }
         }
         if (!path.empty()) {
+            allowParentDir(path);
             auto p = obj();
             p.set("path", json::Value::str(path));
             auto r = exec("project.load", p);
