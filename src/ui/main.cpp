@@ -19,6 +19,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QString>
 #include <QTextStream>
 #include <QTimer>
@@ -69,7 +70,8 @@ void printHelp() {
         << "  --dev-gallery             Abre la galeria de componentes (solo desarrollo)\n"
         << "  --screenshot <png>        Captura la ventana real y sale\n"
         << "  --screenshot-delay <ms>   Espera antes de capturar (defecto 800)\n"
-        << "  --validation-control <f>  Archivo JSON de control local SOLO para el arn?s de demo/validaci?n (movido por el script de evidencia)\n"
+        << "  --window-size <WxH>       Tamano inicial (p.ej. 1920x1080; pantalla completa si coincide con el monitor)\n"
+        << "  --validation-control <f>  Archivo JSON de control local SOLO para el arnes de demo/validacion (movido por el script de evidencia)\n"
         << "  --smoke-test              Verifica modulo QML y arranque del puente (sin audio) y sale\n"
         << "  --version                 Muestra version de la app y de Qt\n";
 }
@@ -111,6 +113,8 @@ int main(int argc, char* argv[]) {
     bool autoStartDaemon = false;
     QString screenshotPath;
     int screenshotDelayMs = 800;
+    int windowWidth = 0;
+    int windowHeight = 0;
     QString projectPath;
     QString validationControlFile;
     QString daemonPipe = QStringLiteral("dawai-core");
@@ -156,6 +160,19 @@ int main(int argc, char* argv[]) {
         }
         else if (arg == QLatin1String("--project") && i + 1 < rawArgc) projectPath = rawArgs[++i];
         else if (arg == QLatin1String("--validation-control") && i + 1 < rawArgc) validationControlFile = rawArgs[++i];
+        else if (arg == QLatin1String("--window-size") && i + 1 < rawArgc) {
+            const QString spec = rawArgs[++i].toLower();
+            const int sep = spec.indexOf(QLatin1Char('x'));
+            if (sep > 0) {
+                bool okW = false, okH = false;
+                const int w = spec.left(sep).toInt(&okW);
+                const int h = spec.mid(sep + 1).toInt(&okH);
+                if (okW && okH && w >= 640 && h >= 480 && w <= 7680 && h <= 4320) {
+                    windowWidth = w;
+                    windowHeight = h;
+                }
+            }
+        }
         else if (!arg.startsWith(QLatin1String("--")) && projectPath.isEmpty()) projectPath = arg;
         else {
             QTextStream err(stderr);
@@ -231,6 +248,14 @@ int main(int argc, char* argv[]) {
     QObject* root = engine.rootObjects().constFirst();
     applyRuntimeInfo(root);
     auto* window = qobject_cast<QQuickWindow*>(root);
+    if (window && windowWidth > 0 && windowHeight > 0) {
+        const QRect screenGeom = window->screen() ? window->screen()->geometry() : QRect();
+        if (screenGeom.width() == windowWidth && screenGeom.height() == windowHeight) {
+            window->showFullScreen();
+        } else {
+            window->resize(windowWidth, windowHeight);
+        }
+    }
 
     bool projectRequested = projectPath.isEmpty();
     auto requestProjectIfNeeded = [&controller, &projectPath, &projectRequested]() {
