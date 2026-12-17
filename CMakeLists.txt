@@ -323,4 +323,124 @@ if(DAWAI_QT_UI_ENABLED)
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
         )
     endforeach()
+
+    # -----------------------------------------------------------------------
+    # Fase 2A - DAWAI Design Preview (SOLO DESARROLLO, no se instala/despliega)
+    # Entorno aislado de prototipado visual: datos DEMO + lectura del fixture
+    # real de Fase 2. No enlaza el puente ni el Dispatcher y no es una vista
+    # definitiva del producto.
+    # -----------------------------------------------------------------------
+    set(DAWAI_PREVIEW_QML_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/src/design_preview/qml")
+    set(DAWAI_PREVIEW_QML_REL
+        ActivityPanel.qml
+        AiProducerView.qml
+        AiSummaryPanel.qml
+        ArrangementView.qml
+        AutomationMiniPanel.qml
+        AutomationView.qml
+        ChannelRackView.qml
+        ClipEditorPanel.qml
+        DeviceChainPanel.qml
+        DeviceFaceDrums.qml
+        DeviceFaceDynamics.qml
+        DeviceFaceEQ.qml
+        DeviceFaceSynth.qml
+        DeviceFaceTime.qml
+        DeviceRackView.qml
+        EffectsPanel.qml
+        HistoryPanel.qml
+        InspectorPanel.qml
+        InstrumentsPanel.qml
+        JobsPanel.qml
+        Main.qml
+        MasteringPanel.qml
+        MixerMiniPanel.qml
+        MixerView.qml
+        PBadge.qml
+        PBrowserPanel.qml
+        PButton.qml
+        PContextMenu.qml
+        PEmptyState.qml
+        PFader.qml
+        PIconButton.qml
+        PKnob.qml
+        PMeter.qml
+        PNotePattern.qml
+        PParamKnob.qml
+        PProgress.qml
+        PSearchField.qml
+        PSegmented.qml
+        PSelect.qml
+        PSlider.qml
+        PTheme.qml
+        PToast.qml
+        PToggle.qml
+        PTopBar.qml
+        PWaveform.qml
+        PianoRollPanel.qml
+        PianoRollView.qml
+        RightPanel.qml
+    )
+    set(DAWAI_PREVIEW_QML_ABS "")
+    foreach(_rel IN LISTS DAWAI_PREVIEW_QML_REL)
+        set(_abs "${DAWAI_PREVIEW_QML_ROOT}/${_rel}")
+        get_filename_component(_base "${_rel}" NAME)
+        set_source_files_properties("${_abs}" PROPERTIES QT_RESOURCE_ALIAS "${_base}")
+        list(APPEND DAWAI_PREVIEW_QML_ABS "${_abs}")
+    endforeach()
+    set_source_files_properties("${DAWAI_PREVIEW_QML_ROOT}/PTheme.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+    qt_add_library(dawai_preview_ui STATIC
+        src/design_preview/PreviewController.cpp
+    )
+    qt_add_qml_module(dawai_preview_ui
+        URI Dawai.DesignPreview
+        VERSION 1.0
+        OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Dawai/DesignPreview"
+        QML_FILES ${DAWAI_PREVIEW_QML_ABS}
+    )
+    set_target_properties(dawai_preview_ui PROPERTIES AUTOMOC ON)
+    target_include_directories(dawai_preview_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(dawai_preview_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/design_preview")
+    target_compile_definitions(dawai_preview_ui PUBLIC
+        DAWAI_PHASE2_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/phase2_demo.daw.json"
+    )
+    target_link_libraries(dawai_preview_ui PUBLIC
+        dawlib
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg
+    )
+
+    qt_add_executable(dawai-design-preview
+        src/design_preview/main.cpp
+    )
+    target_compile_definitions(dawai-design-preview PRIVATE
+        DAWAI_STUDIO_VERSION="${DAWAI_STUDIO_VERSION}"
+    )
+    target_link_libraries(dawai-design-preview PRIVATE
+        dawai_preview_ui dawai_preview_uiplugin
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg
+    )
+
+    # Pruebas Qt del prototipado Fase 2A (controlador fixture/DEMO + UI real)
+    qt_add_executable(tst_design_preview_controller tests/qt/tst_design_preview_controller.cpp)
+    target_link_libraries(tst_design_preview_controller PRIVATE
+        dawai_preview_ui dawai_preview_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+    qt_add_executable(tst_design_preview_ui tests/qt/tst_design_preview_ui.cpp)
+    target_link_libraries(tst_design_preview_ui PRIVATE
+        dawai_preview_ui dawai_preview_uiplugin
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test
+    )
+    set_target_properties(tst_design_preview_controller tst_design_preview_ui PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME tst_design_preview_controller COMMAND tst_design_preview_controller)
+    add_test(NAME tst_design_preview_ui COMMAND tst_design_preview_ui)
+    foreach(_t tst_design_preview_controller tst_design_preview_ui)
+        set_tests_properties(${_t} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+        )
+    endforeach()
 endif()

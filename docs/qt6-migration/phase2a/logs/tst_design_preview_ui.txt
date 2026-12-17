@@ -1,0 +1,21 @@
+﻿********* Start testing of TestPreviewUi *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : TestPreviewUi::initTestCase()
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+PASS   : TestPreviewUi::loadsMainAndRendersArrangement()
+PASS   : TestPreviewUi::variantsChangeThemeAndDifferVisually()
+PASS   : TestPreviewUi::workspacesApplyLayouts(production)
+PASS   : TestPreviewUi::workspacesApplyLayouts(composition)
+PASS   : TestPreviewUi::workspacesApplyLayouts(sound)
+PASS   : TestPreviewUi::workspacesApplyLayouts(mixing)
+PASS   : TestPreviewUi::workspacesApplyLayouts(ai)
+PASS   : TestPreviewUi::workspacesApplyLayouts(mastering)
+PASS   : TestPreviewUi::workspacesApplyLayouts(custom)
+PASS   : TestPreviewUi::allEditorsBottomAndRightPanelsRender()
+PASS   : TestPreviewUi::aiProducerInteractions()
+PASS   : TestPreviewUi::workspacePersistenceAndReset()
+PASS   : TestPreviewUi::helpShortcutOpensAndCloses()
+PASS   : TestPreviewUi::rendersAtThreeTargetResolutions()
+PASS   : TestPreviewUi::cleanupTestCase()
+Totals: 16 passed, 0 failed, 0 skipped, 0 blacklisted, 8373ms
+********* Finished testing of TestPreviewUi *********

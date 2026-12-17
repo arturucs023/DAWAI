@@ -387,8 +387,8 @@ private slots:
             client.stop(); // idempotente
             QVERIFY2(waitFor([&]() { return callbacks.load() == kN; }, 5000),
                      qPrintable(QStringLiteral("callbacks=%1 de %2").arg(callbacks.load()).arg(kN)));
+            QVERIFY(!workerThread->isRunning());
         }
-        QVERIFY(!workerThread->isRunning());
     }
 
     void editorHookNoDeadlockAndWaitHelper() {
