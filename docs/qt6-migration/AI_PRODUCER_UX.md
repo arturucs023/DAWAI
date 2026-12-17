@@ -2,6 +2,7 @@
 
 - **Fecha:** 2026-12-17
 - **Alcance:** diseño de experiencia del **AI Producer** como centro de control de producción IA (no un chatbot), prototipado en `src/design_preview/qml/AiProducerView.qml` + `AiSummaryPanel.qml` + `ActivityPanel.qml` + `JobsPanel.qml` + `HistoryPanel.qml` + `MasteringPanel.qml`. Incluye la UX prevista para la futura Fase 2B (núcleo compartido / daemon local headless) sin implementar nada de esa fase.
+- **Estado tras aprobación de Fase 2A y auditoría 2B.0:** la dirección visual A1 Modular Dark quedó aprobada como tema por defecto (A2/A3 seleccionables), sin nuevo rediseño. La auditoría 2B.0 (`PHASE_2B_AUDIT.md`) y el plan (`PHASE_2B_IMPLEMENTATION_PLAN.md`) definen cómo llevar esta UX a estado real: conexiones/agentes/sesiones vía eventos del daemon (2B.2), seguimiento en vivo (2B.3) y modos Manual/Copilot/Autopilot compartidos, aprobaciones, permisos/revocación, jobs, historial/undo y timeline/replay (2B.9). Hasta entonces, este documento y el prototipo mantienen las etiquetas DEMO honestas; no hay backend real de agente/LLM conectado.
 - **Regla de honestidad:** el prototipo **no** tiene conexión MCP/API real, **no** usa proveedor LLM, **no** ejecuta comandos, **no** crea cambios en el proyecto y **no** lanza jobs de render reales. Todo el estado es ilustrativo y local al prototipo; las etiquetas `DEMO`, «SIN EJECUCIÓN REAL», «SIN MCP REAL», «No conectado», «Ninguno (opcional)» y «Reglas · no LLM» lo hacen explícito en la propia interfaz.
 
 ---

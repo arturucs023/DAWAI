@@ -1,0 +1,121 @@
+[audit] incremental build (tail 120 lines of 255 lines)
+  dawai_preview_ui_src_design_preview_qml_AiProducerView_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DButton_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DDialog_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_AiSummaryPanel_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DEmptyState_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_ArrangementView_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DFader_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DIconButton_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_AutomationMiniPanel_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DKnob_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_AutomationView_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DMeter_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_ChannelRackView_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DPanel_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_ClipEditorPanel_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DSearchField_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_DeviceChainPanel_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DSectionHeader_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_DeviceFaceDrums_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DSplitView_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_DeviceFaceDynamics_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DStatusBar_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DTab_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_DeviceFaceEQ_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DToastLayer_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_DeviceFaceSynth_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DToast_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_DeviceFaceTime_qml.cpp
+  dawai_studio_ui_src_ui_qml_components_DTooltip_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_DeviceRackView_qml.cpp
+  dawai_studio_ui_src_ui_qml_dev_ComponentGallery_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_EffectsPanel_qml.cpp
+  dawai_studio_ui_src_ui_qml_theme_Theme_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_HistoryPanel_qml.cpp
+  Generando c├│digo...
+  dawai_preview_ui_src_design_preview_qml_InspectorPanel_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_InstrumentsPanel_qml.cpp
+  dawai_studio_ui_qmltyperegistrations.cpp
+  dawai_preview_ui_src_design_preview_qml_JobsPanel_qml.cpp
+  Generando c├│digo...
+  dawai_studio_ui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\dawai_studio_ui.lib
+  1>
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  1>Automatic MOC and UIC for target dawai_studio_uiplugin
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawai_studio_uiplugin.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Dawai\Studio\Release\dawai_studio_uiplugin.lib
+  1>Automatic MOC and UIC for target tst_qml_shell
+  1>Automatic MOC and UIC for target dawai-studio
+  1>Automatic MOC and UIC for target tst_models
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  1>Automatic MOC and UIC for target tst_bridge
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_qml_shell.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_qml_shell.exp
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_models.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_models.exp
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  tst_qml_shell.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_qml_shell.exe
+  tst_models.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_models.exe
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_bridge.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_bridge.exp
+  tst_bridge.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_bridge.exe
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/dawai-studio.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/dawai-studio.exp
+  dawai-studio.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\dawai-studio.exe
+  1>Automatic MOC and UIC for target tst_studio_smoke
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_studio_smoke.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_studio_smoke.exp
+  tst_studio_smoke.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_studio_smoke.exe
+  Compilando...
+  dawai_preview_ui_src_design_preview_qml_Main_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_MasteringPanel_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_MixerMiniPanel_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_MixerView_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PBadge_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PBrowserPanel_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PButton_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PContextMenu_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PEmptyState_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PFader_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PIconButton_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PKnob_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PMeter_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PNotePattern_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PParamKnob_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PProgress_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PSearchField_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PSegmented_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PSelect_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PSlider_qml.cpp
+  Generando c├│digo...
+  Compilando...
+  dawai_preview_ui_src_design_preview_qml_PTheme_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PToast_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PToggle_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PTopBar_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PWaveform_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PianoRollPanel_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_PianoRollView_qml.cpp
+  dawai_preview_ui_src_design_preview_qml_RightPanel_qml.cpp
+  Generando c├│digo...
+  dawai_preview_ui_qmltyperegistrations.cpp
+  dawai_preview_ui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\dawai_preview_ui.lib
+  1>
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  1>Automatic MOC and UIC for target dawai_preview_uiplugin
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawai_preview_uiplugin.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Dawai\DesignPreview\Release\dawai_preview_uiplugin.lib
+  1>Automatic MOC and UIC for target tst_design_preview_ui
+  1>Automatic MOC and UIC for target tst_design_preview_controller
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  1>Automatic MOC and UIC for target dawai-design-preview
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_design_preview_ui.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_design_preview_ui.exp
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/dawai-design-preview.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/dawai-design-preview.exp
+  dawai-design-preview.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\dawai-design-preview.exe
+  tst_design_preview_ui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_design_preview_ui.exe
+     Creando biblioteca C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_design_preview_controller.lib y objeto C:/Users/artur/Documents/projects/DAW/build/qt-release/Release/tst_design_preview_controller.exp
+  tst_design_preview_controller.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_design_preview_controller.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt

@@ -1,0 +1,6 @@
+[RUN] backup-stress,loudness,batch,mcp,stems-analysis,delay-echo,activity-events,native-effects,sound-intel -> exit=0 99 ok / 0 fallos (26507 ms)
+[RUN] extensions,json,transport,render-wav,automation-buses,library,mp3,learning,advanced-audio -> exit=0 144 ok / 0 fallos (2389 ms)
+[RUN] jobs,validation,midi-crud,audio-clip,midi-processing,effects,vst3-host,native-instruments,music-eval -> exit=0 131 ok / 0 fallos (2614 ms)
+[RUN] recording -> exit=0 23 ok / 0 fallos (1488 ms)
+[RUN] vst3-integration,mcp-acceptance,persistence,acceptance,clap-host,pdc,plugin-state,composition,project-publish -> exit=0 119 ok / 0 fallos (454 ms)
+RESULTADO: 516 ok, 0 fallos | wall=26.5s suites=37/37 informe=C:\Users\artur\AppData\Local\Temp\p2b0-core-core.json

@@ -1,6 +1,6 @@
 # RESOURCE_INTELLIGENCE_ARCHITECTURE — Descubrimiento e indexación local de recursos
 
-- **Estado:** diseño futuro (no implementado en Fase 2). Complementa `PRODUCT_ARCHITECTURE_PRINCIPLES.md` (Resource-Aware / Local-First / Model-Agnostic) y `GENRE_AGNOSTIC_EVOLUTION.md`.
+- **Estado:** diseño futuro (no implementado en Fase 2 ni 2B.1–2B.9). Complementa `PRODUCT_ARCHITECTURE_PRINCIPLES.md` (Resource-Aware / Local-First / Model-Agnostic) y `GENRE_AGNOSTIC_EVOLUTION.md`. La auditoría/plan 2B.0 (`PHASE_2B_AUDIT.md`, `PHASE_2B_IMPLEMENTATION_PLAN.md`) confirma el punto de partida real y programa la ampliación acústica (Sound Intelligence), presets on-demand y compatibilidad sonora como documentos futuros en 2B.10/Fase 9, sin implementarlos ahora.
 - **Objetivo:** que una IA (o la UI) pueda descubrir, entender y seleccionar recursos locales —samples y loops, instrumentos nativos, plugins VST3/CLAP, presets, efectos, recursos MIDI, características acústicas y capacidades reales del motor— mediante **filtros, rasgos medidos, similitud y búsquedas selectivas**, sin enviar bibliotecas completas al contexto del LLM y con operaciones por lotes/herramientas de alto nivel que reduzcan el consumo de tokens.
 
 ---
@@ -144,5 +144,32 @@ Reglas de diseño:
 - **Calidad de rasgos estimados:** BPM/tonalidad/rol son estimaciones; deben marcarse con confianza y permitir corrección manual (ya existe `library.set_metadata`); nunca presentar estimaciones como verdad.
 - **Plugins inestables:** el escaneo/consulta de metadatos no debe cargar plugins en el proceso principal; el histórico de fallos y `loadable` deben ser honestos.
 - **Privacidad:** todo el índice es local; los embeddings opcionales no salen de la máquina; las rutas no se envían a proveedores externos salvo resúmenes explícitos aprobados por el usuario.
-- **Dependencias:** el índice debe funcionar sin librerías externas obligatorias; si se adopta un almacén/vector store, revisar licencia y empaquetado (coherente con Local-First y con el mínimo de dependencias del proyecto).
+- **Dependencias:** el índice debe funcionar sin librerías externas obligatorias; si se adopta un almacén/vector store, revisar licencia y empaquetado (coherente con Local-First y con el mínimo de dependencias del proyecto). SQLite (dominio público) se evaluará como almacén interno opcional/reconstruible y JSON como formato de intercambio; no se introduce como dependencia obligatoria en 2B.
 - **Sin modelo obligatorio:** la inteligencia de recursos mejora la selección local, pero ni DAWAI ni la producción dependen de un LLM o de embeddings para funcionar.
+
+---
+
+## 7. Ampliación Fase 2B / Fase 9 — Sound Intelligence, presets on-demand y compatibilidad sonora (diseño futuro)
+
+> Esta sección amplía el diseño anterior según el encargo de Fase 2B. **No se implementa en 2B.0–2B.9**; se documentará en detalle en `SOUND_INTELLIGENCE_ARCHITECTURE.md`, `ON_DEMAND_PRESET_INTELLIGENCE.md` y `SOUND_COMPATIBILITY_ARCHITECTURE.md` (2B.10/Fase 9). La auditoría 2B.0 verificó que ya existen mediciones reales reutilizables (`sound.analyze_samples`, `Loudness` BS.1770, `Analysis` estéreo/transitorios/FFT, `TimeStretch`) pero **no** un índice persistente de descriptores acústicos.
+
+### 7.1 Sound Intelligence Engine
+
+- **Descriptores JSON versionados** (además de los campos de §2.2): identificador, nombre, origen, plugin, formato, categoría, función musical, características tímbricas, espectro, energía por bandas, brillo, harmonicidad, roughness, transitorios, envolvente, dinámica, estéreo, afinación, estabilidad tonal, rango MIDI, sensibilidad a velocity, polifonía, comportamiento temporal, compatibilidad musical, método de análisis, nivel de confianza y versión del extractor.
+- **Procedencia explícita:** distinguir `measured` (calculado de la señal, p. ej. RMS, bandas, true peak, correlación estéreo), `estimated` con confianza (p. ej. BPM, tonalidad, rol, centroide/brillo) e `inferred` (etiquetas inferidas por reglas/agente). Nunca inventar valores acústicos; los campos desconocidos se marcan como no disponibles.
+- **Almacenamiento:** evaluar SQLite (dominio público, local, sin servidor) como índice interno con filtros/FTS/vectores; **JSON versionado como formato de intercambio/exportación detallada**; el índice debe ser reconstruible y opcional. Alternativa sin dependencias: índice JSON/binario propio con caché incremental; decisión en Fase 9.
+- **Flujo:** extracción en background/jobs con progreso/cancelación y caché incremental por hash/mtime/versión de extractor (reutilizando `sound.analyze_samples` y nuevos extractores para harmonicidad/roughness/estabilidad/velocity/etc.); nunca en hilo GUI ni RT; consultas selectivas top-K, paginación, `limit`/presupuesto y resultados compactos; nunca enviar bibliotecas completas a un LLM; sin bases de conocimiento obligatorias por género.
+- **Integración:** `resource.*` del dispatcher/MCP; UI de navegador/Resource Hub; agentes externos; Sound Grid/instrumentos nativos/plugins/presets indexados por sus características reales.
+
+### 7.2 On-Demand Preset Intelligence (caso de referencia Nexus 2 / FXP / FXB)
+
+- **Evaluación, no implementación completa:** compatibilidad VST2, restricciones legales y de licencia, arquitecturas 32/64 bits y posibles bridges, enumeración de presets, carga de estados, formatos propietarios, plugins con navegadores internos, sistemas de autorización, render offline, aislamiento de procesos y recuperación de fallos.
+- **Reglas legales/seguridad:** no descargar SDK propietarios de fuentes no autorizadas ni eludir sistemas de protección o licencias. La IA no necesita interpretar formatos propietarios: un adaptador compatible puede cargar el preset y analizar el audio generado.
+- **Análisis progresivo bajo demanda:** (1) filtrado inicial por metadatos; (2) selección de candidatos; (3) render de notas de prueba; (4) extracción acústica rápida; (5) análisis detallado de candidatos prometedores; (6) evaluación dentro del contexto musical; (7) selección final. No analizar obligatoriamente miles de presets antes de empezar.
+- **Tres políticas de caché:** temporal por proyecto (prioritaria para el usuario; eliminable con el proyecto, sin base de datos global obligatoria), persistente global opcional, híbrida opcional. Conservar permanentemente estados/referencias de plugins realmente usados en el proyecto cuando haga falta para reproducirlo. **Eliminar un proyecto nunca debe eliminar presets originales, librerías externas, instalaciones de plugins ni samples compartidos.**
+
+### 7.3 Sound Compatibility
+
+- Evaluar herramientas para: compatibilidad tonal, solapamiento espectral, enmascaramiento, transitorios, envolventes, densidad del arreglo, espacio estéreo, dinámica, función musical y contraste tímbrico.
+- No asumir que todo solapamiento de frecuencias es negativo; permitir que agentes comparen alternativas con renders reales y métricas acústicas; separar evaluación técnica de valoración artística; no presentar una puntuación heurística como garantía de calidad musical.
+- Reutilizar el índice de Sound Intelligence y las métricas reales de análisis; los resultados deben llevar método/versión/confianza y ser explicables.

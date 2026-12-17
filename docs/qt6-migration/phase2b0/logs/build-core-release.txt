@@ -1,0 +1,17 @@
+[audit] incremental build (tail 120 lines of 16 lines)
+Versi├│n de MSBuild 17.14.60+43b635718 para .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  daw_test_clap.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test.clap
+  daw_test_vst3.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test-vst.vst3
+  dawlib.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawlib.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  daw_tests.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw_tests.exe
+  daw-gui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-gui.exe
+  daw.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt

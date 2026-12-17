@@ -1,6 +1,6 @@
 # COMMUNICATION_DIAGRAM — Comunicación GUI, MCP, API y motor; evaluación del proyecto compartido
 
-- **Estado:** documento de arquitectura y evaluación. Refleja la realidad de la Fase 2 (puente Qt en proceso) y propone la evolución a núcleo compartido entre clientes. **Los cambios de núcleo propuestos no están implementados**; requieren aprobación explícita antes de tocarlos.
+- **Estado:** documento de arquitectura y evaluación. Refleja la realidad de la Fase 2 (puente Qt en proceso) y la **auditoría 2B.0 (2026-12-17)** que confirma sus limitaciones y riesgos; propone la evolución a núcleo compartido entre clientes y un plan por subfases (2B.1–2B.10). **Los cambios de núcleo propuestos no están implementados**; requieren aprobación explícita antes de tocarlos. Evidencia detallada en `PHASE_2B_AUDIT.md`; plan en `PHASE_2B_IMPLEMENTATION_PLAN.md`.
 - **Regla:** un solo núcleo musical (`dawlib`), un solo `Dispatcher` como única vía de mutación por proyecto, ningún segundo motor ni lógica musical en QML.
 
 ---
@@ -62,6 +62,8 @@ flowchart LR
 - Las respuestas del puente llevan `stateVersion`; los controladores descartan refrescos obsoletos por generación/epoch y aplican coalescencia/cancelación a solicitudes pendientes.
 - El motor y el dispatcher se pueden compilar y operar sin Qt (`core-only`), y MCP/API/CLI/SDK siguen funcionando sin la GUI.
 - **No existe** transporte IPC entre la GUI y procesos externos, ni notificaciones incrementales entre procesos, ni historial compartido, ni control de concurrencia entre procesos.
+
+**Estado tras la auditoría 2B.0 (2026-12-17):** el código confirma punto por punto los hechos anteriores y añade riesgos concretos a corregir durante 2B.1–2B.2: `Dispatcher` no es thread-safe y recibe llamadas reentrantes (puente de extensiones, `system.batch`, `tutor.apply`); `stateVersion` no sirve como revisión con `expectedRevision`; `jobs.*` tiene data races; `daw serve` permite auto-conceder permisos vía sobre JSON y MCP acepta `actor/confirm/simulate` del cliente; `ExtensionBridge` usa TCP loopback sin autenticación; el hilo RT de audio usa `mutex_`, puede destruir plugins/renderer o cerrar editores en hilo incorrecto y hace allocs; el renderer se reconstruye completo por mutación; el formato v7 no admite grafos; el puente Qt carece de `CommandTransport`/reconexión/eventos. La arquitectura objetivo de §4 se refina en el plan 2B con **named pipe local Windows con ACL de usuario actual**, sesiones aisladas con hilo de control único, revisiones/ChangeSets/EventJournal con resync, permisos y aprobaciones de servidor, snapshots de audio inmutables, `CommandTransport` in-process/IPC y motor de grafos `dawgraph` + DSP compartido. Ver `PHASE_2B_AUDIT.md` y `PHASE_2B_IMPLEMENTATION_PLAN.md`.
 
 ---
 
