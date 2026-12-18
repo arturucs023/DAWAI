@@ -86,6 +86,7 @@ Value McpServer::callTool(const Value& params) {
         ev.set("code", Value::str(res.error.code));
         ev.set("message", Value::str(res.error.message));
         if (!res.error.field.empty()) ev.set("field", Value::str(res.error.field));
+        if (!res.error.details.isNull()) ev.set("details", res.error.details);
         textItem.set("text", Value::str(json::stringify(ev)));
         content.push(std::move(textItem));
         r.set("content", std::move(content));

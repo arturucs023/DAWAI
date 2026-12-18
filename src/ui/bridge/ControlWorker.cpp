@@ -227,6 +227,8 @@ void ControlWorker::handleCommand(CommandEvent* ce) {
         reply.errorCode = QString::fromStdString(result.error.code);
         reply.errorMessage = QString::fromStdString(result.error.message);
         reply.errorField = QString::fromStdString(result.error.field);
+        if (!result.error.details.isNull())
+            reply.errorDetailsJson = QString::fromStdString(daw::json::stringify(result.error.details));
     }
     reply.stateVersion = m_dispatcher->stateVersion();
     reply.durationMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -423,6 +425,12 @@ void ControlWorker::installHooks() {
     };
     hooks.previewIsPlaying = [this]() -> bool {
         return m_previewEngine && m_previewEngine->isPlaying();
+    };
+    hooks.routingEngineInfo = [this]() -> std::string {
+        return m_engine ? m_engine->routingEngineInfoJson() : std::string();
+    };
+    hooks.routingLevels = [this]() -> std::string {
+        return m_engine ? m_engine->routingLevelsJson() : std::string();
     };
 }
 

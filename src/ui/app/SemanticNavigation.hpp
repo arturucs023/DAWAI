@@ -20,7 +20,7 @@ enum class EditorTarget : int {
     Mixer,
     DeviceRack,
     Automation,
-    RoutingGrid, // contrato futuro (2B.5), no disponible en 2B.3
+    RoutingGrid, // implementado en Fase 2B.5
     FxGrid,      // contrato futuro (2B.6)
     SoundGrid,   // contrato futuro (2B.7)
     AiProducer,  // contrato futuro (consola Fase 3)
@@ -67,6 +67,7 @@ enum class ActivityKind : int {
     Error,
     Conflict,
     Resync,
+    Routing,
     Unknown,
 };
 
@@ -88,6 +89,9 @@ struct SemanticNavigationRequest {
     qint64 effectId = 0;
     QString instrumentId;
     QString parameter;
+    // Fase 2B.5: identidad estable de routing (aditiva; no sustituye track/clip ids).
+    QString routingId;
+    QString routingEntityType;
     qint64 startTick = -1;
     qint64 endTick = -1;
     QString actor;

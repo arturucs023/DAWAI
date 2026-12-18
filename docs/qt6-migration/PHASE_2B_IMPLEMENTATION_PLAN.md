@@ -1,8 +1,8 @@
 # PHASE_2B_IMPLEMENTATION_PLAN — Shared Core, Live AI & Modular Architecture
 
-- **Fecha:** 2026-12-17 (actualizado 2026-12-18 tras Fase 2B.4)
+- **Fecha:** 2026-12-17 (actualizado 2026-12-18 tras Fase 2B.5)
 - **Rama:** `feature/qt6-migration` · **Base:** commit `dadaad8` (Fase 2A aprobada; dirección visual A1 Modular Dark por defecto, A2/A3 seleccionables).
-- **Estado:** plan posterior a la auditoría `PHASE_2B_AUDIT.md` (2B.0). **Ejecutadas y aprobadas:** 2B.0, 2B.1 (`ae68003`), 2B.2 (`9624806`) y 2B.3 (`67e5e0f`, aprobada; más el ajuste menor `20b9872` de `--window-size`). **Ejecutada y pendiente de aprobación explícita:** **2B.4 — Modular Graph Engine** (2026-12-18): `dawgraph` + `dawdsp` mínimo, validación/compilación/runtime RT-safe, serialización/presets/subgrafos, publicación con reclamación diferida, demo/benchmarks y documentos futuros. **No iniciadas:** 2B.5–2B.10 ni Fase 3. El formato de proyecto sigue siendo **v7**; los grafos usan un esquema JSON independiente `schemaVersion: 1`.
+- **Estado:** plan posterior a la auditoria `PHASE_2B_AUDIT.md` (2B.0). **Ejecutadas y aprobadas:** 2B.0, 2B.1 (`ae68003`), 2B.2 (`9624806`), 2B.3 (`67e5e0f`, + ajuste `20b9872`) y 2B.4 (`00817f9`). **Ejecutada y pendiente de aprobacion explicita:** **2B.5 - Routing Grid** (2026-12-18): RoutingGraph autoritativo en `Project` v8, migracion v1..v7 y escritor v7/v8, 16 comandos `routing.*` (180 totales), ejecucion real en `BlockRenderer`/WASAPI con PDC/sidechain/hot params/crossfade, Routing Grid Qt sobre Scene Graph reutilizable, Live Follow, pruebas y evidencia. **No iniciadas:** 2B.6-2B.10 ni Fase 3. El formato de proyecto es **v8** (se escribe v7 si no hay perdida).
 - **Regla de ejecución:** una subfase = un commit independiente + informe (`PHASE_2Bn_REPORT.md`) + guía de aprendizaje (`LEARNING_GUIDE_PHASE_2Bn.md`) + pruebas y evidencia. No se declara una subfase completada sin compilación Release/Debug/core-only, suite del núcleo y tests nuevos en verde, y sin documentar límites reales.
 - **Criterio rector:** mantener C++20 sin Qt en el núcleo/daemon/grafos, preservar los 164 comandos y los 516 checks actuales, no duplicar lógica musical entre GUI/MCP/API/SDK, no simular capacidades, no romper la GUI Win32 (`daw-gui`) ni los modos standalone/headless.
 
@@ -172,6 +172,8 @@ Conexiones IPC (I/O threads)
 
 ## 4. Plan detallado por subfases
 
+> **Estado tras 2B.5:** 2B.5 - Routing Grid esta **ejecutada (2026-12-18) y pendiente de aprobacion explicita**; las subfases 2B.6-2B.10 y Fase 3 siguen sin iniciar y conservan caracter de propuesta. Ver `PHASE_2B5_REPORT.md`, `ROUTING_*_*.md` y `phase2b5/`.
+
 > **Estado tras 2B.4:** 2B.0, 2B.1, 2B.2 y 2B.3 están ejecutadas y aprobadas; **2B.4 — Modular Graph Engine está ejecutada (2026-12-18) y pendiente de aprobación explícita** (ver `PHASE_2B4_REPORT.md` y `phase2b4/`). Las secciones de 2B.5 a 2B.10 y Fase 3 que siguen conservan su carácter de propuesta pendiente de aprobación; no se ha iniciado ninguna. Cada subfase termina con su propio commit. Roadmap futuro actualizado en `MIGRATION_PLAN.md` (Fases 3–8 interfaz/herramientas, Fase 9 Musical/Sound & Vocal Intelligence, Fase 10 Native Plugin Suite y procesamiento vocal, Fase 11 extensibilidad/SDK, Fase 12 optimización/estabilidad/distribución; ampliaciones futuras registradas: Vocal Pitch Editor, Vocal Alignment, restauración espectral avanzada, comping avanzado, exportación de dispositivos personalizados como plugins).
 
 ### 2B.0 — Auditoría técnica (EJECUTADA — pendiente de aprobación)
@@ -241,6 +243,11 @@ Conexiones IPC (I/O threads)
 - **DoD:** `dawgraph` compila y pasa tests sin Qt; un grafo de prueba procesa audio/eventos offline y en runtime simulado con rendimiento y sin allocs en el callback; validación/errores documentados; base lista para 2B.5/2B.6/2B.7/2B.8; commit independiente.
 
 ### 2B.5 — Routing Grid
+### 2B.5 - Routing Grid (EJECUTADA 2026-12-18 - pendiente de aprobacion explicita)
+
+- **Resultado:** RoutingGraph autoritativo en `Project` v8, compilado via `dawgraph` y ejecutado en `BlockRenderer` (playback/offline) con buses/Returns/sends pre-post/sidechain/PDC por arista, hot params SPSC + crossfade 10 ms, 16 comandos `routing.*`, Routing Grid Qt/Scene Graph + Live Follow. Pruebas: `tst_routing` 509, `tst_routing_live` 43, `tst_routing_ui` 5, `test_routing_sdk.py` 44; suites previas preservadas; CTest Release/Debug core 9/9 y Qt 21/21. Evidencia: `PHASE_2B5_REPORT.md`, `LEARNING_GUIDE_PHASE_2B5.md`, `PROJECT_FORMAT_V8_SPECIFICATION.md`, `PROJECT_V7_TO_V8_MIGRATION.md`, `ROUTING_*_*.md` y `phase2b5/`. No iniciar 2B.6 sin aprobacion.
+
+
 
 - **Objetivo:** routing real del proyecto como grafo editable (pistas, instrumentos, buses, sends, returns, sidechain, master, entradas/salidas disponibles) reflejando el motor, no un grafo decorativo.
 - **Dependencias:** 2B.4; `Project` v8/migraciones; 2B.2 para eventos/UI; 2B.1/2B.2 para engine snapshot.

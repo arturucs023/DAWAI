@@ -1,0 +1,699 @@
+{
+  "exeDir": "C:\\Users\\artur\\Documents\\projects\\DAW\\build\\qt-release\\Release",
+  "startedAt": "2026-12-18T20:54:48",
+  "scale": [
+    {
+      "nodes": 16,
+      "connections": 15,
+      "addBusesMs": 2.92,
+      "chainConnectionsMs": 5.02,
+      "buildTotalMs": 7.94,
+      "validate": {
+        "count": 5,
+        "avgMs": 0.526,
+        "p50Ms": 0.507,
+        "p95Ms": 0.66,
+        "maxMs": 0.66
+      },
+      "describe": {
+        "pages": 1,
+        "totalMs": 0.8,
+        "bytes": 11056,
+        "nodeTotal": 16,
+        "connectionTotal": 15
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 1.149,
+        "p50Ms": 1.127,
+        "p95Ms": 1.2,
+        "maxMs": 1.2,
+        "jsonBytes": 13789,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 0.717,
+        "p50Ms": 0.704,
+        "p95Ms": 0.765,
+        "maxMs": 0.765
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 0.586,
+        "p50Ms": 0.547,
+        "p95Ms": 0.825,
+        "maxMs": 0.825,
+        "responseBytesAvg": 625.6
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 4.99,
+        "fileBytes": 6607
+      },
+      "reopen": {
+        "ms": 3.58,
+        "validateMs": 0.5,
+        "nodes": 16,
+        "connections": 15,
+        "valid": true
+      },
+      "ok": true
+    },
+    {
+      "nodes": 64,
+      "connections": 63,
+      "addBusesMs": 18.73,
+      "chainConnectionsMs": 46.63,
+      "buildTotalMs": 65.36,
+      "validate": {
+        "count": 5,
+        "avgMs": 1.093,
+        "p50Ms": 1.073,
+        "p95Ms": 1.228,
+        "maxMs": 1.228
+      },
+      "describe": {
+        "pages": 1,
+        "totalMs": 3.07,
+        "bytes": 43340,
+        "nodeTotal": 64,
+        "connectionTotal": 63
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 4.229,
+        "p50Ms": 4.154,
+        "p95Ms": 4.725,
+        "maxMs": 4.725,
+        "jsonBytes": 52818,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 3.427,
+        "p50Ms": 3.281,
+        "p95Ms": 3.817,
+        "maxMs": 3.817
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 1.824,
+        "p50Ms": 1.781,
+        "p95Ms": 2.194,
+        "maxMs": 2.194,
+        "responseBytesAvg": 627
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 7.99,
+        "fileBytes": 26455
+      },
+      "reopen": {
+        "ms": 5.6,
+        "validateMs": 1.39,
+        "nodes": 64,
+        "connections": 63,
+        "valid": true
+      },
+      "ok": true
+    },
+    {
+      "nodes": 256,
+      "connections": 255,
+      "addBusesMs": 243.61,
+      "chainConnectionsMs": 688.66,
+      "buildTotalMs": 932.27,
+      "validate": {
+        "count": 5,
+        "avgMs": 3.786,
+        "p50Ms": 3.85,
+        "p95Ms": 4.209,
+        "maxMs": 4.209
+      },
+      "describe": {
+        "pages": 1,
+        "totalMs": 12.53,
+        "bytes": 173648,
+        "nodeTotal": 256,
+        "connectionTotal": 255
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 15.321,
+        "p50Ms": 15.779,
+        "p95Ms": 15.861,
+        "maxMs": 15.861,
+        "jsonBytes": 210018,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 15.587,
+        "p50Ms": 14.936,
+        "p95Ms": 16.903,
+        "maxMs": 16.903
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 5.58,
+        "p50Ms": 5.509,
+        "p95Ms": 6.414,
+        "maxMs": 6.414,
+        "responseBytesAvg": 629
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 9.46,
+        "fileBytes": 106875
+      },
+      "reopen": {
+        "ms": 10.82,
+        "validateMs": 4.21,
+        "nodes": 256,
+        "connections": 255,
+        "valid": true
+      },
+      "ok": true
+    },
+    {
+      "nodes": 1024,
+      "connections": 1023,
+      "addBusesMs": 4779.68,
+      "chainConnectionsMs": 17840.71,
+      "buildTotalMs": 22620.39,
+      "validate": {
+        "count": 5,
+        "avgMs": 23.975,
+        "p50Ms": 23.55,
+        "p95Ms": 25.011,
+        "maxMs": 25.011
+      },
+      "describe": {
+        "pages": 3,
+        "totalMs": 98.57,
+        "bytes": 702868,
+        "nodeTotal": 1024,
+        "connectionTotal": 1023
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 85.24,
+        "p50Ms": 86.138,
+        "p95Ms": 87.54,
+        "maxMs": 87.54,
+        "jsonBytes": 839959,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 59.531,
+        "p50Ms": 58.381,
+        "p95Ms": 62.588,
+        "maxMs": 62.588
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 25.888,
+        "p50Ms": 25.193,
+        "p95Ms": 28.673,
+        "maxMs": 28.673,
+        "responseBytesAvg": 635
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 25.36,
+        "fileBytes": 429635
+      },
+      "reopen": {
+        "ms": 46.01,
+        "validateMs": 25.1,
+        "nodes": 1024,
+        "connections": 1023,
+        "valid": true
+      },
+      "ok": true
+    }
+  ],
+  "ok": true,
+  "referenceProject": {
+    "tracks": 50,
+    "clips": 300,
+    "notes": 20000,
+    "createTracksMs": 22.56,
+    "createClipsMs": 130.26,
+    "createNotesMs": 13159.87,
+    "noteBatchCount": 200,
+    "noteBatchAvgMs": 65.782,
+    "noteBatchP95Ms": 93.464,
+    "snapshotMs": 101.0,
+    "snapshotBytes": 2097740,
+    "routingNodes": 51,
+    "routingConnections": 50,
+    "describeLatency": {
+      "count": 3,
+      "avgMs": 1.636,
+      "p50Ms": 1.545,
+      "p95Ms": 1.882,
+      "maxMs": 1.882
+    },
+    "validateLatency": {
+      "count": 3,
+      "avgMs": 0.869,
+      "p50Ms": 0.837,
+      "p95Ms": 0.98,
+      "maxMs": 0.98
+    },
+    "validateValid": true,
+    "inspectLatency": {
+      "count": 3,
+      "avgMs": 3.388,
+      "p50Ms": 3.236,
+      "p95Ms": 3.747,
+      "maxMs": 3.747
+    },
+    "inspectOutputLatencySamples": 0,
+    "save": {
+      "formatVersion": 7,
+      "ms": 34.86,
+      "fileBytes": 2086642
+    },
+    "reopen": {
+      "ms": 97.74,
+      "snapshotMs": 92.65,
+      "tracks": 50,
+      "clips": 300,
+      "notes": 20000,
+      "valid": true
+    },
+    "ok": true
+  },
+  "routingScale": [
+    {
+      "nodes": 16,
+      "connections": 15,
+      "addBusesMs": 2.92,
+      "chainConnectionsMs": 5.02,
+      "buildTotalMs": 7.94,
+      "validate": {
+        "count": 5,
+        "avgMs": 0.526,
+        "p50Ms": 0.507,
+        "p95Ms": 0.66,
+        "maxMs": 0.66
+      },
+      "describe": {
+        "pages": 1,
+        "totalMs": 0.8,
+        "bytes": 11056,
+        "nodeTotal": 16,
+        "connectionTotal": 15
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 1.149,
+        "p50Ms": 1.127,
+        "p95Ms": 1.2,
+        "maxMs": 1.2,
+        "jsonBytes": 13789,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 0.717,
+        "p50Ms": 0.704,
+        "p95Ms": 0.765,
+        "maxMs": 0.765
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 0.586,
+        "p50Ms": 0.547,
+        "p95Ms": 0.825,
+        "maxMs": 0.825,
+        "responseBytesAvg": 625.6
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 4.99,
+        "fileBytes": 6607
+      },
+      "reopen": {
+        "ms": 3.58,
+        "validateMs": 0.5,
+        "nodes": 16,
+        "connections": 15,
+        "valid": true
+      },
+      "ok": true
+    },
+    {
+      "nodes": 64,
+      "connections": 63,
+      "addBusesMs": 18.73,
+      "chainConnectionsMs": 46.63,
+      "buildTotalMs": 65.36,
+      "validate": {
+        "count": 5,
+        "avgMs": 1.093,
+        "p50Ms": 1.073,
+        "p95Ms": 1.228,
+        "maxMs": 1.228
+      },
+      "describe": {
+        "pages": 1,
+        "totalMs": 3.07,
+        "bytes": 43340,
+        "nodeTotal": 64,
+        "connectionTotal": 63
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 4.229,
+        "p50Ms": 4.154,
+        "p95Ms": 4.725,
+        "maxMs": 4.725,
+        "jsonBytes": 52818,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 3.427,
+        "p50Ms": 3.281,
+        "p95Ms": 3.817,
+        "maxMs": 3.817
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 1.824,
+        "p50Ms": 1.781,
+        "p95Ms": 2.194,
+        "maxMs": 2.194,
+        "responseBytesAvg": 627
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 7.99,
+        "fileBytes": 26455
+      },
+      "reopen": {
+        "ms": 5.6,
+        "validateMs": 1.39,
+        "nodes": 64,
+        "connections": 63,
+        "valid": true
+      },
+      "ok": true
+    },
+    {
+      "nodes": 256,
+      "connections": 255,
+      "addBusesMs": 243.61,
+      "chainConnectionsMs": 688.66,
+      "buildTotalMs": 932.27,
+      "validate": {
+        "count": 5,
+        "avgMs": 3.786,
+        "p50Ms": 3.85,
+        "p95Ms": 4.209,
+        "maxMs": 4.209
+      },
+      "describe": {
+        "pages": 1,
+        "totalMs": 12.53,
+        "bytes": 173648,
+        "nodeTotal": 256,
+        "connectionTotal": 255
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 15.321,
+        "p50Ms": 15.779,
+        "p95Ms": 15.861,
+        "maxMs": 15.861,
+        "jsonBytes": 210018,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 15.587,
+        "p50Ms": 14.936,
+        "p95Ms": 16.903,
+        "maxMs": 16.903
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 5.58,
+        "p50Ms": 5.509,
+        "p95Ms": 6.414,
+        "maxMs": 6.414,
+        "responseBytesAvg": 629
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 9.46,
+        "fileBytes": 106875
+      },
+      "reopen": {
+        "ms": 10.82,
+        "validateMs": 4.21,
+        "nodes": 256,
+        "connections": 255,
+        "valid": true
+      },
+      "ok": true
+    },
+    {
+      "nodes": 1024,
+      "connections": 1023,
+      "addBusesMs": 4779.68,
+      "chainConnectionsMs": 17840.71,
+      "buildTotalMs": 22620.39,
+      "validate": {
+        "count": 5,
+        "avgMs": 23.975,
+        "p50Ms": 23.55,
+        "p95Ms": 25.011,
+        "maxMs": 25.011
+      },
+      "describe": {
+        "pages": 3,
+        "totalMs": 98.57,
+        "bytes": 702868,
+        "nodeTotal": 1024,
+        "connectionTotal": 1023
+      },
+      "inspect": {
+        "count": 3,
+        "avgMs": 85.24,
+        "p50Ms": 86.138,
+        "p95Ms": 87.54,
+        "maxMs": 87.54,
+        "jsonBytes": 839959,
+        "outputLatencySamples": 0
+      },
+      "getLatency": {
+        "count": 3,
+        "avgMs": 59.531,
+        "p50Ms": 58.381,
+        "p95Ms": 62.588,
+        "maxMs": 62.588
+      },
+      "updateMetadata": {
+        "count": 10,
+        "avgMs": 25.888,
+        "p50Ms": 25.193,
+        "p95Ms": 28.673,
+        "maxMs": 28.673,
+        "responseBytesAvg": 635
+      },
+      "save": {
+        "formatVersion": 8,
+        "ms": 25.36,
+        "fileBytes": 429635
+      },
+      "reopen": {
+        "ms": 46.01,
+        "validateMs": 25.1,
+        "nodes": 1024,
+        "connections": 1023,
+        "valid": true
+      },
+      "ok": true
+    }
+  ],
+  "studioProcess": {
+    "ok": true,
+    "failures": [],
+    "sessionId": "ses_1e1816f244a15871",
+    "setup": {
+      "ms": 444.0,
+      "nodes": 16,
+      "connections": 18,
+      "tracks": 4,
+      "buses": 10,
+      "returns": 1,
+      "sendLead": "send.lead.return",
+      "sendDrums": "send.drums.bus8",
+      "sidechain": "sidechain.drums.lead"
+    },
+    "device": {
+      "name": "Headphone (Realtek(R) Audio)",
+      "audioReady": true
+    },
+    "idle": {
+      "durationS": 2.0,
+      "studioCpuPercent": 1.545,
+      "studioWorkingSetMb": 221.69,
+      "framesRendered": 0,
+      "notes": "render bajo demanda: sin animacion no hay frames nuevos"
+    },
+    "resync": {
+      "ms": 44.72,
+      "converged": true
+    },
+    "reconnect": {
+      "ms": 85.95,
+      "converged": true,
+      "sessionId": "ses_1e1816f244a15871"
+    },
+    "playback": {
+      "wallMs": 3008.5,
+      "device": "Headphone (Realtek(R) Audio)",
+      "cpuPercent": 35.32,
+      "mcpHotUpdates": 25,
+      "mcpHotLatency": {
+        "count": 25,
+        "avgMs": 1.572,
+        "p50Ms": 1.604,
+        "p95Ms": 1.836,
+        "maxMs": 1.87
+      },
+      "frames": {
+        "elapsedMs": 3031.1,
+        "frames": 216,
+        "fpsAvg": 71.26,
+        "intervalAvgMs": 13.91,
+        "intervalP95Ms": 46.62,
+        "intervalMaxMs": 62.37
+      },
+      "engineBefore": {
+        "activeFadeFrames": 0,
+        "activePlanFingerprint": "980470166b7ca366",
+        "audioReady": true,
+        "available": true,
+        "callbackBudgetUs": 10000,
+        "callbackOverruns": 0,
+        "callbacks": 14,
+        "channels": 2,
+        "deviceName": "Headphone (Realtek(R) Audio)",
+        "fadeMs": 10,
+        "fullPublications": 45,
+        "hotParameterUpdates": 0,
+        "hotSmoothingMs": 5,
+        "lastCallbackUs": 160.7,
+        "liveParameterOpsApplied": 0,
+        "maxCallbackUs": 208.5,
+        "outputLatencySamples": 480,
+        "pendingRetired": 0,
+        "playing": true,
+        "retiredAfterFade": 45,
+        "sampleRate": 48000,
+        "topologyTransitions": 45,
+        "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+      },
+      "engineAfter": {
+        "activeFadeFrames": 0,
+        "activePlanFingerprint": "980470166b7ca366",
+        "audioReady": true,
+        "available": true,
+        "callbackBudgetUs": 10000,
+        "callbackOverruns": 0,
+        "callbacks": 311,
+        "channels": 2,
+        "deviceName": "Headphone (Realtek(R) Audio)",
+        "fadeMs": 10,
+        "fullPublications": 45,
+        "hotParameterUpdates": 25,
+        "hotSmoothingMs": 5,
+        "lastCallbackUs": 221.7,
+        "liveParameterOpsApplied": 24,
+        "maxCallbackUs": 282,
+        "outputLatencySamples": 480,
+        "pendingRetired": 0,
+        "playing": true,
+        "retiredAfterFade": 45,
+        "sampleRate": 48000,
+        "topologyTransitions": 45,
+        "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+      },
+      "levelsAvailable": true,
+      "nodesWithSignal": 16,
+      "positionTicks": 2285
+    },
+    "mcpToGui": {
+      "setSendGain": {
+        "count": 16,
+        "avgMs": 28.398,
+        "p50Ms": 24.639,
+        "p95Ms": 44.61,
+        "maxMs": 46.429
+      },
+      "mcpRoundTrip": {
+        "count": 16,
+        "avgMs": 1.608,
+        "p50Ms": 1.63,
+        "p95Ms": 1.822,
+        "maxMs": 1.92
+      }
+    },
+    "liveFollowNavigation": {
+      "count": 10,
+      "avgMs": 39.268,
+      "p50Ms": 44.494,
+      "p95Ms": 54.229,
+      "maxMs": 54.229,
+      "navigated": true
+    },
+    "interactiveZoom": {
+      "wallMs": 2009.3,
+      "commands": 91,
+      "ackLatency": {
+        "count": 91,
+        "avgMs": 22.079,
+        "p50Ms": 22.075,
+        "p95Ms": 22.555,
+        "maxMs": 23.077
+      },
+      "cpuPercent": 24.11,
+      "frames": {
+        "elapsedMs": 2025.8,
+        "frames": 130,
+        "fpsAvg": 64.17,
+        "intervalAvgMs": 15.51,
+        "intervalP95Ms": 31.12,
+        "intervalMaxMs": 33.22
+      }
+    },
+    "offlineRender": {
+      "ms": 29.0,
+      "stats": {
+        "peak": 0.1876063346862793,
+        "rms": 0.0675892667763919,
+        "frames": 96000,
+        "durationSeconds": 2.0,
+        "sampleRate": 48000,
+        "channels": 2,
+        "silent": false
+      },
+      "wavBytes": 384044
+    },
+    "saveReopen": {
+      "saveMs": 6.91,
+      "fileBytes": 18079,
+      "formatVersion": 8,
+      "reopenMs": 3.76
+    }
+  },
+  "elapsedSeconds": 51.1
+}

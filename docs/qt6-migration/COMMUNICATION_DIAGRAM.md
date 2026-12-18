@@ -1,6 +1,6 @@
 # COMMUNICATION_DIAGRAM — Comunicación GUI, MCP, API y motor; evaluación del proyecto compartido
 
-- **Estado (actualizado tras 2B.4, 2026-12-18):** el proyecto compartido en vivo existe y **Live Agent Follow esta implementado en la capa de presentacion** (Fase 2B.3, aprobada, commit `67e5e0f`): **2B.1 aprobada** (`ae68003`), **2B.2 aprobada** (`9624806`) y **2B.3 aprobada**. `dawai-core` es la sesion autoritativa compartida por DAWAI Studio, `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y SDK Python; Studio consume ChangeSets/eventos reales, presencia `session.clients` (`clients.v1`), agrupa actividad, genera highlights y navegacion semantica, con modos Live Follow/Overview/Free Navigation, pausa visual y prioridad humana, **sin mutar el proyecto ni controlar/detener agentes**. **Fase 2B.4 (Modular Graph Engine) ejecutada el 2026-12-18 y pendiente de aprobacion**: `dawgraph`/`dawdsp` (C++20 sin Qt) implementan motor modular real, validacion/compilacion/runtime RT-safe, serializacion/presets/subgrafos y publicacion con reclamacion diferida como base aislada, **aun sin integrar en `dawai-core`, `Project` v8, WASAPI/BlockRenderer ni MCP/API** (seccion 4D). La seccion 1 y la respuesta historica de la seccion 2 describen la Fase 2 previa y se conservan como contexto; **2B.5-2B.8 (Routing/FX/Sound Grids y MCP/API modular), 2B.9 (aprobaciones/control compartido), 2B.10 y Fase 3 no estan implementadas**. Evidencia 2B.3 en `PHASE_2B3_REPORT.md`, `AGENT_LIVE_FOLLOW_ARCHITECTURE.md`, `AGENT_ACTIVITY_MODEL.md`, `SEMANTIC_NAVIGATION_CONTRACT.md` y `phase2b3/`; evidencia 2B.4 en `PHASE_2B4_REPORT.md`, `MODULAR_GRAPH_ARCHITECTURE.md`, `GRAPH_RUNTIME_AND_LATENCY.md` y `phase2b4/`.
+- **Estado (actualizado tras 2B.5, 2026-12-18):** el proyecto compartido en vivo existe; **2B.1 (`ae68003`), 2B.2 (`9624806`), 2B.3 (`67e5e0f`, + `20b9872`) y 2B.4 (`00817f9`) estan aprobadas/ejecutadas** y **2B.5 (Routing Grid) esta ejecutada y pendiente de aprobacion explicita**: `Project.routing` es la fuente unica de enrutamiento (v8; v7 si no hay perdida), `dawgraph` se integra via `compileRoutingPlan` y el motor lo ejecuta en `BlockRenderer`/WASAPI con PDC, sidechain y niveles reales; 180 comandos (`164` + `16` `routing.*`) y errores con `details` en todas las superficies; Routing Grid Qt sobre Scene Graph y Live Follow con `EditorTarget::RoutingGrid`. **No implementadas:** 2B.6 FX Grid, 2B.7 Sound Grid, 2B.8 MCP/API modular completo, 2B.9 Human & Agent Control, 2B.10 ni Fase 3. Evidencia 2B.5 en `PHASE_2B5_REPORT.md`, `ROUTING_GRAPH_ARCHITECTURE.md`, `ROUTING_GRID_ARCHITECTURE.md`, `ROUTING_RUNTIME_AND_LATENCY.md` y `phase2b5/`.
 - **Regla:** un solo núcleo musical (`dawlib`), un solo `Dispatcher` como única vía de mutación por proyecto, ningún segundo motor ni lógica musical en QML.
 
 ---
@@ -285,7 +285,7 @@ Hechos clave:
 
 ---
 
-## 4D. Modular Graph Engine `dawgraph` (Fase 2B.4, aislado y sin integración aún)
+## 4D. Modular Graph Engine `dawgraph` (Fase 2B.4; base integrada en 2B.5 para Routing, ver 4E)
 
 ```mermaid
 flowchart LR
@@ -301,7 +301,36 @@ flowchart LR
     AG["Agentes externos / futuro MCP-API 2B.8"] -. "contratos preparados, no registrados" .-> API
 ```
 
-- **No es todavía el motor del proyecto:** `dawai-core`, `Project` v7, `Dispatcher`, `WasapiEngine`/`BlockRenderer`, el render offline y los clientes MCP/API/SDK/CLI/Qt **no** usan `dawgraph` como fuente de verdad. No hay comandos `graph.*` nuevos en el Dispatcher ni herramientas MCP/API mutantes. El modo standalone/headless y las sesiones compartidas 2B.1–2B.3 se conservan sin cambios.
+- **Estado historico en 2B.4 (superado para routing en 2B.5):** entonces `dawai-core`, `Project` v7, `Dispatcher`, `WasapiEngine`/`BlockRenderer`, el render offline y los clientes MCP/API/SDK/CLI/Qt no usaban `dawgraph` como fuente de verdad y no habia comandos `graph.*`/`routing.*`. En 2B.5 `dawgraph` compila el RoutingGraph del proyecto (`routing.*`, 27 tipos nativos) mediante `compileRoutingPlan` y `BlockRenderer` lo ejecuta; ver seccion 4E. Las herramientas genericas `graph.*` mutantes siguen sin exponerse y el modo standalone/headless se conserva.
 - **Base real reutilizable:** C++20 sin Qt (`dawgraph` enlaza `dawjson` y `dawdsp`, no `dawlib`), 23 nodos nativos con DSP real, validación con errores estructurados, compilación con subgrafos/PDC/plan de buffers, runtime RT-safe sin allocations medidas, serialización/presets independientes y publicación sobre `SnapshotChannel`.
 - **Contratos futuros:** el grafo autoritativo en `Project` v8, la integración en el motor/daemon, los editores Routing/FX/Sound Grid y la exposición MCP/API/CLI/SDK corresponden a 2B.5–2B.8; las especificaciones futuras de Musical/Vocal Intelligence y Native Plugin Suite están en documentos separados y no implementadas.
 - **Evidencia:** `phase2b4/` (grafo demo, WAV, `analysis/report.json`, benchmarks, instrumentación RT, contratos, diagramas) y `PHASE_2B4_REPORT.md`.
+
+## 4E. Routing Graph autoritativo y Routing Grid (Fase 2B.5)
+
+```mermaid
+flowchart LR
+    QML["RoutingGridSurface.qml + GraphCanvas.qml"]
+    RC["RoutingController + GraphCanvasItem (Scene Graph)"]
+    DC["DispatcherClient -> ControlWorker/IpcTransport"]
+    DISP["Dispatcher: 16 routing.* + mixer.* + validacion invariante + undo/rev"]
+    PR["Project v8: routing autoritativo<br/>proyecciones legacy derivadas"]
+    PLAN["compileRoutingPlan -> GraphDocument Routing (dawgraph 27 tipos)"]
+    BR["BlockRenderer: ejecucion topologica, PDC, sidechain, niveles reales"]
+    WS["WasapiEngine: hot SPSC 1024/5 ms o crossfade 10 ms + retirada diferida"]
+    CS["ChangeSet routing_node/routing_connection + snapshot"]
+    MCP["daw.exe mcp --connect / serve --connect / SDK / CLI"]
+    QML --> RC --> DC --> DISP
+    DISP --> PR --> PLAN --> BR
+    DISP --> WS --> BR
+    BR -->|niveles reales atomicos| WS
+    DISP --> CS --> RC
+    MCP --> DISP
+    LABEL["Eliminado: ruta legacy como fuente<br/>Project.routing = unica fuente"] --- DISP
+```
+
+- **Sin segundo grafo ni segundo motor:** Mixer, Routing Grid, MCP, API JSONL, CLI, SDK, snapshot y render offline convergen sobre `Project.routing` y el mismo `BlockRenderer`. `routing.update_node_metadata` (solo visual) no publica DSP; `diffHotRoutingParams` aplica ganancias/pan/mute/solo/master/modo sin recompilar; la topologia se prepara fuera de RT y entra con crossfade de 10 ms.
+- **Proyecciones legacy:** `tracks[].sends` y `effects.params.sidechainTrackId` se derivan en memoria para comandos/clientes historicos; v8 no las persiste duplicadas y rechaza un archivo con ambas fuentes.
+- **Errores estructurados:** `Error.details` viaja por CoreClient, daemon, MCP, IpcTransport, ControlWorker y `src/main.cpp` (p. ej. `ROUTING_CYCLE_DETECTED` con `cyclePath`, `projectChanged:false`).
+- **Snapshot:** los metadatos canonicos (incluido `routing`) se envian en la primera pagina (`offset==0`) para preservar la paginacion historica y el presupuesto de bytes de `tst_sync`.
+- **Evidencia de comunicacion real:** demo con `dawai-core` + `dawai-studio` (OpenGL) + `daw.exe mcp --connect` + SDK Python; 99 checks, capturas reales, estados convergentes, resync/reconnect; ver `phase2b5/demo_routing.json`.

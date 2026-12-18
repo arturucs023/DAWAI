@@ -1,4 +1,5 @@
 #include "Project.hpp"
+#include "core/RoutingGraph.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -314,12 +315,36 @@ std::optional<Error> validate(const Project& p) {
         if (r.endTick <= r.startTick || r.startTick < 0)
             return validationError("VALIDATION_OUT_OF_RANGE", "región inválida", "endTick");
     }
+    // Fase 2B.5: referencias de sidechain legacy/derivadas.
+    for (const auto& t : p.tracks) {
+        for (const auto& e : t.effects) {
+            for (const auto& kv : e.params) {
+                if (kv.first != "sidechainTrackId") continue;
+                if (!std::isfinite(kv.second) || kv.second < 0)
+                    return validationError("VALIDATION_OUT_OF_RANGE", "sidechainTrackId invalido", "sidechainTrackId");
+                const Id sid = static_cast<Id>(std::llround(kv.second));
+                if (sid != kInvalidId && !p.findTrack(sid))
+                    return validationError("CONFLICT", "sidechainTrackId referencia una pista inexistente", "sidechainTrackId");
+            }
+        }
+    }
+    if (!p.routing.nodes.empty()) {
+        RoutingValidationResult rv = validateRoutingGraph(p);
+        if (!rv.valid) {
+            const auto& e = rv.errors.front();
+            Error out;
+            out.code = e.code;
+            out.message = e.message;
+            out.field = e.field;
+            return out;
+        }
+    }
     return std::nullopt;
 }
 
 namespace {
 using json::Value;
-Value trackToJson(const Track& t) {
+Value trackToJson(const Track& t, bool includeLegacyRouting) {
     Value j = Value::object();
     j.set("id", Value::integer(t.id));
     j.set("kind", Value::str(toString(t.kind)));
@@ -374,13 +399,16 @@ Value trackToJson(const Track& t) {
                 ej.set("pluginParams", std::move(pps));
             }
             Value ps = Value::object();
-            for (const auto& kv : e.params) ps.set(kv.first, Value::number(kv.second));
+            for (const auto& kv : e.params) {
+                if (!includeLegacyRouting && kv.first == "sidechainTrackId") continue;
+                ps.set(kv.first, Value::number(kv.second));
+            }
             ej.set("params", std::move(ps));
             effs.push(std::move(ej));
         }
         j.set("effects", std::move(effs));
     }
-    {
+    if (includeLegacyRouting) {
         Value sends = Value::array();
         for (const auto& s : t.sends) {
             Value sj = Value::object();
@@ -608,7 +636,8 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
 }
 } // namespace
 
-json::Value projectToJson(const Project& p) {
+namespace {
+json::Value projectBodyToJson(const Project& p, bool includeLegacyRouting, bool includeRouting) {
     using namespace json;
     Value j = Value::object();
     j.set("id", Value::integer(p.id));
@@ -625,7 +654,7 @@ json::Value projectToJson(const Project& p) {
     j.set("pdcEnabled", Value::boolean(p.pdcEnabled));
     j.set("masterGainDb", Value::number(p.masterGainDb));
     Value tracks = Value::array();
-    for (const auto& t : p.tracks) tracks.push(trackToJson(t));
+    for (const auto& t : p.tracks) tracks.push(trackToJson(t, includeLegacyRouting));
     j.set("tracks", std::move(tracks));
     Value markers = Value::array();
     for (const auto& m : p.markers) {
@@ -678,15 +707,46 @@ json::Value projectToJson(const Project& p) {
         }
         j.set("groups", std::move(groups));
     }
+    if (includeRouting) j.set("routing", routingGraphToJson(p.routing));
     return j;
+}
+} // namespace
+
+json::Value projectToJson(const Project& p) {
+    // Proyeccion de API: routing canonico + campos legacy derivados (sends,
+    // sidechainTrackId) para clientes historicos. El documento v8 no duplica.
+    return projectBodyToJson(p, true, true);
+}
+
+std::optional<json::Value> projectDocumentToJsonVersion(const Project& p, int version, Error* error) {
+    using namespace json;
+    if (version == kLegacyFormatVersion) {
+        std::string why;
+        if (!routingIsV7Representable(p, &why)) {
+            if (error) *error = validationError("UNSUPPORTED", "proyecto no representable en v7 sin perdida: " + why, "formatVersion");
+            return std::nullopt;
+        }
+        Project copy = p;
+        if (!copy.routing.nodes.empty()) syncLegacyProjectionsFromRouting(copy);
+        Value doc = Value::object();
+        doc.set("formatVersion", Value::integer(kLegacyFormatVersion));
+        doc.set("project", projectBodyToJson(copy, true, false));
+        return doc;
+    }
+    if (version == kFormatVersion) {
+        Value doc = Value::object();
+        doc.set("formatVersion", Value::integer(kFormatVersion));
+        doc.set("project", projectBodyToJson(p, false, true));
+        return doc;
+    }
+    if (error) *error = validationError("UNSUPPORTED", "formatVersion de escritura no soportada: " + std::to_string(version), "formatVersion");
+    return std::nullopt;
 }
 
 json::Value projectDocumentToJson(const Project& p) {
-    using namespace json;
-    Value doc = Value::object();
-    doc.set("formatVersion", Value::integer(kFormatVersion));
-    doc.set("project", projectToJson(p));
-    return doc;
+    const int target = routingIsV7Representable(p) ? kLegacyFormatVersion : kFormatVersion;
+    auto doc = projectDocumentToJsonVersion(p, target, nullptr);
+    return doc.value_or(json::Value::object());
 }
 
 std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& out) {
@@ -698,9 +758,12 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     if (!ver || ver->type() != Value::Type::Int) return validationError("PARSE_ERROR", "falta formatVersion entero", "formatVersion");
     if (ver->asInt() < 1 || ver->asInt() > kFormatVersion)
         return validationError("UNSUPPORTED", "formatVersion no soportada: " + std::to_string(ver->asInt()), "formatVersion");
+    const int64_t docVer = ver->asInt();
     const Value* pj = doc.find("project");
     if (!pj || !pj->isObject()) return validationError("PARSE_ERROR", "falta project", "project");
-    if (!checkKeys(*pj, {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","pdcEnabled","masterGainDb","tracks","markers","automationLanes","regions","groups"}, err, "project")) return err;
+    std::vector<std::string> projectKeys = {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","pdcEnabled","masterGainDb","tracks","markers","automationLanes","regions","groups"};
+    if (docVer >= 8) projectKeys.push_back("routing");
+    if (!checkKeys(*pj, projectKeys, err, "project")) return err;
 
     Project tmp;
     int64_t id = 0, nextId = 0, sr = 0, ppq = 0, loop = 0;
@@ -787,7 +850,32 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
             tmp.groups.push_back(std::move(g));
         }
     }
-    if (auto v = validate(tmp)) return v;
+    if (docVer >= 8) {
+        // v8: routing es la unica fuente de verdad; no se aceptan duplicados
+        // legacy editables en sends/sidechainTrackId.
+        for (const auto& t : tmp.tracks) {
+            if (!t.sends.empty())
+                return validationError("PARSE_ERROR",
+                    "documento v8 no debe duplicar routing en tracks[].sends (use routing)", "sends");
+            for (const auto& e : t.effects) {
+                for (const auto& kv : e.params) {
+                    if (kv.first == "sidechainTrackId" && std::fabs(kv.second) > 1e-9)
+                        return validationError("PARSE_ERROR",
+                            "documento v8 no debe duplicar sidechain en effects.params.sidechainTrackId (use routing)",
+                            "sidechainTrackId");
+                }
+            }
+        }
+        const Value* rj = pj->find("routing");
+        if (!rj) return validationError("VALIDATION_MISSING_FIELD", "falta routing en documento v8", "routing");
+        if (auto re = routingGraphFromJson(*rj, tmp, tmp.routing)) return re;
+        syncLegacyProjectionsFromRouting(tmp);
+        if (auto v = validate(tmp)) return v;
+    } else {
+        if (auto v = validate(tmp)) return v; // valida sends/sidechain legacy antes de migrar
+        buildRoutingGraphFromLegacy(tmp);
+        if (auto v = validate(tmp)) return v;
+    }
     // nextId debe ser mayor que todo id existente (integridad de referencias).
     Id maxId = tmp.id;
     auto see = [&](Id x) { maxId = std::max(maxId, x); };

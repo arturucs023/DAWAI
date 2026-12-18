@@ -12,6 +12,7 @@
 #include "ui/app/MeterBridge.hpp"
 #include "ui/app/PluginEditorBridge.hpp"
 #include "ui/app/ProjectController.hpp"
+#include "ui/app/RoutingController.hpp"
 #include "ui/app/TransportController.hpp"
 #include "ui/app/WorkspaceState.hpp"
 #include "ui/bridge/DispatcherClient.hpp"
@@ -27,6 +28,7 @@ class AppController : public QObject {
     Q_PROPERTY(daw::ui::ToastModel* toasts READ toasts CONSTANT)
     Q_PROPERTY(daw::ui::WorkspaceState* workspace READ workspace CONSTANT)
     Q_PROPERTY(daw::ui::AgentActivityController* agentActivity READ agentActivity CONSTANT)
+    Q_PROPERTY(daw::ui::RoutingController* routing READ routing CONSTANT)
     Q_PROPERTY(bool connectedMode READ connectedMode NOTIFY connectedModeChanged)
     Q_PROPERTY(QString authorizedSessionsJson READ authorizedSessionsJson NOTIFY authorizedSessionsChanged)
 
@@ -40,6 +42,7 @@ public:
     ToastModel* toasts() const { return m_toasts; }
     WorkspaceState* workspace() const { return m_workspace; }
     AgentActivityController* agentActivity() const { return m_agent; }
+    RoutingController* routing() const { return m_routing; }
     MeterBridge* meter() const { return m_meter; }
     PluginEditorBridge* editorBridge() const { return m_editorBridge; }
     bool connectedMode() const { return m_connectedMode; }
@@ -87,6 +90,7 @@ private:
     ProjectController* m_project = nullptr;
     TransportController* m_transport = nullptr;
     AgentActivityController* m_agent = nullptr;
+    RoutingController* m_routing = nullptr;
     bool m_connectedMode = false;
     QString m_authorizedSessionsJson;
     QString m_lastConnectionState;

@@ -1,0 +1,128 @@
+[2b5-demo] PASO 01: Arrancar daemon real con WASAPI y Studio conectado con audio
+[2b5-demo]   ok: daemon token creado y proceso vivo
+[2b5-demo]   ok: motor de audio de sesion (WASAPI) activo
+[2b5-demo]   ok: dispositivo real: Headphone (Realtek(R) Audio)
+[2b5-demo]   sesion ses_b0f69a24dc376c90 dispositivo='Headphone (Realtek(R) Audio)'
+[2b5-demo] PASO 02: Arrancar agente MCP y cliente SDK, seguir al agente MCP
+[2b5-demo]   ok: catalogo MCP expone routing.*
+[2b5-demo]   ok: contexto inicial Arrangement
+[2b5-demo] PASO 03: Crear proyecto con pistas, clips, notas y tempo reales (MCP)
+[2b5-demo]   ok: modelo Studio con 3 pistas
+[2b5-demo] PASO 04: Construir RoutingGraph con buses, return, send pre-fader, sidechain y efectos
+[2b5-demo]   ok: conexion sidechain canonica personalizada
+[2b5-demo]   ok: routing.describe: 7 nodos / 8 conexiones
+[2b5-demo]   ok: routing.describe valido
+[2b5-demo]   ok: capabilities reales 2B.5
+[2b5-demo]   ok: routing.validate sin errores
+[2b5-demo]   ok: PDC/latencia real (lookahead 10ms=480)
+[2b5-demo]   ok: latencia expresada en ms
+[2b5-demo] PASO 05: Live Follow cambio automaticamente a Routing Grid al recibir routing.*
+[2b5-demo]   ok: editor activo = Routing Grid
+[2b5-demo]   ok: followContext routing_grid
+[2b5-demo]   ok: followContext sigue la conexion creada
+[2b5-demo]   ok: navegacion semantica aplicada
+[2b5-demo]   ok: estado UI refleja validez y latencia
+[2b5-demo] PASO 06: Layout visual con batch atomico de routing.update_node_metadata (sin publicar DSP)
+[2b5-demo]   ok: batch visual incrementa revision una sola vez
+[2b5-demo]   ok: metadata.ui persistida por nodo
+[2b5-demo]   ok: metadata visual (incluso en batch) no publica ni recompila DSP
+[2b5-demo] PASO 07: Capturas base 1920x1080 / 1280x720 / 2560x1440 y seleccion/inspector
+[2b5-demo]   ok: grafo sin seleccion para captura base
+[2b5-demo]   ok: Live Follow activo en captura base
+[2b5-demo]   captura routing_grid_1920x1080.png (306380 bytes, [1920, 1080])
+[2b5-demo]   captura routing_grid_1280x720.png (209735 bytes, [1280, 720])
+[2b5-demo]   ok: captura 1280x720 exacta
+[2b5-demo]   captura routing_grid_2560x1440.png (366757 bytes, [2560, 1440])
+[2b5-demo]   ok: captura 2560x1440 exacta
+[2b5-demo]   ok: inspector muestra nodo Lead
+[2b5-demo]   captura routing_grid_node_inspector.png (316126 bytes, [1920, 1080])
+[2b5-demo] PASO 08: Errores estructurados: ciclo, expectedRevision, simulate, opId, batch rollback
+[2b5-demo]   ok: ciclo rechazado con ROUTING_CYCLE_DETECTED
+[2b5-demo]   ok: detalles estructurados incluyen cyclePath/projectChanged
+[2b5-demo]   ok: ciclo no incrementa revision
+[2b5-demo]   ok: ciclo no altera el RoutingGraph
+[2b5-demo]   ok: expectedRevision obsoleta rechazada con STALE_REVISION
+[2b5-demo]   ok: STALE_REVISION no incrementa revision
+[2b5-demo]   ok: simulate responde simulated=true
+[2b5-demo]   ok: simulate no incrementa revision
+[2b5-demo]   ok: simulate no muta metadata
+[2b5-demo]   ok: opId primera ejecucion muta una vez
+[2b5-demo]   ok: replay idempotente conserva revision
+[2b5-demo]   ok: group aplicado una vez
+[2b5-demo]   ok: batch fallido devuelve error estructurado
+[2b5-demo]   ok: batch fallido no incrementa revision
+[2b5-demo]   ok: rollback de batch revierte primer cambio
+[2b5-demo] PASO 09: Undo/redo transactional de routing
+[2b5-demo]   ok: set_send_gain muta revision
+[2b5-demo]   ok: undo restaura gain -6 dB
+[2b5-demo]   ok: redo restaura gain -9 dB
+[2b5-demo]   ok: routing valido tras undo/redo
+[2b5-demo] PASO 10: Reproduccion WASAPI real, medidores por nodo y captura en vivo
+[2b5-demo]   ok: posicion real avanza
+[2b5-demo]   ok: SDK routing.get_levels disponible/playing
+[2b5-demo]   ok: nivel real master > 0
+[2b5-demo]   ok: nivel real de pista > 0
+[2b5-demo]   ok: nivel real de bus > 0
+[2b5-demo]   ok: nivel real de return > 0
+[2b5-demo]   captura routing_grid_playback_meters.png (334225 bytes, [1920, 1080])
+[2b5-demo] PASO 11: Hot params durante reproduccion: send gain + track gain sin recomponer plan
+[2b5-demo]   ok: hotParameterUpdates incrementa
+[2b5-demo]   ok: hot params no incrementan fullPublications
+[2b5-demo]   ok: hot params no incrementan topologyTransitions
+[2b5-demo]   ok: hilo RT aplica ops de parametros
+[2b5-demo]   ok: Studio converge send gain -12
+[2b5-demo] PASO 12: Cambio de topologia en reproduccion (bus + send nuevos) con transicion
+[2b5-demo]   ok: nueva conexion send a Live Bus creada
+[2b5-demo]   ok: topologyTransitions incrementa
+[2b5-demo]   ok: fullPublications incrementa en topologia
+[2b5-demo]   ok: renderer anterior reclamado tras crossfade
+[2b5-demo]   ok: sin renderers pendientes
+[2b5-demo]   ok: audio sigue reproduciendo tras topologia
+[2b5-demo]   ok: Studio converge a 8 nodos / 10 conexiones
+[2b5-demo]   ok: sin overruns significativos en transicion
+[2b5-demo]   captura routing_grid_topology_live.png (336103 bytes, [1920, 1080])
+[2b5-demo]   ok: medidores siguen activos tras topologia
+[2b5-demo] PASO 13: Live Follow: pausa manual, cambio externo sin navegar, reanudar y seguir conexion nueva
+[2b5-demo]   ok: pausa no cambia editor
+[2b5-demo]   ok: pausa conserva contexto seguido
+[2b5-demo]   ok: pausa no aplica navegacion
+[2b5-demo]   captura routing_grid_follow_paused.png (311396 bytes, [1920, 1080])
+[2b5-demo]   ok: Routing Grid selecciona conexion seguida
+[2b5-demo]   ok: reanudar aplica nueva navegacion
+[2b5-demo]   ok: highlight real de conexion routing
+[2b5-demo]   captura routing_grid_live_follow.png (312866 bytes, [1920, 1080])
+[2b5-demo] PASO 14: Guardar proyecto v8, rechazar downgrade v7 con perdida y render offline
+[2b5-demo]   ok: project.save auto elige v8
+[2b5-demo]   ok: archivo v8 guardado
+[2b5-demo]   ok: documento contiene formatVersion 8
+[2b5-demo]   ok: routing v8 con 8 nodos / 11 conexiones
+[2b5-demo]   ok: v8 no duplica sends ni sidechainTrackId legacy
+[2b5-demo]   ok: nodo Return preservado en v8
+[2b5-demo]   ok: send personalizado y modo/ganancia activos preservados
+[2b5-demo]   ok: sidechain y targetEffectId preservados
+[2b5-demo]   ok: metadata visual v8 preservada
+[2b5-demo]   ok: v7 forzado con perdida rechazado
+[2b5-demo]   ok: no se escribio archivo v7 lossy
+[2b5-demo]   ok: WAV offline real generado
+[2b5-demo]   ok: render offline con senal real
+[2b5-demo] PASO 15: Reabrir proyecto v8 en una sesion nueva (SDK) y verificar routing/efectos
+[2b5-demo]   ok: sesion nueva no abre archivo bloqueado por otra sesion (lease activo)
+[2b5-demo]   ok: sesion nueva ses_f12b363354bbbf74 creada por SDK
+[2b5-demo]   ok: routing v8 identico tras reabrir
+[2b5-demo]   ok: 7 pistas (3 midi + 2 buses + return + Live Bus) tras reabrir
+[2b5-demo]   ok: proyeccion sidechainTrackId reconstruida tras v8->memoria
+[2b5-demo]   ok: routing reabierto valido
+[2b5-demo]   ok: latencia PDC identica tras reabrir
+[2b5-demo] PASO 16: Studio: resync snapshot y reconnect de sesion conservando routing
+[2b5-demo]   ok: routing valido tras resync
+[2b5-demo]   ok: snapshot resync no inventa highlights
+[2b5-demo]   ok: Studio reconectado a la misma sesion
+[2b5-demo]   ok: routing valido tras reconnect
+[2b5-demo] PASO 17: Captura adicional DPI 150% con segundo Studio real conectado
+[2b5-demo]   captura routing_grid_dpi150.png (511416 bytes, [1920, 1080])
+[2b5-demo]   ok: captura HiDPI 150% a resolucion fisica
+[2b5-demo]   ok: Studio HiDPI cierre ordenado
+[2b5-demo] PASO 18: Detener reproduccion, cerrar ordenadamente y escribir evidencia
+[2b5-demo]   ok: Studio cierre ordenado
+[2b5-demo]   ok: daemon apagado ordenadamente
+[2b5-demo] RESULTADO: OK checks=99 fallos=0

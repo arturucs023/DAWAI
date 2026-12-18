@@ -1,0 +1,4 @@
+$ C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\dawai-studio.exe --version
+DAWAI Studio 0.1.0 (Qt 6.12.1, build Qt 6.12.1, MSVC 2022 x64)
+
+[exit=0 wall=0.0s]

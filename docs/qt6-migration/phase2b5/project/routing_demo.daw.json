@@ -1,0 +1,472 @@
+{
+  "formatVersion": 8,
+  "project": {
+    "id": 1,
+    "name": "Untitled",
+    "nextId": 17,
+    "tempoBpm": 120.0,
+    "timeSignature": {
+      "numerator": 4,
+      "denominator": 4
+    },
+    "sampleRate": 48000,
+    "ppq": 960,
+    "loopEndTick": 0,
+    "pdcEnabled": true,
+    "masterGainDb": 0.0,
+    "tracks": [
+      {
+        "id": 2,
+        "kind": "midi",
+        "name": "Drums",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "midiClips": [
+          {
+            "id": 3,
+            "name": "Drums Clip",
+            "startTick": 0,
+            "lengthTicks": 3840,
+            "notes": [
+              {
+                "id": 4,
+                "pitch": 45,
+                "startTick": 0,
+                "lengthTicks": 3840,
+                "velocity": 112,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 5,
+        "kind": "midi",
+        "name": "Bass",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "midiClips": [
+          {
+            "id": 6,
+            "name": "Bass Clip",
+            "startTick": 0,
+            "lengthTicks": 3840,
+            "notes": [
+              {
+                "id": 7,
+                "pitch": 40,
+                "startTick": 0,
+                "lengthTicks": 3840,
+                "velocity": 102,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 8,
+        "kind": "midi",
+        "name": "Lead",
+        "gainDb": -6.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "dawai.piano",
+          "preset": "Grand",
+          "params": [
+            {
+              "id": 40,
+              "value": 0.69999999999999996
+            },
+            {
+              "id": 41,
+              "value": 1.0
+            }
+          ]
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 14,
+            "kind": "compressor",
+            "enabled": true,
+            "params": {
+              "thresholdDb": -24.0,
+              "ratio": 4.0,
+              "attackMs": 5.0,
+              "releaseMs": 80.0,
+              "kneeDb": 6.0,
+              "makeupDb": 1.0,
+              "lookaheadMs": 10.0
+            }
+          },
+          {
+            "id": 15,
+            "kind": "eq",
+            "enabled": true,
+            "params": {
+              "hpFreq": 0.0,
+              "lpFreq": 0.0,
+              "f1": 880.0,
+              "g1": 2.0,
+              "q1": 1.3999999999999999,
+              "f2": 1000.0,
+              "g2": 0.0,
+              "q2": 1.0,
+              "f3": 4000.0,
+              "g3": 0.0,
+              "q3": 1.0,
+              "f4": 12000.0,
+              "g4": 0.0,
+              "q4": 1.0
+            }
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 9,
+            "name": "Lead Clip",
+            "startTick": 0,
+            "lengthTicks": 3840,
+            "notes": [
+              {
+                "id": 10,
+                "pitch": 69,
+                "startTick": 0,
+                "lengthTicks": 3840,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 11,
+        "kind": "bus",
+        "name": "Drum Bus",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": null,
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "midiClips": [],
+        "audioClips": []
+      },
+      {
+        "id": 12,
+        "kind": "bus",
+        "name": "Music Bus",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": null,
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "midiClips": [],
+        "audioClips": []
+      },
+      {
+        "id": 13,
+        "kind": "bus",
+        "name": "Space Return",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": null,
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "midiClips": [],
+        "audioClips": []
+      },
+      {
+        "id": 16,
+        "kind": "bus",
+        "name": "Live Bus",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": null,
+        "groupId": 0,
+        "monitor": false,
+        "effects": [],
+        "midiClips": [],
+        "audioClips": []
+      }
+    ],
+    "markers": [],
+    "automationLanes": [],
+    "regions": [],
+    "groups": [],
+    "routing": {
+      "schemaVersion": 1,
+      "graphId": "project.routing",
+      "nodes": [
+        {
+          "id": "master",
+          "kind": "master",
+          "trackId": 0,
+          "metadata": {
+            "ui": {
+              "x": 930.0,
+              "y": 175.0,
+              "color": "#FF8F2B"
+            }
+          }
+        },
+        {
+          "id": "track.2",
+          "kind": "track",
+          "trackId": 2,
+          "metadata": {
+            "ui": {
+              "x": 40.0,
+              "y": 30.0,
+              "color": "#FF8F2B"
+            }
+          }
+        },
+        {
+          "id": "track.5",
+          "kind": "track",
+          "trackId": 5,
+          "metadata": {
+            "ui": {
+              "x": 40.0,
+              "y": 160.0,
+              "color": "#3EC4C4",
+              "group": "bass-group"
+            }
+          }
+        },
+        {
+          "id": "track.8",
+          "kind": "track",
+          "trackId": 8,
+          "metadata": {
+            "ui": {
+              "x": 40.0,
+              "y": 290.0,
+              "color": "#A370E0"
+            }
+          }
+        },
+        {
+          "id": "bus.11",
+          "kind": "bus",
+          "trackId": 11,
+          "metadata": {
+            "ui": {
+              "x": 350.0,
+              "y": 80.0,
+              "color": "#EEC64E"
+            }
+          }
+        },
+        {
+          "id": "bus.12",
+          "kind": "bus",
+          "trackId": 12,
+          "metadata": {
+            "ui": {
+              "x": 350.0,
+              "y": 250.0,
+              "color": "#EEC64E"
+            }
+          }
+        },
+        {
+          "id": "return.13",
+          "kind": "return",
+          "trackId": 13,
+          "metadata": {
+            "ui": {
+              "x": 650.0,
+              "y": 165.0,
+              "color": "#3EC4C4"
+            }
+          }
+        },
+        {
+          "id": "bus.16",
+          "kind": "bus",
+          "trackId": 16,
+          "metadata": {
+            "ui": {
+              "x": 350.0,
+              "y": 400.0,
+              "color": "#60CD78"
+            }
+          }
+        }
+      ],
+      "connections": [
+        {
+          "id": "direct.8",
+          "source": "track.8",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "busmaster.12",
+          "source": "bus.12",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "busmaster.13",
+          "source": "return.13",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "route.drums.bus",
+          "source": "track.2",
+          "target": "bus.11",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "route.bass.bus",
+          "source": "track.5",
+          "target": "bus.12",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "route.bus.bus",
+          "source": "bus.11",
+          "target": "bus.12",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "send.lead.return",
+          "source": "track.8",
+          "target": "return.13",
+          "kind": "send",
+          "gainDb": -12.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "sidechain.drums.lead",
+          "source": "track.2",
+          "target": "track.8",
+          "kind": "sidechain",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 14,
+          "metadata": {}
+        },
+        {
+          "id": "busmaster.16",
+          "source": "bus.16",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "route.1",
+          "source": "track.5",
+          "target": "bus.16",
+          "kind": "send",
+          "gainDb": -7.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "send.lead.live",
+          "source": "track.8",
+          "target": "bus.16",
+          "kind": "send",
+          "gainDb": -8.0,
+          "enabled": true,
+          "sendMode": "pre_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        }
+      ],
+      "nextConnectionSeq": 2
+    }
+  }
+}

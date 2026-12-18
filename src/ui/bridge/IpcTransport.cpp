@@ -624,11 +624,12 @@ void IpcWorker::sendRequest(const TransportRequest& request) {
         reply.errorCode = QString::fromStdString(r.error.code);
         reply.errorMessage = QString::fromStdString(r.error.message);
         reply.errorField = QString::fromStdString(r.error.field);
+        daw::json::Value det = r.error.details;
         if (r.failedIndex >= 0) {
-            daw::json::Value det = daw::json::Value::object();
+            if (!det.isObject()) det = daw::json::Value::object();
             det.set("failedIndex", daw::json::Value::integer(r.failedIndex));
-            reply.errorDetailsJson = QString::fromStdString(daw::json::stringify(det));
         }
+        if (!det.isNull()) reply.errorDetailsJson = QString::fromStdString(daw::json::stringify(det));
     }
     const bool wasTimeout = abortForTimeout_.exchange(false, std::memory_order_acq_rel);
     const bool transportFailure = !r.ok && (r.error.code == "TRANSPORT_ERROR" || r.error.code == "PROTOCOL_ERROR");

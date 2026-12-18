@@ -1,0 +1,37 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/phase2b5_bench.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\qt-release\Release --out C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b5\benchmarks\bench_routing.json
+[2b5-bench] root=C:\Users\artur\AppData\Local\Temp\dawai-2b5-bench-rqkmell2
+[2b5-bench] referencia: sesion ses_8851e37d5a9077f8
+[2b5-bench] referencia ok=True save v7 2086642B (34.9 ms) reopen=97.7 ms inspect=3.39 ms
+[2b5-bench] referencia completada en 13.8s
+[2b5-bench] escala: sesion ses_a7260914f043b5fd
+[2b5-bench] escala   16 nodos: build=7.9 ms validate=0.53 ms inspect=1.15 ms describe=0.80 ms/1p save=5.0 ms (6607B) reopen=3.6 ms
+[2b5-bench] escala   64 nodos: build=65.4 ms validate=1.09 ms inspect=4.23 ms describe=3.07 ms/1p save=8.0 ms (26455B) reopen=5.6 ms
+[2b5-bench] escala  256 nodos: build=932.3 ms validate=3.79 ms inspect=15.32 ms describe=12.53 ms/1p save=9.5 ms (106875B) reopen=10.8 ms
+[2b5-bench] escala 1024 nodos: build=22620.4 ms validate=23.98 ms inspect=85.24 ms describe=98.57 ms/3p save=25.4 ms (429635B) reopen=46.0 ms
+[2b5-bench]   ok: daemon real iniciado
+[2b5-bench]   ok: dispositivo WASAPI real: Headphone (Realtek(R) Audio)
+[2b5-bench]   ok: batch visual incrementa revision una vez
+[2b5-bench]   ok: PDC/latencia real >= 480
+[2b5-bench] studio idle cpu=1.54% mem=221.7 MB frames=0
+[2b5-bench]   ok: reconnect conserva sesion
+[2b5-bench] resync=44.7 ms reconnect=86.0 ms
+[2b5-bench]   ok: audio sigue reproduciendo
+[2b5-bench]   ok: callbackOverruns reales=0
+[2b5-bench]   ok: hotParameterUpdates incrementa durante playback
+[2b5-bench]   ok: hot params no incrementan fullPublications
+[2b5-bench]   ok: hot params no incrementan topologyTransitions
+[2b5-bench] playback cpu=35.3% fps=71.3 frames=216 hotUpdates=25 hotP95=1.84 ms overruns=0 signals=16
+[2b5-bench] MCP->GUI set_send_gain: avg=28.40 p95=44.61 max=46.43 ms (MCP RTT avg=1.61 ms)
+[2b5-bench]   ok: Live Follow navega a nodos alternos durante playback
+[2b5-bench] Live Follow nav: avg=39.27 p95=54.23 ms
+[2b5-bench] zoom interactivo: commands=91 fps=64.2 frames=130 p95Frame=31.12 ms cpu=24.1%
+[2b5-bench]   ok: render offline real con senal
+[2b5-bench]   ok: guardado v8
+[2b5-bench]   ok: v8 contiene 16 nodos / 18 conexiones
+[2b5-bench]   ok: v8 sin duplicar proyecciones legacy
+[2b5-bench]   ok: reapertura v8 valida con routing intacto
+[2b5-bench] offline=29.0 ms save=6.9 ms reopen=3.8 ms ok=True
+[2b5-bench] Studio cierre rc=0
+[2b5-bench] RESULTADO: OK -> C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b5\benchmarks\bench_routing.json
+
+[exit=0 wall=51.3s]

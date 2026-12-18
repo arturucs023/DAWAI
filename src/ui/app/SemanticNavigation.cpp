@@ -14,6 +14,8 @@ QVariantMap SemanticNavigationRequest::toVariantMap() const {
     m.insert(QStringLiteral("effectId"), QVariant::fromValue<qlonglong>(effectId));
     m.insert(QStringLiteral("instrumentId"), instrumentId);
     m.insert(QStringLiteral("parameter"), parameter);
+    m.insert(QStringLiteral("routingId"), routingId);
+    m.insert(QStringLiteral("routingEntityType"), routingEntityType);
     m.insert(QStringLiteral("startTick"), QVariant::fromValue<qlonglong>(startTick));
     m.insert(QStringLiteral("endTick"), QVariant::fromValue<qlonglong>(endTick));
     m.insert(QStringLiteral("actor"), actor);
@@ -77,7 +79,6 @@ EditorTarget editorTargetFromKey(const QString& key) {
 
 bool editorTargetAvailable(EditorTarget target) {
     switch (target) {
-    case EditorTarget::RoutingGrid:
     case EditorTarget::FxGrid:
     case EditorTarget::SoundGrid:
     case EditorTarget::AiProducer:
@@ -194,6 +195,7 @@ QString activityKindKey(ActivityKind kind) {
     case ActivityKind::Error: return QStringLiteral("error");
     case ActivityKind::Conflict: return QStringLiteral("conflict");
     case ActivityKind::Resync: return QStringLiteral("resync");
+    case ActivityKind::Routing: return QStringLiteral("routing");
     case ActivityKind::Unknown: return QStringLiteral("unknown");
     }
     return QStringLiteral("unknown");
@@ -219,6 +221,7 @@ QString activityKindLabel(ActivityKind kind) {
     case ActivityKind::Error: return QStringLiteral("Error");
     case ActivityKind::Conflict: return QStringLiteral("Conflicto");
     case ActivityKind::Resync: return QStringLiteral("Resync");
+    case ActivityKind::Routing: return QStringLiteral("Routing");
     case ActivityKind::Unknown: return QStringLiteral("Actividad");
     }
     return QStringLiteral("Actividad");

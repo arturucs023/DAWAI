@@ -1,0 +1,50 @@
+$ ctest --test-dir build/qt-release -C Release --output-on-failure
+Test project C:/Users/artur/Documents/projects/DAW/build/qt-release
+      Start  1: daw_tests
+ 1/21 Test  #1: daw_tests ........................   Passed   12.43 sec
+      Start  2: tst_daemon
+ 2/21 Test  #2: tst_daemon .......................   Passed    4.32 sec
+      Start  3: tst_sync
+ 3/21 Test  #3: tst_sync .........................   Passed    2.12 sec
+      Start  4: tst_graph
+ 4/21 Test  #4: tst_graph ........................   Passed    0.05 sec
+      Start  5: tst_routing
+ 5/21 Test  #5: tst_routing ......................   Passed    0.22 sec
+      Start  6: tst_routing_live
+ 6/21 Test  #6: tst_routing_live .................   Passed    0.97 sec
+      Start  7: tst_python_sdk
+ 7/21 Test  #7: tst_python_sdk ...................   Passed    0.22 sec
+      Start  8: tst_python_live_follow
+ 8/21 Test  #8: tst_python_live_follow ...........   Passed    0.27 sec
+      Start  9: tst_python_routing
+ 9/21 Test  #9: tst_python_routing ...............   Passed    0.21 sec
+      Start 10: tst_live_follow
+10/21 Test #10: tst_live_follow ..................   Passed    1.35 sec
+      Start 11: tst_live_follow_ui
+11/21 Test #11: tst_live_follow_ui ...............   Passed    0.18 sec
+      Start 12: tst_routing_ui
+12/21 Test #12: tst_routing_ui ...................   Passed    0.67 sec
+      Start 13: tst_python_live_follow_studio
+13/21 Test #13: tst_python_live_follow_studio ....   Passed    1.89 sec
+      Start 14: tst_studio_smoke
+14/21 Test #14: tst_studio_smoke .................   Passed    0.25 sec
+      Start 15: tst_qml_shell
+15/21 Test #15: tst_qml_shell ....................   Passed    0.23 sec
+      Start 16: tst_bridge
+16/21 Test #16: tst_bridge .......................   Passed    0.86 sec
+      Start 17: tst_models
+17/21 Test #17: tst_models .......................   Passed    1.12 sec
+      Start 18: tst_shared_session
+18/21 Test #18: tst_shared_session ...............   Passed    3.76 sec
+      Start 19: dawai_studio_smoke
+19/21 Test #19: dawai_studio_smoke ...............   Passed    0.18 sec
+      Start 20: tst_design_preview_controller
+20/21 Test #20: tst_design_preview_controller ....   Passed    0.09 sec
+      Start 21: tst_design_preview_ui
+21/21 Test #21: tst_design_preview_ui ............   Passed    8.18 sec
+
+100% tests passed out of 21
+
+Total Test time (real) =  39.73 sec
+
+[exit=0 wall=40.1s]

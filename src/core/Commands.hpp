@@ -78,6 +78,10 @@ struct TransportHooks {
     std::function<std::optional<std::string>(const std::string& path)> previewPlay;
     std::function<void()> previewStop;
     std::function<bool()> previewIsPlaying;
+    // Fase 2B.5: introspeccion del motor de routing en vivo (JSON) y niveles
+    // reales por nodo. Vacios en modo offline/headless sin motor en vivo.
+    std::function<std::string()> routingEngineInfo;
+    std::function<std::string()> routingLevels;
 };
 
 struct CommandOutcome {
@@ -161,6 +165,12 @@ private:
     std::optional<std::string> afterMutation();
 
     Outcome handle(const std::string& name, const json::Value& params, const CallContext& ctx);
+    Outcome handleBatch(const json::Value& params, const CallContext& ctx);
+    Outcome handleRouting(const std::string& name, const json::Value& params, const CallContext& ctx);
+    Outcome handleLibrary(const std::string& name, const json::Value& params, const CallContext& ctx);
+    Outcome handleExtensions(const std::string& name, const json::Value& params, const CallContext& ctx);
+    Outcome handleLearning(const std::string& name, const json::Value& params, const CallContext& ctx);
+    Outcome dispatchCommand(const std::string& name, const json::Value& params, const CallContext& ctx);
 
     Project project_;
     int nestedDepth_ = 0;

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -158,22 +159,22 @@ int main(int argc, char** argv) {
     double serializeMs = msSince(ts0);
     double initMsTotal = 0.0;
     bool okInit = false;
-    BlockRenderer br;
+    std::unique_ptr<BlockRenderer> br;
     for (int i = 0; i < 3; ++i) {
-        BlockRenderer r;
+        auto r = std::make_unique<BlockRenderer>();
         std::string err;
         auto t0 = std::chrono::steady_clock::now();
-        okInit = r.init(stress, 48000, 2, ".", err);
+        okInit = r->init(stress, 48000, 2, ".", err);
         initMsTotal += msSince(t0);
         if (i == 0) br = std::move(r);
         if (!okInit) break;
     }
     double blockMs = 0.0;
-    if (okInit) {
+    if (okInit && br) {
         std::vector<float> buf(4096 * 2, 0.0f);
-        br.seekSample(0);
+        br->seekSample(0);
         auto t0 = std::chrono::steady_clock::now();
-        for (int b = 0; b < 100; ++b) br.renderBlock(buf.data(), 4096, int64_t(b) * 4096);
+        for (int b = 0; b < 100; ++b) br->renderBlock(buf.data(), 4096, int64_t(b) * 4096);
         blockMs = msSince(t0);
     }
     stressInfo.set("tracks", json::Value::integer(static_cast<int64_t>(stress.tracks.size())));

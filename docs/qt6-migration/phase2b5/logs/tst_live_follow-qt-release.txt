@@ -1,0 +1,3 @@
+$ C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_live_follow.exe -o C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b5\logs\tst_live_follow-qtest.txt,txt
+
+[exit=0 wall=1.4s]

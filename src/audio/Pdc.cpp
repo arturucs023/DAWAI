@@ -49,6 +49,17 @@ int64_t chainLatencySamples(const std::vector<EffectDef>& defs, int sampleRate) 
     return total;
 }
 
+int64_t trackLatencySamples(const Track& tr, int sampleRate) {
+    int64_t lat = chainLatencySamples(tr.effects, sampleRate);
+    if (tr.instrument) {
+        if (tr.instrument->kind.rfind("vst3:", 0) == 0)
+            lat += pluginLatencyCached("vst3", tr.instrument->kind.substr(5), tr.instrument->pluginClassId, sampleRate);
+        else if (tr.instrument->kind.rfind("clap:", 0) == 0)
+            lat += pluginLatencyCached("clap", tr.instrument->kind.substr(5), "", sampleRate);
+    }
+    return lat;
+}
+
 PdcInfo computePdc(const Project& project, int sampleRate, int64_t onlyTrackId) {
     PdcInfo info;
     info.enabled = project.pdcEnabled;
@@ -74,16 +85,7 @@ PdcInfo computePdc(const Project& project, int sampleRate, int64_t onlyTrackId) 
     }
 
     std::vector<int64_t> trackLat(n, 0);
-    for (size_t i = 0; i < n; ++i) {
-        trackLat[i] = chainLatencySamples(project.tracks[i].effects, sampleRate);
-        const auto& tr = project.tracks[i];
-        if (tr.instrument) {
-            if (tr.instrument->kind.rfind("vst3:", 0) == 0)
-                trackLat[i] += pluginLatencyCached("vst3", tr.instrument->kind.substr(5), tr.instrument->pluginClassId, sampleRate);
-            else if (tr.instrument->kind.rfind("clap:", 0) == 0)
-                trackLat[i] += pluginLatencyCached("clap", tr.instrument->kind.substr(5), "", sampleRate);
-        }
-    }
+    for (size_t i = 0; i < n; ++i) trackLat[i] = trackLatencySamples(project.tracks[i], sampleRate);
 
     const size_t busCount = busTrackIdxs.size();
     std::vector<int64_t> busInputMax(busCount, 0);

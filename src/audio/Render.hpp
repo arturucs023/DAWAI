@@ -1,22 +1,27 @@
 #pragma once
 // Render offline y por bloques (en vivo): misma pila de mezcla.
-// Fase 1: sintetizador interno (sine/saw/square + ADSR), ganancia/pan/mute/solo,
-// clips de audio WAV precargados. Sin plugins (Fase 3).
+// Fase 2B.5: el enrutamiento se compila desde RoutingGraph mediante dawgraph
+// (orden topologico + PDC por arista) y lo ejecuta este mismo renderer tanto
+// en reproduccion WASAPI como en render offline.
 #include "core/Project.hpp"
+#include "core/RoutingGraph.hpp"
 #include "audio/Wav.hpp"
 #include "audio/Effects.hpp"
 #include "audio/Pdc.hpp"
 #include "audio/Recording.hpp"
 #include "audio/NativeInstruments.hpp"
+#include "audio/RoutingPlan.hpp"
 #include "plugins/Vst3Host.hpp"
 #include "plugins/ClapHost.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace daw::audio {
@@ -58,6 +63,34 @@ int64_t samplesToTicks(const daw::core::Project& p, int64_t samples, int sampleR
 RenderResult renderProject(const daw::core::Project& project, const RenderOptions& opt,
                            const std::string& baseDir);
 
+// Operacion de parametro en caliente (cola SPSC control->RT, sin recompilar
+// topologia). indices = indice estable de pista o de arista en el renderer.
+struct LiveParamOp {
+    enum Kind : int {
+        TrackGainDb = 0,
+        TrackPan,
+        TrackMute,
+        TrackSolo,
+        MasterGainDb,
+        EdgeGainDb,
+        EdgeEnabled,
+        EdgeSendMode, // value: 0 post_fader, 1 pre_fader
+    };
+    int kind = 0;
+    int index = 0;
+    double value = 0.0;
+};
+
+struct RoutingLevelSnapshot {
+    std::string nodeId;
+    int64_t trackId = 0;
+    bool isMaster = false;
+    float peakL = 0.0f;
+    float peakR = 0.0f;
+    float rms = 0.0f;
+    bool clipped = false;
+};
+
 struct BlockRenderer {
     struct Voice {
         bool active = false;
@@ -80,7 +113,8 @@ struct BlockRenderer {
     daw::core::Project project;
     int sampleRate = 48000;
     int channels = 2;
-    std::vector<char> trackAudible; // por índice de pista
+    int64_t onlyTrackId_ = -1;
+    std::vector<char> trackAudible; // por índice de pista (estado inicial)
     struct NoteEvent {
         int64_t startSample = 0, endSample = 0;
         int trackIdx = -1, pitch = 60, velocity = 100, preset = 0;
@@ -111,23 +145,20 @@ struct BlockRenderer {
     std::vector<PluginTrackState> pluginTracks;
     Voice voices[64] = {};
     int64_t endSampleAbs = 0;
-    // Routing de buses: ordinal de bus por pista (-1 si no es bus) y sends resueltos.
+    // Routing de buses legacy (se conserva para monitorizacion/compatibilidad).
     std::vector<int> busOrdinalByTrack;
-    std::vector<int> busTrackIdxs; // ordinal -> índice de pista
-    std::vector<std::vector<std::pair<int, double>>> sendsByTrack; // [trackIdx] -> (busOrdinal, ganancia lineal)
-    std::vector<float> busScratch; // frames * 2 por bus (reutilizado entre bloques)
-    // Cadenas de efectos y buffers internos por pista (Fase 2)
-    std::vector<EffectChain> trackChains;                    // por índice de pista
-    std::vector<std::vector<float>> trackScratch;            // por pista: frames*2
-    // Instrumentos nativos (Fase 6): params base por pista + copia del bloque (con fxParam).
+    std::vector<int> busTrackIdxs;
+    std::vector<std::vector<std::pair<int, double>>> sendsByTrack;
+    // Cadenas de efectos y buffers internos por pista
+    std::vector<EffectChain> trackChains;
+    std::vector<std::vector<float>> trackScratch;      // fuente/entrada -> post-fader
+    std::vector<std::vector<float>> preFaderScratch_;  // post-FX pre-fader
+    std::vector<std::vector<float>> sidechainCache_;   // compatibilidad (post-FX)
     std::vector<NativeSynthParams> synthParams_;
     std::vector<NativeSynthParams> blockSynth_;
     std::vector<const NativeInstrumentDef*> synthDefs_;
     std::map<int, std::shared_ptr<const WavData>> samplerWav_;
-    // Sidechain (Fase 6): fuente por entrada de cadena (-1 = ninguna) y buffer del bloque anterior.
     std::vector<std::vector<int>> chainSidechainSrc_;
-    std::vector<std::vector<float>> sidechainCache_;
-    // PDC (Fase 2): líneas de retardo por ruta, calculadas en init().
     struct DelayLine {
         std::vector<float> buf; // frames*2 (tamaño == retardo, o vacío si 0)
         size_t writePos = 0;
@@ -157,14 +188,103 @@ struct BlockRenderer {
             }
         }
     };
+    // PDC legacy (introspeccion/compatibilidad)
     PdcInfo pdc_;
-    std::vector<DelayLine> directDelays_;                          // por pista
-    std::vector<std::vector<DelayLine>> sendDelays_;               // [track][busOrdinal]
-    std::vector<DelayLine> busDelays_;                             // por bus
+    std::vector<DelayLine> directDelays_;
+    std::vector<std::vector<DelayLine>> sendDelays_;
+    std::vector<DelayLine> busDelays_;
     std::vector<float> pdcTmp_, sendTmp_, busTmp_;
-    const PdcInfo& pdcInfo() const { return pdc_; }
+
+    // ---- Fase 2B.5: plan de routing dawgraph y runtime de mezcla ----
+    struct Ramp {
+        double current = 0.0;
+        double target = 0.0;
+        double step = 0.0;
+        int remaining = 0;
+    };
+    struct RoutingNodeRuntime {
+        std::string id;
+        daw::core::RoutingNodeKind kind = daw::core::RoutingNodeKind::Track;
+        int64_t trackId = 0;
+        int trackIdx = -1;
+        int order = -1;
+        int levelIndex = -1;
+        int64_t inputArrivalSamples = 0;
+        int64_t latencySamples = 0;
+        DelayLine inputDelay;          // solo pistas: alinea fuente con sidechain/PDC
+        int64_t inputDelaySamples = 0;
+        std::vector<int> outgoingEdges;
+        std::vector<int> chainSidechainEdge; // por entrada de EffectChain
+    };
+    struct RoutingEdgeState {
+        std::string edgeId;
+        daw::core::RoutingConnectionKind kind = daw::core::RoutingConnectionKind::Direct;
+        daw::core::RoutingSendMode sendMode = daw::core::RoutingSendMode::PostFader;
+        double gainDb = 0.0;
+        bool enabled = true;
+        int64_t targetEffectId = 0;
+        int sourceNode = -1;
+        int targetNode = -1;
+        int sourceTrack = -1;
+        int targetTrack = -1;
+        int64_t compDelaySamples = 0;
+        DelayLine compDelay;
+        std::vector<float> sidechainBuffer; // persistente hasta procesar destino
+        Ramp gainRamp;
+    };
+    std::shared_ptr<const daw::graph::CompiledGraph> routingPlan_;
+    std::vector<RoutingNodeRuntime> routingNodes_;
+    std::vector<RoutingEdgeState> routingEdges_;
+    std::unordered_map<std::string, int> routingEdgeIndexById_;
+    std::vector<daw::core::Id> trackIds_;
+    std::vector<int> trackNodeByTrackIdx_;
+    int masterNodeOrder_ = -1;
+    int64_t outputLatencySamples_ = 0;
+    int64_t routingInputArrivalSamples_ = 0;
+    int preallocFrames_ = 8192;
+    std::vector<float> masterMix_;
+    std::vector<float> edgeTmp_;
+    std::vector<float> liveScratch_;
+    std::vector<Ramp> trackGainRamps_;
+    std::vector<Ramp> trackPanRamps_;
+    Ramp masterGainRamp_;
+    int liveSmoothingSamples_ = 240;
+    bool routingPdcEnabled_ = true;
+
+    // Cola SPSC de parametros en caliente (control->RT), sin allocs en RT.
+    static constexpr size_t kLiveParamQueueCapacity = 1024;
+    std::unique_ptr<LiveParamOp[]> liveQueue_;
+    std::atomic<uint32_t> liveHead_{0};
+    std::atomic<uint32_t> liveTail_{0};
+    std::atomic<uint64_t> liveOpsAccepted_{0};
+    std::atomic<uint64_t> liveOpsApplied_{0};
+    bool enqueueLiveOpLockFree(const LiveParamOp& op); // productor unico (control)
+    void drainLiveOps();                               // consumidor RT
+
+    // Metadatos/niveles reales por nodo (track/bus/return/master).
+    struct LevelMeta {
+        std::string nodeId;
+        int64_t trackId = 0;
+        bool isMaster = false;
+        int trackIdx = -1;
+    };
+    std::vector<LevelMeta> levelMeta_;
+    std::unique_ptr<std::atomic<float>[]> levelPeakL_;
+    std::unique_ptr<std::atomic<float>[]> levelPeakR_;
+    std::unique_ptr<std::atomic<float>[]> levelRms_;
+    std::unique_ptr<std::atomic<uint32_t>[]> levelClipped_;
+    size_t levelCount_ = 0;
+    void resetMeters();
+    std::vector<RoutingLevelSnapshot> routingLevels() const;
+    const daw::graph::CompiledGraph* routingPlan() const { return routingPlan_.get(); }
+    int64_t outputLatencySamples() const { return outputLatencySamples_; }
+    uint64_t liveParameterOpsApplied() const { return liveOpsApplied_.load(std::memory_order_acquire); }
+    int findTrackIndexById(int64_t trackId) const;
+    int findRoutingEdgeIndex(const std::string& edgeId) const;
+    bool stageLiveOps(const std::vector<LiveParamOp>& ops); // control: encola hacia RT
+    const daw::core::Project& lastKnownProject() const { return project; }
+
     // Picos por pista para medidores (GUI): escritos por el hilo de audio.
-    // (array único: std::atomic no es copiable, un vector no vale aquí)
     std::unique_ptr<std::atomic<float>[]> trackPeaks_;
     size_t trackPeakCount_ = 0;
     float trackPeak(int idx) const {
@@ -183,14 +303,11 @@ struct BlockRenderer {
 
     bool init(const daw::core::Project& proj, int sr, int ch, const std::string& baseDir, std::string& error,
               int64_t onlyTrackId = -1);
-    // Editores nativos de plugin (Fase 3). effectId=0 -> instrumento de la pista.
     bool openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error);
     bool capturePluginStateFor(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error);
     bool closeEditorFor(int64_t trackId, int64_t effectId);
     void closeAllEditors();
     void seekSample(int64_t sampleAbs);
-    // Renderiza `frames` desde la posición absoluta indicada (sin estado oculto
-    // de posición: el llamador manda; las voces se reconstruyen al saltar atrás).
     void renderBlock(float* out, int frames, int64_t startSampleAbs);
 };
 

@@ -1,0 +1,4 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe tests/python/test_live_follow_core.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\core-release\Release
+FASE 2B.3 CORE OK=29 FAIL=0
+
+[exit=0 wall=0.3s]

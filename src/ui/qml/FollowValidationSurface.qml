@@ -34,6 +34,7 @@ Rectangle {
         { key: "device_rack", label: "Device Rack" },
         { key: "mixer", label: "Mixer" },
         { key: "automation", label: "Automatizacion" },
+        { key: "routing_grid", label: "Routing Grid" },
         { key: "overview", label: "Overview" }
     ]
 
@@ -546,7 +547,7 @@ Rectangle {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: "Routing/FX/Sound Grids y AI Producer: contratos futuros (no disponibles en 2B.3)"
+                        text: "Routing Grid disponible (2B.5) ? FX/Sound Grid y AI Producer: contratos futuros"
                         color: Theme.textDisabled
                         font.family: Theme.fontFamily
                         font.pixelSize: 9
@@ -1350,6 +1351,11 @@ Rectangle {
                     }
                     Item { Layout.fillHeight: true }
                 }
+            }
+
+            // ============================ ROUTING GRID ============================
+            RoutingGridSurface {
+                anchors.fill: parent
             }
 
             // ============================ OVERVIEW ============================

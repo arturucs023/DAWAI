@@ -130,8 +130,25 @@ void panGains(double pan, double& l, double& r) {
 bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string& baseDir, std::string& error,
                          int64_t onlyTrackId) {
     project = proj;
+    onlyTrackId_ = onlyTrackId;
+    if (project.routing.nodes.empty()) {
+        if (!project.tracks.empty()) buildRoutingGraphFromLegacy(project);
+        else normalizeRoutingGraph(project);
+    } else {
+        normalizeRoutingGraph(project);
+    }
     sampleRate = sr;
     channels = std::max(1, ch);
+    // Fase 2B.5: validar/compilar el RoutingGraph mediante dawgraph antes de
+    // preparar cualquier recurso de audio. Un fallo conserva el motor anterior.
+    RoutingPlanResult planRes = compileRoutingPlan(project, sr, 512);
+    if (!planRes.ok) {
+        error = "routing invalido: " + planRes.message;
+        return false;
+    }
+    routingPlan_ = planRes.graph;
+    routingPdcEnabled_ = routingPlan_ && routingPlan_->pdcEnabled;
+    outputLatencySamples_ = planRes.outputLatencySamples;
     // Audibilidad: si hay algún solo, solo suenan los solos no muteados.
     bool anySolo = false;
     for (const auto& t : proj.tracks) if (t.solo) anySolo = true;
@@ -199,29 +216,19 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
     events.clear();
     audioSegs.clear();
     pluginTracks.clear();
-    // PDC: calcular retardos por ruta y crear las líneas de retardo.
-    pdc_ = computePdc(proj, sr, onlyTrackId);
-    directDelays_.assign(proj.tracks.size(), DelayLine{});
-    for (size_t i = 0; i < proj.tracks.size() && i < pdc_.tracks.size(); ++i)
-        directDelays_[i].init(pdc_.tracks[i].directDelaySamples);
-    sendDelays_.assign(proj.tracks.size(), {});
-    for (size_t i = 0; i < proj.tracks.size(); ++i) {
-        sendDelays_[i].assign(busTrackIdxs.size(), DelayLine{});
-        if (i < pdc_.sendDelays.size()) {
-            for (size_t o = 0; o < busTrackIdxs.size() && o < pdc_.sendDelays[i].size(); ++o) {
-                int64_t d = pdc_.sendDelays[i][o];
-                if (d > 0) sendDelays_[i][o].init(d);
-            }
-        }
-    }
-    busDelays_.assign(busTrackIdxs.size(), DelayLine{});
-    for (const auto& b : pdc_.buses)
-        if (b.outputDelaySamples > 0) busDelays_[static_cast<size_t>(b.busOrdinal)].init(b.outputDelaySamples);
+    // Vistas legacy de solo lectura (pdc.get/compatibilidad); el motor usa el
+    // plan de RoutingPlan (compilado con dawgraph) y sus lineas por arista.
+    pdc_ = computePdc(project, sr, onlyTrackId);
+    directDelays_.clear();
+    sendDelays_.clear();
+    busDelays_.clear();
 
     std::map<Id, std::shared_ptr<const WavData>> wavCache;
-    for (size_t ti = 0; ti < proj.tracks.size(); ++ti) {
-        if (!trackAudible[ti]) continue;
-        const auto& t = proj.tracks[ti];
+    for (size_t ti = 0; ti < project.tracks.size(); ++ti) {
+        // En proyectos completos se cargan fuentes de todas las pistas para
+        // permitir mute/unmute en caliente sin reconstruir; stems filtran.
+        if (onlyTrackId >= 0 && project.tracks[ti].id != onlyTrackId) continue;
+        const auto& t = project.tracks[ti];
         int preset = 0;
         if (t.instrument) preset = presetIndex(t.instrument->preset);
         int nativeTag = 0;
@@ -327,8 +334,130 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
         ps.activePitches.clear();
         ps.pending.clear();
     }
-    endSampleAbs = ticksToSamples(proj, proj.projectEndTick(), sr);
+    endSampleAbs = ticksToSamples(project, project.projectEndTick(), sr);
     for (auto& v : voices) v = Voice{};
+
+    // ---- Fase 2B.5: construir runtime de routing a partir del plan dawgraph ----
+    preallocFrames_ = std::max(8192, 64);
+    trackIds_.clear();
+    for (const auto& t : project.tracks) trackIds_.push_back(t.id);
+    routingNodes_.clear();
+    routingEdges_.clear();
+    routingEdgeIndexById_.clear();
+    masterNodeOrder_ = -1;
+    const auto& g = *routingPlan_;
+    routingNodes_.resize(g.nodes.size());
+    trackNodeByTrackIdx_.assign(project.tracks.size(), -1);
+    std::unordered_map<std::string, int> routingNodeIdxByProjectId;
+    for (size_t oi = 0; oi < g.nodes.size(); ++oi) {
+        const auto& cn = g.nodes[oi];
+        const RoutingNode* rn = findRoutingNode(project.routing, cn.nodeId);
+        RoutingNodeRuntime nr;
+        nr.id = cn.nodeId;
+        nr.order = static_cast<int>(oi);
+        nr.inputArrivalSamples = cn.inputArrivalSamples;
+        nr.latencySamples = cn.declaredLatencySamples;
+        if (rn) {
+            nr.kind = rn->kind;
+            nr.trackId = rn->trackId;
+            nr.trackIdx = -1;
+            if (rn->kind != RoutingNodeKind::Master) {
+                for (size_t ti = 0; ti < project.tracks.size(); ++ti)
+                    if (project.tracks[ti].id == rn->trackId) { nr.trackIdx = static_cast<int>(ti); break; }
+            }
+        }
+        if (nr.trackIdx >= 0) trackNodeByTrackIdx_[static_cast<size_t>(nr.trackIdx)] = nr.order;
+        if (nr.kind == RoutingNodeKind::Master) masterNodeOrder_ = nr.order;
+        if (nr.kind == RoutingNodeKind::Track && routingPdcEnabled_ && nr.inputArrivalSamples > 0) {
+            nr.inputDelaySamples = nr.inputArrivalSamples;
+            nr.inputDelay.init(nr.inputDelaySamples);
+        }
+        if (nr.trackIdx >= 0) {
+            nr.chainSidechainEdge.assign(trackChains[static_cast<size_t>(nr.trackIdx)].entries().size(), -1);
+        }
+        routingNodes_[oi] = std::move(nr);
+        routingNodeIdxByProjectId[cn.nodeId] = static_cast<int>(oi);
+    }
+    for (size_t ci = 0; ci < g.connections.size(); ++ci) {
+        const auto& cc = g.connections[ci];
+        const RoutingConnection* rc = findRoutingConnection(project.routing, cc.edgeId);
+        if (!rc) continue;
+        RoutingEdgeState er;
+        er.edgeId = rc->id;
+        er.kind = rc->kind;
+        er.sendMode = rc->sendMode;
+        er.gainDb = rc->gainDb;
+        er.enabled = rc->enabled;
+        er.targetEffectId = rc->targetEffectId;
+        er.sourceNode = cc.fromNode;
+        er.targetNode = cc.toNode;
+        er.sourceTrack = routingNodes_[static_cast<size_t>(cc.fromNode)].trackIdx;
+        er.targetTrack = routingNodes_[static_cast<size_t>(cc.toNode)].trackIdx;
+        er.compDelaySamples = (routingPdcEnabled_ && cc.compensationDelaySamples > 0) ? cc.compensationDelaySamples : 0;
+        if (er.compDelaySamples > 0) er.compDelay.init(er.compDelaySamples);
+        er.gainRamp.current = dbToGain(er.gainDb);
+        er.gainRamp.target = er.gainRamp.current;
+        if (er.kind == RoutingConnectionKind::Sidechain) {
+            er.sidechainBuffer.assign(static_cast<size_t>(preallocFrames_) * 2u, 0.0f);
+        }
+        const int ei = static_cast<int>(routingEdges_.size());
+        routingEdges_.push_back(std::move(er));
+        routingEdgeIndexById_[rc->id] = ei;
+        routingNodes_[static_cast<size_t>(cc.fromNode)].outgoingEdges.push_back(ei);
+        if (rc->kind == RoutingConnectionKind::Sidechain && rc->targetEffectId != 0) {
+            RoutingNodeRuntime& dst = routingNodes_[static_cast<size_t>(cc.toNode)];
+            if (dst.trackIdx >= 0 && dst.trackIdx < static_cast<int>(project.tracks.size())) {
+                const auto& effects = project.tracks[static_cast<size_t>(dst.trackIdx)].effects;
+                for (size_t ex = 0; ex < effects.size(); ++ex) {
+                    if (effects[ex].id == rc->targetEffectId && ex < dst.chainSidechainEdge.size()) {
+                        dst.chainSidechainEdge[ex] = ei;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    // Buffers preasignados (fuera de RT).
+    trackScratch.assign(project.tracks.size(), std::vector<float>(static_cast<size_t>(preallocFrames_) * 2u, 0.0f));
+    preFaderScratch_.assign(project.tracks.size(), std::vector<float>(static_cast<size_t>(preallocFrames_) * 2u, 0.0f));
+    masterMix_.assign(static_cast<size_t>(preallocFrames_) * 2u, 0.0f);
+    edgeTmp_.assign(static_cast<size_t>(preallocFrames_) * 2u, 0.0f);
+    liveScratch_.assign(static_cast<size_t>(preallocFrames_) * 2u, 0.0f);
+    trackGainRamps_.assign(project.tracks.size(), Ramp{});
+    trackPanRamps_.assign(project.tracks.size(), Ramp{});
+    for (size_t ti = 0; ti < project.tracks.size(); ++ti) {
+        trackGainRamps_[ti].current = trackGainRamps_[ti].target = dbToGain(project.tracks[ti].gainDb);
+        trackPanRamps_[ti].current = trackPanRamps_[ti].target = project.tracks[ti].pan;
+    }
+    masterGainRamp_.current = masterGainRamp_.target = dbToGain(project.masterGainDb);
+    liveSmoothingSamples_ = std::max(1, sr / 200); // 5 ms
+    liveQueue_ = std::make_unique<LiveParamOp[]>(kLiveParamQueueCapacity);
+    liveHead_.store(0, std::memory_order_relaxed);
+    liveTail_.store(0, std::memory_order_relaxed);
+    liveOpsAccepted_.store(0, std::memory_order_relaxed);
+    liveOpsApplied_.store(0, std::memory_order_relaxed);
+    // Metadatos de niveles reales: un nivel por nodo de routing (pista/bus/return/master).
+    levelMeta_.clear();
+    for (size_t oi = 0; oi < routingNodes_.size(); ++oi) {
+        LevelMeta m;
+        m.nodeId = routingNodes_[oi].id;
+        m.trackId = routingNodes_[oi].trackId;
+        m.trackIdx = routingNodes_[oi].trackIdx;
+        m.isMaster = routingNodes_[oi].kind == RoutingNodeKind::Master;
+        routingNodes_[oi].levelIndex = static_cast<int>(levelMeta_.size());
+        levelMeta_.push_back(std::move(m));
+    }
+    levelCount_ = levelMeta_.size();
+    levelPeakL_ = std::make_unique<std::atomic<float>[]>(levelCount_);
+    levelPeakR_ = std::make_unique<std::atomic<float>[]>(levelCount_);
+    levelRms_ = std::make_unique<std::atomic<float>[]>(levelCount_);
+    levelClipped_ = std::make_unique<std::atomic<uint32_t>[]>(levelCount_);
+    for (size_t i = 0; i < levelCount_; ++i) {
+        levelPeakL_[i].store(0.0f, std::memory_order_relaxed);
+        levelPeakR_[i].store(0.0f, std::memory_order_relaxed);
+        levelRms_[i].store(0.0f, std::memory_order_relaxed);
+        levelClipped_[i].store(0u, std::memory_order_relaxed);
+    }
     seekSample(0);
     return true;
 }
@@ -339,6 +468,12 @@ void BlockRenderer::seekSample(int64_t sampleAbs) {
     for (auto& d : directDelays_) d.reset();
     for (auto& row : sendDelays_) for (auto& d : row) d.reset();
     for (auto& d : busDelays_) d.reset();
+    for (auto& n : routingNodes_) n.inputDelay.reset();
+    for (auto& e : routingEdges_) {
+        e.compDelay.reset();
+        if (!e.sidechainBuffer.empty()) std::fill(e.sidechainBuffer.begin(), e.sidechainBuffer.end(), 0.0f);
+    }
+    resetMeters();
     nextEvent = 0;
     while (nextEvent < events.size() && events[nextEvent].endSample <= sampleAbs) ++nextEvent;
     // Notas solapadas en el destino: arrancar con fase y envolvente avanzadas.
@@ -425,21 +560,144 @@ void BlockRenderer::seekSample(int64_t sampleAbs) {
     }
 }
 
+void BlockRenderer::resetMeters() {
+    if (trackPeaks_) {
+        for (size_t i = 0; i < trackPeakCount_; ++i) trackPeaks_[i].store(0.0f, std::memory_order_relaxed);
+    }
+    for (size_t i = 0; i < levelCount_; ++i) {
+        if (levelPeakL_) levelPeakL_[i].store(0.0f, std::memory_order_relaxed);
+        if (levelPeakR_) levelPeakR_[i].store(0.0f, std::memory_order_relaxed);
+        if (levelRms_) levelRms_[i].store(0.0f, std::memory_order_relaxed);
+        if (levelClipped_) levelClipped_[i].store(0u, std::memory_order_relaxed);
+    }
+}
+
+std::vector<RoutingLevelSnapshot> BlockRenderer::routingLevels() const {
+    std::vector<RoutingLevelSnapshot> out;
+    out.reserve(levelCount_);
+    for (size_t i = 0; i < levelCount_ && i < levelMeta_.size(); ++i) {
+        RoutingLevelSnapshot s;
+        s.nodeId = levelMeta_[i].nodeId;
+        s.trackId = levelMeta_[i].trackId;
+        s.isMaster = levelMeta_[i].isMaster;
+        s.peakL = levelPeakL_ ? levelPeakL_[i].load(std::memory_order_relaxed) : 0.0f;
+        s.peakR = levelPeakR_ ? levelPeakR_[i].load(std::memory_order_relaxed) : 0.0f;
+        s.rms = levelRms_ ? levelRms_[i].load(std::memory_order_relaxed) : 0.0f;
+        s.clipped = levelClipped_ ? levelClipped_[i].load(std::memory_order_relaxed) != 0 : false;
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+int BlockRenderer::findTrackIndexById(int64_t trackId) const {
+    for (size_t i = 0; i < trackIds_.size(); ++i) if (trackIds_[i] == trackId) return static_cast<int>(i);
+    return -1;
+}
+
+int BlockRenderer::findRoutingEdgeIndex(const std::string& edgeId) const {
+    auto it = routingEdgeIndexById_.find(edgeId);
+    return it == routingEdgeIndexById_.end() ? -1 : it->second;
+}
+
+bool BlockRenderer::enqueueLiveOpLockFree(const LiveParamOp& op) {
+    if (!liveQueue_) return false;
+    const uint32_t h = liveHead_.load(std::memory_order_relaxed);
+    const uint32_t t = liveTail_.load(std::memory_order_acquire);
+    if (h - t >= kLiveParamQueueCapacity) return false;
+    liveQueue_[h & (kLiveParamQueueCapacity - 1)] = op;
+    liveHead_.store(h + 1, std::memory_order_release);
+    return true;
+}
+
+bool BlockRenderer::stageLiveOps(const std::vector<LiveParamOp>& ops) {
+    if (!liveQueue_ || ops.size() > kLiveParamQueueCapacity) return false;
+    const uint32_t h = liveHead_.load(std::memory_order_relaxed);
+    const uint32_t t = liveTail_.load(std::memory_order_acquire);
+    if (h - t + ops.size() > kLiveParamQueueCapacity) return false;
+    uint32_t w = h;
+    for (const auto& op : ops) liveQueue_[w++ & (kLiveParamQueueCapacity - 1)] = op;
+    liveHead_.store(w, std::memory_order_release);
+    liveOpsAccepted_.fetch_add(ops.size(), std::memory_order_relaxed);
+    return true;
+}
+
+void BlockRenderer::drainLiveOps() {
+    if (!liveQueue_) return;
+    const uint32_t h = liveHead_.load(std::memory_order_acquire);
+    uint32_t t = liveTail_.load(std::memory_order_relaxed);
+    while (t != h) {
+        const LiveParamOp op = liveQueue_[t & (kLiveParamQueueCapacity - 1)];
+        ++t;
+        auto setRamp = [&](Ramp& r, double target) {
+            if (std::fabs(r.target - target) <= 1e-12 && r.remaining == 0) return;
+            r.target = target;
+            r.remaining = std::max(1, liveSmoothingSamples_);
+            r.step = (r.target - r.current) / static_cast<double>(r.remaining);
+        };
+        switch (static_cast<LiveParamOp::Kind>(op.kind)) {
+            case LiveParamOp::TrackGainDb:
+                if (op.index >= 0 && op.index < static_cast<int>(project.tracks.size())) {
+                    project.tracks[static_cast<size_t>(op.index)].gainDb = op.value;
+                    setRamp(trackGainRamps_[static_cast<size_t>(op.index)], dbToGain(op.value));
+                }
+                break;
+            case LiveParamOp::TrackPan:
+                if (op.index >= 0 && op.index < static_cast<int>(project.tracks.size())) {
+                    project.tracks[static_cast<size_t>(op.index)].pan = op.value;
+                    setRamp(trackPanRamps_[static_cast<size_t>(op.index)], op.value);
+                }
+                break;
+            case LiveParamOp::TrackMute:
+                if (op.index >= 0 && op.index < static_cast<int>(project.tracks.size()))
+                    project.tracks[static_cast<size_t>(op.index)].mute = op.value >= 0.5;
+                break;
+            case LiveParamOp::TrackSolo:
+                if (op.index >= 0 && op.index < static_cast<int>(project.tracks.size()))
+                    project.tracks[static_cast<size_t>(op.index)].solo = op.value >= 0.5;
+                break;
+            case LiveParamOp::MasterGainDb:
+                project.masterGainDb = op.value;
+                setRamp(masterGainRamp_, dbToGain(op.value));
+                break;
+            case LiveParamOp::EdgeGainDb:
+                if (op.index >= 0 && op.index < static_cast<int>(routingEdges_.size())) {
+                    RoutingEdgeState& e = routingEdges_[static_cast<size_t>(op.index)];
+                    e.gainDb = op.value;
+                    setRamp(e.gainRamp, dbToGain(op.value));
+                }
+                break;
+            case LiveParamOp::EdgeEnabled:
+                if (op.index >= 0 && op.index < static_cast<int>(routingEdges_.size()))
+                    routingEdges_[static_cast<size_t>(op.index)].enabled = op.value >= 0.5;
+                break;
+            case LiveParamOp::EdgeSendMode:
+                if (op.index >= 0 && op.index < static_cast<int>(routingEdges_.size()))
+                    routingEdges_[static_cast<size_t>(op.index)].sendMode =
+                        op.value >= 0.5 ? RoutingSendMode::PreFader : RoutingSendMode::PostFader;
+                break;
+        }
+        liveOpsApplied_.fetch_add(1, std::memory_order_relaxed);
+    }
+    liveTail_.store(t, std::memory_order_release);
+}
+
 void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) {
     if (frames <= 0) return;
+    drainLiveOps();
     std::fill(out, out + static_cast<size_t>(frames) * static_cast<size_t>(channels), 0.0f);
     const int64_t blockEnd = startSampleAbs + frames;
-    const size_t busCount = busTrackIdxs.size();
-    const size_t busNeed = busCount * static_cast<size_t>(frames) * 2;
-    if (busScratch.size() < busNeed) busScratch.assign(busNeed, 0.0f);
-    if (busNeed > 0) std::fill(busScratch.begin(), busScratch.begin() + static_cast<long>(busNeed), 0.0f);
 
     // Buffers internos por pista (estéreo), a cero para este bloque.
     const size_t trackNeed = static_cast<size_t>(frames) * 2;
+    if (preFaderScratch_.size() != trackScratch.size()) preFaderScratch_.resize(trackScratch.size());
     for (size_t ti = 0; ti < trackScratch.size(); ++ti) {
         if (trackScratch[ti].size() < trackNeed) trackScratch[ti].assign(trackNeed, 0.0f);
         else std::fill(trackScratch[ti].begin(), trackScratch[ti].begin() + static_cast<long>(trackNeed), 0.0f);
+        if (preFaderScratch_[ti].size() < trackNeed) preFaderScratch_[ti].assign(trackNeed, 0.0f);
     }
+    if (masterMix_.size() < trackNeed) masterMix_.assign(trackNeed, 0.0f);
+    else std::fill(masterMix_.begin(), masterMix_.begin() + static_cast<long>(trackNeed), 0.0f);
+    if (edgeTmp_.size() < trackNeed) edgeTmp_.assign(trackNeed, 0.0f);
 
     // Fase 2: las contribuciones se acumulan en el buffer de su pista (sin
     // ganancia/pan todavía). Tras procesar la cadena de efectos de la pista
@@ -790,172 +1048,231 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         }
     }
 
-    // Pistas: cadena de efectos -> fader/pan/automatización -> salida + sends.
-    {
-        int64_t blkTick0 = samplesToTicks(project, startSampleAbs, sampleRate);
-        for (size_t ti = 0; ti < project.tracks.size(); ++ti) {
-            if (busOrdinalByTrack[ti] >= 0) continue; // los buses se mezclan abajo
-            if (!trackAudible[ti]) continue;
-            float* buf = trackScratch[ti].data();
-            if (buf == nullptr || trackScratch[ti].size() < trackNeed) continue;
-            if (ti < trackChains.size()) {
-                const Track& tt = project.tracks[ti];
-                double ppqPos = static_cast<double>(blkTick0) / static_cast<double>(kPpq);
-                for (const auto& entry : trackChains[ti].entries()) {
-                    if (!entry.proc) continue;
-                    entry.proc->setContext(ppqPos, project.tempoBpm, project.timeSigNumerator, project.timeSigDenominator);
-                    for (const auto& lane : project.automationLanes) {
-                        if (lane.target != "fxParam" || lane.trackId != tt.id || lane.effectId != entry.id) continue;
-                        double v = project.automationLaneValueAt(lane, blkTick0, 0.0);
-                        entry.proc->setParamNormalized(lane.paramId, v);
-                    }
+    // ---- Fase 2B.5: mezcla segun plan de RoutingGraph compilado por dawgraph ----
+    const int64_t blkTick = samplesToTicks(project, startSampleAbs, sampleRate);
+    bool anySourceSolo = false, anyBusSolo = false;
+    for (size_t ti = 0; ti < project.tracks.size(); ++ti) {
+        const Track& t = project.tracks[ti];
+        if (t.mute) continue;
+        if (t.kind == TrackKind::Bus) { if (t.solo) anyBusSolo = true; }
+        else if (t.solo) anySourceSolo = true;
+    }
+    auto audibleAt = [&](int ti) -> bool {
+        if (ti < 0 || ti >= static_cast<int>(project.tracks.size())) return false;
+        const Track& t = project.tracks[static_cast<size_t>(ti)];
+        if (onlyTrackId_ >= 0 && t.id != onlyTrackId_) return false;
+        if (t.mute) return false;
+        if (t.kind == TrackKind::Bus) return anyBusSolo ? t.solo : true;
+        return anySourceSolo ? t.solo : true;
+    };
+    auto findTrackLane = [&](Id tid, const char* target) -> const AutomationLane* {
+        for (const auto& l : project.automationLanes)
+            if (l.trackId == tid && l.target == target) return &l;
+        return nullptr;
+    };
+    auto findMasterLane = [&]() -> const AutomationLane* {
+        for (const auto& l : project.automationLanes)
+            if (l.target == "masterGainDb" && l.trackId == kInvalidId) return &l;
+        return nullptr;
+    };
+    auto findSendLane = [&](Id srcTid, Id dstTid) -> const AutomationLane* {
+        for (const auto& l : project.automationLanes)
+            if (l.target == "sendDb" && l.trackId == srcTid && l.effectId == dstTid) return &l;
+        return nullptr;
+    };
+    auto stepRamp = [](Ramp& r) -> double {
+        if (r.remaining > 0) {
+            r.current += r.step;
+            --r.remaining;
+            if (r.remaining == 0) r.current = r.target;
+        }
+        return r.current;
+    };
+    auto updateLevels = [&](int levelIdx, const float* stereo, int n) {
+        if (levelIdx < 0 || static_cast<size_t>(levelIdx) >= levelCount_) return;
+        double sumSq = 0.0, pkL = 0.0, pkR = 0.0;
+        bool clip = false;
+        for (int f = 0; f < n; ++f) {
+            const double l = stereo[static_cast<size_t>(f) * 2u];
+            const double r = stereo[static_cast<size_t>(f) * 2u + 1u];
+            pkL = std::max(pkL, std::fabs(l));
+            pkR = std::max(pkR, std::fabs(r));
+            if (std::fabs(l) > 1.0 || std::fabs(r) > 1.0) clip = true;
+            sumSq += l * l + r * r;
+        }
+        const float rms = static_cast<float>(std::sqrt(sumSq / std::max(1.0, static_cast<double>(n) * 2.0)));
+        levelPeakL_[static_cast<size_t>(levelIdx)].store(static_cast<float>(pkL), std::memory_order_relaxed);
+        levelPeakR_[static_cast<size_t>(levelIdx)].store(static_cast<float>(pkR), std::memory_order_relaxed);
+        levelRms_[static_cast<size_t>(levelIdx)].store(rms, std::memory_order_relaxed);
+        if (clip) levelClipped_[static_cast<size_t>(levelIdx)].store(1u, std::memory_order_relaxed);
+    };
+
+    for (size_t oi = 0; oi < routingNodes_.size(); ++oi) {
+        RoutingNodeRuntime& node = routingNodes_[oi];
+        if (node.kind == RoutingNodeKind::Master) continue;
+        const int ti = node.trackIdx;
+        if (ti < 0 || ti >= static_cast<int>(project.tracks.size())) continue;
+        if (ti >= static_cast<int>(trackScratch.size())) continue;
+        float* work = trackScratch[static_cast<size_t>(ti)].data();
+        float* pre = preFaderScratch_[static_cast<size_t>(ti)].data();
+
+        // PDC de sidechain: la fuente de una pista se alinea con la llegada
+        // maxima calculada por GraphCompiler antes de su cadena de efectos.
+        if (node.kind == RoutingNodeKind::Track && routingPdcEnabled_ && node.inputDelaySamples > 0) {
+            std::copy(work, work + trackNeed, edgeTmp_.begin());
+            node.inputDelay.process(edgeTmp_.data(), frames);
+            std::copy(edgeTmp_.begin(), edgeTmp_.begin() + static_cast<long>(trackNeed), work);
+        }
+
+        const Track& tt = project.tracks[static_cast<size_t>(ti)];
+        if (ti < static_cast<int>(trackChains.size())) {
+            auto& entries = trackChains[static_cast<size_t>(ti)].entries();
+            const double ppqPos = static_cast<double>(blkTick) / static_cast<double>(kPpq);
+            for (const auto& entry : entries) {
+                if (!entry.proc) continue;
+                entry.proc->setContext(ppqPos, project.tempoBpm, project.timeSigNumerator, project.timeSigDenominator);
+                for (const auto& lane : project.automationLanes) {
+                    if (lane.target != "fxParam" || lane.trackId != tt.id || lane.effectId != entry.id) continue;
+                    const double v = project.automationLaneValueAt(lane, blkTick, 0.0);
+                    entry.proc->setParamNormalized(lane.paramId, v);
                 }
-                if (ti < chainSidechainSrc_.size()) {
-                    const auto& entries = trackChains[ti].entries();
-                    for (size_t ei = 0; ei < entries.size() && ei < chainSidechainSrc_[ti].size(); ++ei) {
-                        int srcIdx = chainSidechainSrc_[ti][ei];
-                        if (srcIdx >= 0 && entries[ei].proc && srcIdx < static_cast<int>(sidechainCache_.size())) {
-                            const float* srcBuf = sidechainCache_[static_cast<size_t>(srcIdx)].empty()
-                                                      ? nullptr
-                                                      : sidechainCache_[static_cast<size_t>(srcIdx)].data();
-                            entries[ei].proc->setSidechainBuffer(srcBuf, frames);
-                        }
-                    }
-                }
-                trackChains[ti].process(buf, frames, 2);
-                if (ti < sidechainCache_.size())
-                    sidechainCache_[ti].assign(buf, buf + trackNeed);
-                float pk = 0.0f;
-                for (size_t s = 0; s < trackNeed; ++s) pk = std::max(pk, std::fabs(buf[s]));
-                if (trackPeaks_ && ti < trackPeakCount_) trackPeaks_[ti].store(pk, std::memory_order_relaxed);
             }
-            const Track& t = project.tracks[ti];
+            for (size_t ei = 0; ei < entries.size(); ++ei) {
+                if (!entries[ei].proc) continue;
+                const int edgeIdx = ei < node.chainSidechainEdge.size() ? node.chainSidechainEdge[ei] : -1;
+                if (edgeIdx >= 0 && edgeIdx < static_cast<int>(routingEdges_.size())) {
+                    const RoutingEdgeState& se = routingEdges_[static_cast<size_t>(edgeIdx)];
+                    if (se.sidechainBuffer.size() >= trackNeed)
+                        entries[ei].proc->setSidechainBuffer(se.sidechainBuffer.data(), frames);
+                }
+            }
+            trackChains[static_cast<size_t>(ti)].process(work, frames, 2);
+        }
+        std::copy(work, work + trackNeed, pre);
+
+        const bool audible = audibleAt(ti);
+        const AutomationLane* gainLane = findTrackLane(tt.id, "gainDb");
+        const AutomationLane* panLane = findTrackLane(tt.id, "pan");
+        Ramp& gainRamp = trackGainRamps_[static_cast<size_t>(ti)];
+        Ramp& panRamp = trackPanRamps_[static_cast<size_t>(ti)];
+        const bool gainRampActive = audible && !gainLane && gainRamp.remaining > 0;
+        const bool panRampActive = audible && !panLane && panRamp.remaining > 0;
+        double gainConst = gainLane ? dbToGain(project.automationLaneValueAt(*gainLane, blkTick, tt.gainDb))
+                                    : (gainRamp.remaining > 0 ? gainRamp.current : gainRamp.target);
+        double panConst = panLane ? project.automationLaneValueAt(*panLane, blkTick, tt.pan)
+                                  : (panRamp.remaining > 0 ? panRamp.current : panRamp.target);
+        float legacyPeak = 0.0f;
+        if (!audible) {
+            std::fill(pre, pre + trackNeed, 0.0f);
+            std::fill(work, work + trackNeed, 0.0f);
+        } else if (!gainRampActive && !panRampActive) {
             double gl = 1.0, gr = 1.0;
-            panGains(project.automationValueAt(t.id, "pan", blkTick0, t.pan), gl, gr);
-            double gain = dbToGain(project.automationValueAt(t.id, "gainDb", blkTick0, t.gainDb));
-            // Ganancias efectivas de sends en este bloque (automatizacion sendDb si existe).
-            float effSendGain[16];
-            int effSendCount = 0;
-            for (const auto& snd0 : sendsByTrack[ti]) {
-                float eff = snd0.second;
-                if (static_cast<size_t>(snd0.first) < busTrackIdxs.size()) {
-                    const Track& busT = project.tracks[static_cast<size_t>(busTrackIdxs[static_cast<size_t>(snd0.first)])];
-                    double baseDb = 0.0;
-                    for (const auto& sr2 : t.sends)
-                        if (sr2.busTrackId == busT.id) baseDb = sr2.gainDb;
-                    for (const auto& lane : project.automationLanes) {
-                        if (lane.target == "sendDb" && lane.trackId == t.id && lane.effectId == busT.id) {
-                            eff = static_cast<float>(dbToGain(project.automationLaneValueAt(lane, blkTick0, baseDb)));
-                            break;
-                        }
-                    }
-                }
-                if (effSendCount < 16) effSendGain[effSendCount++] = eff;
+            panGains(panConst, gl, gr);
+            for (int f = 0; f < frames; ++f) {
+                const size_t bi = static_cast<size_t>(f) * 2u;
+                const float l = static_cast<float>(pre[bi] * gainConst * gl);
+                const float r = static_cast<float>(pre[bi + 1u] * gainConst * gr);
+                work[bi] = l;
+                work[bi + 1u] = r;
+                legacyPeak = std::max(legacyPeak, std::max(std::fabs(l), std::fabs(r)));
             }
-            auto sendGainAt = [&](size_t k, float fallback) {
-                return k < static_cast<size_t>(effSendCount) ? effSendGain[k] : fallback;
-            };
-            int64_t directDelay = (ti < directDelays_.size()) ? directDelays_[ti].delay : 0;
-            bool anySendDelay = false;
-            for (const auto& snd : sendsByTrack[ti])
-                if (ti < sendDelays_.size() && static_cast<size_t>(snd.first) < sendDelays_[ti].size() &&
-                    sendDelays_[ti][static_cast<size_t>(snd.first)].delay > 0)
-                    anySendDelay = true;
-            if (directDelay > 0 || anySendDelay) {
-                // Ruta con retardo PDC: materializar la señal post-fader.
-                if (pdcTmp_.size() < trackNeed) pdcTmp_.assign(trackNeed, 0.0f);
+        } else {
+            for (int f = 0; f < frames; ++f) {
+                const double g = gainLane ? gainConst : stepRamp(gainRamp);
+                const double pan = panLane ? panConst : stepRamp(panRamp);
+                double gl = 1.0, gr = 1.0;
+                panGains(pan, gl, gr);
+                const size_t bi = static_cast<size_t>(f) * 2u;
+                const float l = static_cast<float>(pre[bi] * g * gl);
+                const float r = static_cast<float>(pre[bi + 1u] * g * gr);
+                work[bi] = l;
+                work[bi + 1u] = r;
+                legacyPeak = std::max(legacyPeak, std::max(std::fabs(l), std::fabs(r)));
+            }
+        }
+        if (trackPeaks_ && static_cast<size_t>(ti) < trackPeakCount_)
+            trackPeaks_[static_cast<size_t>(ti)].store(audible ? legacyPeak : 0.0f, std::memory_order_relaxed);
+        if (audible) updateLevels(node.levelIndex, work, frames);
+        else {
+            if (node.levelIndex >= 0 && static_cast<size_t>(node.levelIndex) < levelCount_) {
+                levelPeakL_[static_cast<size_t>(node.levelIndex)].store(0.0f, std::memory_order_relaxed);
+                levelPeakR_[static_cast<size_t>(node.levelIndex)].store(0.0f, std::memory_order_relaxed);
+                levelRms_[static_cast<size_t>(node.levelIndex)].store(0.0f, std::memory_order_relaxed);
+            }
+        }
+
+        // Distribucion por aristas salientes (direct/send/sidechain).
+        for (int edgeIdx : node.outgoingEdges) {
+            if (edgeIdx < 0 || edgeIdx >= static_cast<int>(routingEdges_.size())) continue;
+            RoutingEdgeState& e = routingEdges_[static_cast<size_t>(edgeIdx)];
+            const bool usePreFader = (e.kind == RoutingConnectionKind::Send && e.sendMode == RoutingSendMode::PreFader) ||
+                                     e.kind == RoutingConnectionKind::Sidechain; // sidechain: post-FX/pre-fader
+            const float* src = usePreFader ? pre : work;
+            const AutomationLane* sendLane = nullptr;
+            if (e.kind == RoutingConnectionKind::Send && e.targetTrack >= 0 &&
+                e.targetTrack < static_cast<int>(project.tracks.size())) {
+                sendLane = findSendLane(tt.id, project.tracks[static_cast<size_t>(e.targetTrack)].id);
+            }
+            const bool edgeRampActive = !sendLane && e.gainRamp.remaining > 0;
+            if (!edgeRampActive) {
+                const double g = sendLane ? dbToGain(project.automationLaneValueAt(*sendLane, blkTick, e.gainDb))
+                                          : (e.gainRamp.remaining > 0 ? e.gainRamp.current : e.gainRamp.target);
+                const float gf = static_cast<float>(g);
                 for (int f = 0; f < frames; ++f) {
-                    pdcTmp_[static_cast<size_t>(f) * 2] = buf[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
-                    pdcTmp_[static_cast<size_t>(f) * 2 + 1] = buf[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
+                    const size_t bi = static_cast<size_t>(f) * 2u;
+                    edgeTmp_[bi] = src[bi] * gf;
+                    edgeTmp_[bi + 1u] = src[bi + 1u] * gf;
                 }
-                for (size_t sk = 0; sk < sendsByTrack[ti].size(); ++sk) {
-                    const auto& snd = sendsByTrack[ti][sk];
-                    if (sendTmp_.size() < trackNeed) sendTmp_.assign(trackNeed, 0.0f);
-                    std::copy(pdcTmp_.begin(), pdcTmp_.begin() + static_cast<long>(trackNeed), sendTmp_.begin());
-                    if (ti < sendDelays_.size() && static_cast<size_t>(snd.first) < sendDelays_[ti].size())
-                        sendDelays_[ti][static_cast<size_t>(snd.first)].process(sendTmp_.data(), frames);
-                    for (int f = 0; f < frames; ++f) {
-                        float* b = busScratch.data() + (static_cast<size_t>(snd.first) * static_cast<size_t>(frames) + static_cast<size_t>(f)) * 2;
-                        float sg = sendGainAt(sk, snd.second);
-                        b[0] += sendTmp_[static_cast<size_t>(f) * 2] * sg;
-                        b[1] += sendTmp_[static_cast<size_t>(f) * 2 + 1] * sg;
-                    }
-                }
-                if (ti < directDelays_.size()) directDelays_[ti].process(pdcTmp_.data(), frames);
+            } else {
                 for (int f = 0; f < frames; ++f) {
-                    float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
-                    float l = pdcTmp_[static_cast<size_t>(f) * 2];
-                    float r = pdcTmp_[static_cast<size_t>(f) * 2 + 1];
-                    if (channels >= 2) { dst[0] += l; dst[1] += r; }
-                    else dst[0] += (l + r) * 0.5f;
+                    const double g = stepRamp(e.gainRamp);
+                    const size_t bi = static_cast<size_t>(f) * 2u;
+                    edgeTmp_[bi] = static_cast<float>(src[bi] * g);
+                    edgeTmp_[bi + 1u] = static_cast<float>(src[bi + 1u] * g);
                 }
+            }
+            if (e.compDelaySamples > 0) e.compDelay.process(edgeTmp_.data(), frames);
+            if (e.kind == RoutingConnectionKind::Sidechain) {
+                if (e.sidechainBuffer.size() < trackNeed) e.sidechainBuffer.assign(trackNeed, 0.0f);
+                std::copy(edgeTmp_.begin(), edgeTmp_.begin() + static_cast<long>(trackNeed), e.sidechainBuffer.begin());
                 continue;
             }
-            for (int f = 0; f < frames; ++f) {
-                float l = buf[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
-                float r = buf[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
-                float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
-                if (channels >= 2) { dst[0] += l; dst[1] += r; }
-                else dst[0] += (l + r) * 0.5f;
-                for (size_t sk = 0; sk < sendsByTrack[ti].size(); ++sk) {
-                    const auto& snd = sendsByTrack[ti][sk];
-                    float* b = busScratch.data() + (static_cast<size_t>(snd.first) * static_cast<size_t>(frames) + static_cast<size_t>(f)) * 2;
-                    float sg = sendGainAt(sk, snd.second);
-                    b[0] += l * sg;
-                    b[1] += r * sg;
-                }
+            if (e.targetNode >= 0 && e.targetNode < static_cast<int>(routingNodes_.size()) &&
+                routingNodes_[static_cast<size_t>(e.targetNode)].kind == RoutingNodeKind::Master) {
+                for (size_t i2 = 0; i2 < trackNeed; ++i2) masterMix_[i2] += edgeTmp_[i2];
+            } else if (e.targetTrack >= 0 && e.targetTrack < static_cast<int>(trackScratch.size())) {
+                float* dst = trackScratch[static_cast<size_t>(e.targetTrack)].data();
+                for (size_t i2 = 0; i2 < trackNeed; ++i2) dst[i2] += edgeTmp_[i2];
             }
         }
     }
 
-    // Buses: suman lo recibido por sends con su ganancia/pan/mute/solo y
-    // automatización evaluada al inicio del bloque.
-    if (busCount > 0) {
-        int64_t blkTick = samplesToTicks(project, startSampleAbs, sampleRate);
-        for (size_t ord = 0; ord < busCount; ++ord) {
-            int tidx = busTrackIdxs[ord];
-            if (!trackAudible[static_cast<size_t>(tidx)]) continue;
-            const Track& bt = project.tracks[static_cast<size_t>(tidx)];
-            double gl = 1.0, gr = 1.0;
-            panGains(project.automationValueAt(bt.id, "pan", blkTick, bt.pan), gl, gr);
-            double gain = dbToGain(project.automationValueAt(bt.id, "gainDb", blkTick, bt.gainDb));
-            float* src = busScratch.data() + ord * static_cast<size_t>(frames) * 2;
-            if (static_cast<size_t>(tidx) < trackChains.size())
-                trackChains[static_cast<size_t>(tidx)].process(src, frames, 2);
-            if (ord < busDelays_.size() && busDelays_[ord].delay > 0) {
-                if (busTmp_.size() < trackNeed) busTmp_.assign(trackNeed, 0.0f);
-                for (int f = 0; f < frames; ++f) {
-                    busTmp_[static_cast<size_t>(f) * 2] = src[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
-                    busTmp_[static_cast<size_t>(f) * 2 + 1] = src[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
-                }
-                busDelays_[ord].process(busTmp_.data(), frames);
-                for (int f = 0; f < frames; ++f) {
-                    float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
-                    float l = busTmp_[static_cast<size_t>(f) * 2];
-                    float r = busTmp_[static_cast<size_t>(f) * 2 + 1];
-                    if (channels >= 2) { dst[0] += l; dst[1] += r; }
-                    else dst[0] += (l + r) * 0.5f;
-                }
-                continue;
-            }
-            for (int f = 0; f < frames; ++f) {
-                float l = src[static_cast<size_t>(f) * 2] * static_cast<float>(gain * gl);
-                float r = src[static_cast<size_t>(f) * 2 + 1] * static_cast<float>(gain * gr);
-                float* dst = out + static_cast<size_t>(f) * static_cast<size_t>(channels);
-                if (channels >= 2) { dst[0] += l; dst[1] += r; }
-                else dst[0] += (l + r) * 0.5f;
-            }
+    // Master: suma ya alineada por PDC + automatizacion/rampa de masterGainDb.
+    float* master = masterMix_.data();
+    const AutomationLane* masterLane = findMasterLane();
+    const bool masterRampActive = !masterLane && masterGainRamp_.remaining > 0;
+    double masterGainConst = masterLane ? dbToGain(project.automationLaneValueAt(*masterLane, blkTick, project.masterGainDb))
+                                        : (masterGainRamp_.remaining > 0 ? masterGainRamp_.current : masterGainRamp_.target);
+    if (!masterRampActive) {
+        const float mg = static_cast<float>(masterGainConst);
+        for (size_t i2 = 0; i2 < trackNeed; ++i2) master[i2] *= mg;
+    } else {
+        for (int f = 0; f < frames; ++f) {
+            const double mg = stepRamp(masterGainRamp_);
+            const size_t bi = static_cast<size_t>(f) * 2u;
+            master[bi] = static_cast<float>(master[bi] * mg);
+            master[bi + 1u] = static_cast<float>(master[bi + 1u] * mg);
         }
     }
-
-    // Ganancia master del proyecto (post-suma), con automatizacion masterGainDb por bloque.
-    {
-        int64_t blkTickM = samplesToTicks(project, startSampleAbs, sampleRate);
-        double mgDb = project.automationValueAt(0, "masterGainDb", blkTickM, project.masterGainDb);
-        if (mgDb != 0.0) {
-            float mg = static_cast<float>(dbToGain(mgDb));
-            int64_t total = static_cast<int64_t>(frames) * channels;
-            for (int64_t i = 0; i < total; ++i) out[static_cast<size_t>(i)] *= mg;
+    if (masterNodeOrder_ >= 0) updateLevels(routingNodes_[static_cast<size_t>(masterNodeOrder_)].levelIndex, master, frames);
+    for (int f = 0; f < frames; ++f) {
+        const size_t bi = static_cast<size_t>(f) * 2u;
+        const size_t di = static_cast<size_t>(f) * static_cast<size_t>(channels);
+        if (channels >= 2) {
+            out[di] = master[bi];
+            out[di + 1u] = master[bi + 1u];
+        } else {
+            out[di] = 0.5f * (master[bi] + master[bi + 1u]);
         }
     }
 }

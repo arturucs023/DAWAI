@@ -44,6 +44,7 @@ Value toolErrorResult(const Error& err, int64_t revision, int64_t eventSeq,
     ev.set("retryable", Value::boolean(err.retryable));
     ev.set("revision", Value::integer(revision));
     ev.set("eventSeq", Value::integer(eventSeq));
+    if (!err.details.isNull()) ev.set("details", err.details);
     if (!extraDetails.empty()) {
         std::string det = extraDetails;
         ev.set("details", Value::str(det));
@@ -313,6 +314,7 @@ Value ConnectedMcpServer::callTool(const Value& params) {
     }
     std::string details;
     if (reply.failedIndex >= 0) details = "failedIndex=" + std::to_string(reply.failedIndex);
+    if (!reply.error.details.isNull()) err.details = reply.error.details;
     return toolErrorResult(err, reply.revision, reply.eventSeq, details);
 }
 

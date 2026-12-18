@@ -38,5 +38,8 @@ PdcInfo computePdc(const daw::core::Project& project, int sampleRate, int64_t on
 
 // Latencia de una cadena definida en el modelo, a una frecuencia dada.
 int64_t chainLatencySamples(const std::vector<daw::core::EffectDef>& defs, int sampleRate);
+// Latencia total de una pista (instrumento + cadena de efectos), usada por el
+// compilador de routing (RoutingPlan/dawgraph) y por pdc.get.
+int64_t trackLatencySamples(const daw::core::Track& track, int sampleRate);
 
 } // namespace daw::audio

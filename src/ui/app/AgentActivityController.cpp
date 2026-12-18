@@ -38,6 +38,11 @@ bool parseJson(const QByteArray& bytes, daw::json::Value& out) {
 }
 qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 
+// Hash estable de ids de routing para highlights (entityId numerico).
+qint64 routingHighlightId(const QString& routingId) {
+    return static_cast<qint64>(qHash(routingId) & 0x7fffffffffffffffULL);
+}
+
 QString bounded(const QString& input, int maxLen = 640) {
     QString s = input.simplified();
     if (s.size() <= maxLen) return s;
@@ -69,6 +74,10 @@ bool isReadOnlyCommand(const QString& cmd) {
         QStringLiteral("history.list"), QStringLiteral("activity.list"),
         QStringLiteral("activity.summary"), QStringLiteral("learn.list"),
         QStringLiteral("learn.state"),
+        QStringLiteral("routing.describe"), QStringLiteral("routing.validate"),
+        QStringLiteral("routing.list_nodes"), QStringLiteral("routing.list_connections"),
+        QStringLiteral("routing.inspect"), QStringLiteral("routing.get_latency"),
+        QStringLiteral("routing.get_levels"),
     };
     if (exact.contains(cmd)) return true;
     static const QStringList prefixes = {
@@ -84,6 +93,7 @@ ActivityKind kindForCommand(const QString& cmd) {
     if (startsWith(cmd, QStringLiteral("clip."))) return ActivityKind::Clip;
     if (startsWith(cmd, QStringLiteral("track."))) return ActivityKind::Track;
     if (startsWith(cmd, QStringLiteral("mixer."))) return ActivityKind::Mixer;
+    if (startsWith(cmd, QStringLiteral("routing."))) return ActivityKind::Routing;
     if (startsWith(cmd, QStringLiteral("instrument."))) return ActivityKind::Instrument;
     if (startsWith(cmd, QStringLiteral("effects.")) || startsWith(cmd, QStringLiteral("plugin.")))
         return ActivityKind::Effects;
@@ -169,6 +179,12 @@ struct ChangeSummary {
     QHash<qint64, qint64> effectTracks;
     QSet<qint64> automationLaneIds;
     QSet<qint64> automationTrackIds;
+    int routingNodeCreated = 0, routingNodeUpdated = 0, routingNodeDeleted = 0;
+    int routingConnCreated = 0, routingConnUpdated = 0, routingConnDeleted = 0;
+    QSet<QString> createdRoutingNodes, updatedRoutingNodes, deletedRoutingNodes;
+    QSet<QString> createdRoutingConns, updatedRoutingConns, deletedRoutingConns;
+    QString firstRoutingId;
+    QString firstRoutingEntity;
     qint64 notesClipId = 0, notesTrackId = 0;
     qint64 mainTrackId = 0, mainClipId = 0, mainEffectId = 0, mainProjectId = 0;
     qint64 mixerTrackId = 0;
@@ -265,7 +281,7 @@ QStringList AgentActivityController::followSurfaceKeys() const {
 QStringList AgentActivityController::activityKindFilterKeys() const {
     return {QStringLiteral("all"), activityKindKey(ActivityKind::Track), activityKindKey(ActivityKind::Clip),
             activityKindKey(ActivityKind::Notes), activityKindKey(ActivityKind::Instrument),
-            activityKindKey(ActivityKind::Mixer), activityKindKey(ActivityKind::Effects),
+            activityKindKey(ActivityKind::Mixer), activityKindKey(ActivityKind::Routing), activityKindKey(ActivityKind::Effects),
             activityKindKey(ActivityKind::Automation), activityKindKey(ActivityKind::Transport),
             activityKindKey(ActivityKind::Jobs), activityKindKey(ActivityKind::FileExport),
             activityKindKey(ActivityKind::Session), activityKindKey(ActivityKind::Permission),
@@ -302,7 +318,7 @@ QVariantList AgentActivityController::activityKindFilterOptions() const {
     out.append(QVariantMap{{QStringLiteral("value"), QStringLiteral("all")}, {QStringLiteral("label"), QStringLiteral("Todas las operaciones")}});
     const QList<ActivityKind> kinds = {
         ActivityKind::Track, ActivityKind::Clip, ActivityKind::Notes, ActivityKind::Instrument,
-        ActivityKind::Mixer, ActivityKind::Effects, ActivityKind::Automation, ActivityKind::Transport,
+        ActivityKind::Mixer, ActivityKind::Routing, ActivityKind::Effects, ActivityKind::Automation, ActivityKind::Transport,
         ActivityKind::Jobs, ActivityKind::FileExport, ActivityKind::Session, ActivityKind::Permission,
         ActivityKind::Resync, ActivityKind::Project,
     };
@@ -782,11 +798,16 @@ void AgentActivityController::addSelectedHighlight(const SemanticNavigationReque
     } else if (trackId != 0 && m_project && m_project->tracks()->rowForId(trackId) >= 0) {
         type = QStringLiteral("track");
         id = trackId;
+    } else if (req.target == EditorTarget::RoutingGrid && !req.routingId.isEmpty() &&
+               !req.routingEntityType.isEmpty() && req.routingEntityType != QStringLiteral("routing")) {
+        type = req.routingEntityType;
+        id = routingHighlightId(req.routingId);
     }
     if (type.isEmpty()) return;
     HighlightEntry existing;
     if (m_highlights->find(type, id, existing) && existing.kind != HighlightKind::Selected) return;
-    const QString label = type == QStringLiteral("clip") ? clipName(id) : trackName(id);
+    const QString label = type == QStringLiteral("clip") ? clipName(id)
+                        : (type == QStringLiteral("track") ? trackName(id) : req.routingId);
     addHighlight(type, id, trackId, clipId, HighlightKind::Selected, req.actor, req.revision, req.eventSeq,
                  QStringLiteral("Contexto seguido: %1").arg(label), nowValue);
 }
@@ -812,6 +833,10 @@ QVariantMap AgentActivityController::highlightFor(const QString& entityType, qin
     m.insert(QStringLiteral("eventSeq"), QVariant::fromValue<qlonglong>(e.eventSeq));
     m.insert(QStringLiteral("expiresAt"), QVariant::fromValue<qlonglong>(e.expiresAtMs));
     return m;
+}
+
+QVariantMap AgentActivityController::highlightForRouting(const QString& entityType, const QString& routingId) const {
+    return highlightFor(entityType, routingHighlightId(routingId));
 }
 
 QString AgentActivityController::describeAggregate(const ActivityGroup& g) const {
@@ -1040,6 +1065,30 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
                     const QString ek = sOf(data->find("kind"));
                     if (!ek.isEmpty() && !sum.effectKinds.contains(ek) && sum.effectKinds.size() < 4) sum.effectKinds << ek;
                 }
+            } else if (topic == QStringLiteral("routing")) {
+                const QString entity = sOf(ch.find("entity"));
+                QString rid = sOf(ch.find("routingId"));
+                if (rid.isEmpty() && data && data->isObject()) rid = sOf(data->find("id"));
+                if (rid.isEmpty()) rid = QStringLiteral("routing");
+                if (sum.firstRoutingId.isEmpty()) {
+                    sum.firstRoutingId = rid;
+                    sum.firstRoutingEntity = entity.isEmpty() ? QStringLiteral("routing") : entity;
+                }
+                if (entity == QStringLiteral("routing_node")) {
+                    if (kind == QStringLiteral("created")) { ++sum.routingNodeCreated; sum.createdRoutingNodes.insert(rid); }
+                    else if (kind == QStringLiteral("deleted")) { ++sum.routingNodeDeleted; sum.deletedRoutingNodes.insert(rid); }
+                    else { ++sum.routingNodeUpdated; sum.updatedRoutingNodes.insert(rid); }
+                } else if (entity == QStringLiteral("routing_connection")) {
+                    if (kind == QStringLiteral("created")) { ++sum.routingConnCreated; sum.createdRoutingConns.insert(rid); }
+                    else if (kind == QStringLiteral("deleted")) { ++sum.routingConnDeleted; sum.deletedRoutingConns.insert(rid); }
+                    else { ++sum.routingConnUpdated; sum.updatedRoutingConns.insert(rid); }
+                }
+                qint64 tid = iOf(ch.find("trackId"), 0);
+                if (tid == 0 && data && data->isObject()) {
+                    tid = iOf(data->find("trackId"), iOf(data->find("sourceTrackId"), 0));
+                }
+                if (sum.mainTrackId == 0 && tid != 0) sum.mainTrackId = tid;
+                addDetailLine(sum.automationDetails, QStringLiteral("routing %1 %2 %3").arg(entity, kind, rid));
             } else if (topic == QStringLiteral("project")) {
                 const QStringList fields = parseFields(ch.find("fields"));
                 if (fields.isEmpty()) {
@@ -1105,6 +1154,8 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
     const bool hasClip = (sum.clipCreated + sum.clipUpdated + sum.clipDeleted) > 0;
     const bool hasTrack = (sum.trackCreated + sum.trackUpdated + sum.trackDeleted) > 0;
     const bool hasAutomation = sum.automationLanes > 0;
+    const bool hasRouting = (sum.routingNodeCreated + sum.routingNodeUpdated + sum.routingNodeDeleted +
+                             sum.routingConnCreated + sum.routingConnUpdated + sum.routingConnDeleted) > 0;
     const bool hasProjectMeta = sum.projectMeta > 0 || sum.markers > 0 || sum.regions > 0 || sum.groups > 0;
     const bool explicitMixer = startsWith(g.operation, QStringLiteral("mixer."));
     const bool mixerTrackOnly = hasTrack && sum.trackCreated == 0 && sum.trackDeleted == 0 &&
@@ -1130,6 +1181,23 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
         target = EditorTarget::PianoRoll;
         navigate = true;
         navReason = QStringLiteral("notes_changed");
+    } else if (startsWith(g.operation, QStringLiteral("routing.")) && hasRouting) {
+        // Un comando routing.* puede tocar proyecciones legacy (track.sends,
+        // effects.sidechainTrackId, alta de pista Bus); el dominio seguido es
+        // Routing Grid.
+        kind = ActivityKind::Routing;
+        navTrackId = sum.mainTrackId;
+        target = EditorTarget::RoutingGrid;
+        navigate = true;
+        navReason = QStringLiteral("routing_changed");
+    } else if (hasRouting && startsWith(g.operation, QStringLiteral("history."))) {
+        // Undo/redo de una edicion de routing: el ChangeSet incluye tambien
+        // proyecciones legacy (track/sends) pero el dominio seguido es Routing.
+        kind = ActivityKind::Routing;
+        navTrackId = sum.mainTrackId;
+        target = EditorTarget::RoutingGrid;
+        navigate = true;
+        navReason = QStringLiteral("routing_changed");
     } else if (hasInstrument && !trackCreateWithDefaultInstrument) {
         kind = ActivityKind::Instrument;
         navTrackId = !sum.instrumentTracks.isEmpty() ? sortedIds(sum.instrumentTracks).first() : sum.mainTrackId;
@@ -1163,6 +1231,12 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
         target = EditorTarget::Arrangement;
         navigate = true;
         navReason = QStringLiteral("track_changed");
+    } else if (hasRouting) {
+        kind = ActivityKind::Routing;
+        navTrackId = sum.mainTrackId;
+        target = EditorTarget::RoutingGrid;
+        navigate = true;
+        navReason = QStringLiteral("routing_changed");
     } else if (hasAutomation || startsWith(g.operation, QStringLiteral("automation."))) {
         kind = ActivityKind::Automation;
         navTrackId = !sum.automationTrackIds.isEmpty() ? sortedIds(sum.automationTrackIds).first() : 0;
@@ -1311,6 +1385,21 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
         else if (sum.effectDeleted > 0 && sum.effectUpdated == 0) g.description = QStringLiteral("Efecto%1 eliminado en \"%2\"").arg(ek, trackName(navTrackId));
         else g.description = QStringLiteral("Efecto%1 actualizado en \"%2\"").arg(ek, trackName(navTrackId));
         g.description = bounded(g.description, 180);
+    } else if (kind == ActivityKind::Routing) {
+        QStringList parts;
+        if (sum.routingNodeCreated + sum.routingConnCreated > 0)
+            parts << QStringLiteral("%1 creados").arg(sum.routingNodeCreated + sum.routingConnCreated);
+        if (sum.routingNodeUpdated + sum.routingConnUpdated > 0)
+            parts << QStringLiteral("%1 actualizados").arg(sum.routingNodeUpdated + sum.routingConnUpdated);
+        if (sum.routingNodeDeleted + sum.routingConnDeleted > 0)
+            parts << QStringLiteral("%1 eliminados").arg(sum.routingNodeDeleted + sum.routingConnDeleted);
+        if (parts.isEmpty()) parts << QStringLiteral("actualizado");
+        g.contextName = QStringLiteral("Routing Graph");
+        g.primaryCreated = sum.routingNodeCreated + sum.routingConnCreated;
+        g.primaryUpdated = sum.routingNodeUpdated + sum.routingConnUpdated;
+        g.primaryDeleted = sum.routingNodeDeleted + sum.routingConnDeleted;
+        g.primaryTrackId = navTrackId;
+        g.description = bounded(QStringLiteral("Routing: %1").arg(parts.join(QStringLiteral(", "))), 180);
     } else if (kind == ActivityKind::Mixer) {
         g.contextName = sum.mixerTrackId != 0 ? trackName(sum.mixerTrackId) : QStringLiteral("Master");
         g.primaryUpdated = std::max<int>(1, static_cast<int>(sum.updatedTracks.size()) + (sum.masterGain ? 1 : 0));
@@ -1368,6 +1457,7 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
     if (hasInstrument && !sum.instrumentKinds.isEmpty()) detail << QStringLiteral("instrumento: %1").arg(sum.instrumentKinds.first());
     if (hasEffects && !sum.effectKinds.isEmpty()) detail << QStringLiteral("efecto: %1").arg(sum.effectKinds.first());
     if (hasAutomation) detail << QStringLiteral("automatizacion: %1 lanes").arg(sum.automationLaneIds.size());
+    if (hasRouting) detail << QStringLiteral("routing: %1 nodos/%2 conexiones").arg(sum.routingNodeCreated + sum.routingNodeUpdated + sum.routingNodeDeleted).arg(sum.routingConnCreated + sum.routingConnUpdated + sum.routingConnDeleted);
     g.detail = bounded(detail.join(QStringLiteral(" · ")), 640);
     addDetailLine(g.detailsBounded, detail.join(QStringLiteral(" · ")), 6, 220);
     if (!notesDescription.isEmpty() && kind == ActivityKind::Notes) addDetailLine(g.detailsBounded, notesDescription);
@@ -1472,6 +1562,23 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
             const qint64 tid = sum.mixerTrackId;
             addHl(QStringLiteral("mixer"), tid, tid, 0, HighlightKind::Modified, mixerDescription);
         }
+        if (hasRouting) {
+            auto addRoutingSet = [&](const QSet<QString>& ids, const QString& entity, HighlightKind hk, const QString& label) {
+                QStringList list = ids.values();
+                std::sort(list.begin(), list.end());
+                for (int i = 0; i < list.size() && i < 16; ++i) {
+                    const QString rid = list.at(i);
+                    addHl(entity, routingHighlightId(rid), sum.mainTrackId, 0, hk,
+                          QStringLiteral("%1: %2").arg(label, rid));
+                }
+            };
+            addRoutingSet(sum.createdRoutingNodes, QStringLiteral("routing_node"), HighlightKind::Created, QStringLiteral("Nodo creado"));
+            addRoutingSet(sum.updatedRoutingNodes, QStringLiteral("routing_node"), HighlightKind::Modified, QStringLiteral("Nodo actualizado"));
+            addRoutingSet(sum.deletedRoutingNodes, QStringLiteral("routing_node"), HighlightKind::Deleted, QStringLiteral("Nodo eliminado"));
+            addRoutingSet(sum.createdRoutingConns, QStringLiteral("routing_connection"), HighlightKind::Created, QStringLiteral("Conexion creada"));
+            addRoutingSet(sum.updatedRoutingConns, QStringLiteral("routing_connection"), HighlightKind::Modified, QStringLiteral("Conexion actualizada"));
+            addRoutingSet(sum.deletedRoutingConns, QStringLiteral("routing_connection"), HighlightKind::Deleted, QStringLiteral("Conexion eliminada"));
+        }
         if (hasAutomation) {
             const QList<qint64> laneIds = sortedIds(sum.automationLaneIds);
             const qint64 tid = !sum.automationTrackIds.isEmpty() ? sortedIds(sum.automationTrackIds).first() : 0;
@@ -1512,6 +1619,10 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
             req.priority = g.batch ? 20 : 10;
             req.batch = g.batch;
             req.operation = g.operation;
+            if (hasRouting) {
+                req.routingId = sum.firstRoutingId;
+                req.routingEntityType = sum.firstRoutingEntity;
+            }
             *navOut = req;
         }
     }
@@ -1678,6 +1789,8 @@ void AgentActivityController::applyNavigation(const SemanticNavigationRequest& r
                                  prev.value(QStringLiteral("trackId")).toLongLong() == req.trackId &&
                                  prev.value(QStringLiteral("clipId")).toLongLong() == req.clipId &&
                                  prev.value(QStringLiteral("effectId")).toLongLong() == req.effectId &&
+                                 prev.value(QStringLiteral("routingId")).toString() == req.routingId &&
+                                 prev.value(QStringLiteral("routingEntityType")).toString() == req.routingEntityType &&
                                  prev.value(QStringLiteral("reason")).toString() == req.reason;
         if (sameContext) return;
         emit navigationRequested(req);
@@ -1701,7 +1814,14 @@ void AgentActivityController::applyNavigation(const SemanticNavigationRequest& r
         if (req.clipId != 0 && m_project->clips()->rowForId(req.clipId) >= 0 &&
             m_project->selectedClipId() != req.clipId) clipWillChange = true;
     }
-    if (!editorWillChange && !trackWillChange && !clipWillChange) return;
+    bool routingWillChange = false;
+    if (req.target == EditorTarget::RoutingGrid && !req.routingId.isEmpty()) {
+        const QString prevRouting = m_followContext.value(QStringLiteral("routingId")).toString();
+        const QString prevEntity = m_followContext.value(QStringLiteral("routingEntityType")).toString();
+        routingWillChange = (prevRouting != req.routingId || prevEntity != req.routingEntityType ||
+                             m_activeEditor != key);
+    }
+    if (!editorWillChange && !trackWillChange && !clipWillChange && !routingWillChange) return;
 
     emit navigationRequested(req);
     if (editorWillChange) {

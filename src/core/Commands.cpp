@@ -3,6 +3,9 @@
 #include <windows.h>
 #include "Commands.hpp"
 #include "core/session/PathGrants.hpp"
+#include "core/RoutingGraph.hpp"
+#include "audio/RoutingPlan.hpp"
+#include "graph/GraphCompiler.hpp"
 #include "ipc/NamedPipeTransport_Win32.hpp"
 #include "ipc/Protocol.hpp"
 #include "ipc/Security.hpp"
@@ -507,7 +510,7 @@ std::vector<CommandSpec> buildSpecs() {
         S("project.create", "Crea un proyecto vacío nuevo (sustituye al actual; confirm si no está vacío).", "edit", false, true,
           {P{"name", "string", false, "Nombre del proyecto"}, P{"tempoBpm", "number", false, "Tempo 20..300"}}),
         S("project.save", "Guarda el proyecto (.daw.json) de forma atómica.", "file", false, false,
-          {P{"path", "string", true, "Ruta destino"}, P{"pretty", "boolean", false, "JSON legible"}}),
+          {P{"path", "string", true, "Ruta destino"}, P{"pretty", "boolean", false, "JSON legible"}, P{"formatVersion", "integer", false, "7|8; defecto auto (v7 si es representable sin perdida)"}}),
         S("project.load", "Carga un proyecto desde disco (confirm si el actual no está vacío).", "file", false, true,
           {P{"path", "string", true, "Ruta a cargar"}}),
         S("project.load_backup", "Carga <ruta>.bak (copia de la versión anterior al último guardado).", "file", false, true,
@@ -645,6 +648,44 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"trackId", "integer", true, ""}, P{"busTrackId", "integer", true, ""}, P{"gainDb", "number", true, ""}}),
         S("mixer.delete_send", "Elimina un send.", "delete", false, true,
           {P{"trackId", "integer", true, ""}, P{"busTrackId", "integer", true, ""}}),
+        // ---- Fase 2B.5: Routing Graph / Routing Grid ----
+        S("routing.describe", "Describe el RoutingGraph autoritativo del proyecto (nodos, conexiones, puertos, capacidades), con paginacion.", "read", false, false,
+          {P{"includeMetadata", "boolean", false, "defecto true"}, P{"nodeId", "string", false, "filtrar por nodo"},
+           P{"nodeOffset", "integer", false, ">=0 def 0"}, P{"nodeLimit", "integer", false, "1..500 def 256"},
+           P{"connectionOffset", "integer", false, ">=0 def 0"}, P{"connectionLimit", "integer", false, "1..1000 def 512"}}),
+        S("routing.validate", "Valida el RoutingGraph del proyecto y devuelve errores estructurados.", "read", false, false, {}),
+        S("routing.list_nodes", "Lista paginada de nodos del RoutingGraph.", "read", false, false,
+          {P{"offset", "integer", false, ">=0 def 0"}, P{"limit", "integer", false, "1..500 def 256"}, P{"kind", "string", false, "track|bus|return|master"}}),
+        S("routing.list_connections", "Lista paginada de conexiones del RoutingGraph.", "read", false, false,
+          {P{"offset", "integer", false, ">=0 def 0"}, P{"limit", "integer", false, "1..1000 def 512"},
+           P{"sourceNodeId", "string", false, ""}, P{"targetNodeId", "string", false, ""}, P{"kind", "string", false, "direct|send|sidechain"}}),
+        S("routing.connect", "Crea una conexion direct/send/sidechain validando referencias, canales, sidechain y ciclos.", "edit", false, true,
+          {P{"sourceNodeId", "string", true, ""}, P{"targetNodeId", "string", true, ""}, P{"connectionId", "string", false, "id estable opcional"},
+           P{"kind", "string", false, "direct|send|sidechain def direct"}, P{"gainDb", "number", false, "-60..12 def 0"},
+           P{"enabled", "boolean", false, "def true"}, P{"sendMode", "string", false, "post_fader|pre_fader def post_fader"},
+           P{"targetEffectId", "integer", false, "sidechain: efecto compresor destino"}, P{"replaceDirect", "boolean", false, "reemplazar salida direct existente"}}),
+        S("routing.disconnect", "Elimina una conexion del routing y limpia proyecciones legacy.", "edit", false, true,
+          {P{"connectionId", "string", true, ""}}),
+        S("routing.update_connection", "Modifica ganancia/estado/modo de una conexion existente (valida topologia resultante).", "edit", false, true,
+          {P{"connectionId", "string", true, ""}, P{"gainDb", "number", false, "-60..12"}, P{"enabled", "boolean", false, ""},
+           P{"sendMode", "string", false, "post_fader|pre_fader"}}),
+        S("routing.set_send_gain", "Ajusta la ganancia (dB) de una conexion send.", "edit", false, true,
+          {P{"connectionId", "string", true, ""}, P{"gainDb", "number", true, "-60..12"}}),
+        S("routing.set_send_mode", "Cambia una conexion send entre pre_fader y post_fader.", "edit", false, true,
+          {P{"connectionId", "string", true, ""}, P{"sendMode", "string", true, "post_fader|pre_fader"}}),
+        S("routing.set_connection_enabled", "Activa o desactiva una conexion (recompila topologia).", "edit", false, true,
+          {P{"connectionId", "string", true, ""}, P{"enabled", "boolean", true, ""}}),
+        S("routing.create_bus", "Crea una pista Bus con nodo de routing y salida direct al master.", "edit", false, true,
+          {P{"name", "string", false, ""}, P{"gainDb", "number", false, "-60..24"}, P{"pan", "number", false, "-1..1"}}),
+        S("routing.create_return", "Crea una pista Bus especializada Return con nodo de routing y salida al master.", "edit", false, true,
+          {P{"name", "string", false, ""}, P{"gainDb", "number", false, "-60..24"}, P{"pan", "number", false, "-1..1"}}),
+        S("routing.update_node_metadata", "Actualiza metadatos visuales de un nodo (posicion/color/grupo) sin recompilar DSP.", "edit", false, true,
+          {P{"nodeId", "string", true, ""}, P{"x", "number", false, ""}, P{"y", "number", false, ""},
+           P{"color", "string", false, ""}, P{"group", "string", false, ""}, P{"collapsed", "boolean", false, ""}}),
+        S("routing.inspect", "Inspecciona el plan compilado (orden, PDC, memoria, fingerprint) y el estado del motor en vivo.", "read", false, false, {}),
+        S("routing.get_latency", "Latencia por nodo/arista, PDC y latencia de salida del RoutingGraph.", "read", false, false,
+          {P{"sampleRate", "integer", false, "8000..384000 def project.sampleRate"}}),
+        S("routing.get_levels", "Niveles reales de senal por nodo desde telemetria del motor en vivo (o available=false honesto).", "read", false, false, {}),
         S("marker.create", "Crea un marcador musical.", "edit", false, true,
           {P{"name", "string", true, ""}, P{"tick", "integer", true, ">=0"}}),
         S("marker.list", "Lista marcadores.", "read", false, false, {}),
@@ -873,6 +914,8 @@ Dispatcher::Dispatcher() : specs_(buildSpecs()) {
     // Fase 2B.1 security: the working directory is NOT an implicit universal
     // exception. Callers must grant directories explicitly via allowDir() or a
     // session PathGrants policy.
+    // Fase 2B.5: todo proyecto vivo tiene RoutingGraph normalizado (master).
+    normalizeRoutingGraph(project_);
 }
 
 Dispatcher::~Dispatcher() {
@@ -1032,7 +1075,22 @@ void Dispatcher::saveLibraryDb() {
     writeTextAtomic(libraryDbPath(), json::stringify(libraryDb_, true), err);
 }
 
-json::Value Dispatcher::snapshot() const { return projectToJson(project_); }
+json::Value Dispatcher::snapshot() const {
+    // Snapshot interno de undo/rollback: documento v8 limpio (routing
+    // canonico, sin proyecciones legacy duplicadas).
+    Project copy = project_;
+    if (copy.routing.nodes.empty()) {
+        if (!copy.tracks.empty()) buildRoutingGraphFromLegacy(copy);
+        else normalizeRoutingGraph(copy);
+    } else {
+        normalizeRoutingGraph(copy);
+    }
+    auto doc = projectDocumentToJsonVersion(copy, kFormatVersion, nullptr);
+    if (doc) {
+        if (const Value* pj = doc->find("project")) return *pj;
+    }
+    return projectToJson(copy);
+}
 
 bool Dispatcher::restore(const json::Value& snap) {
     Value doc = Value::object();
@@ -1084,6 +1142,37 @@ bool Dispatcher::pathAllowed(const std::string& path, std::string& canonicalOut)
     if (!pathAllowedByDirs(path, allowedDirs_, canonicalOut, err)) return false;
     return true;
 }
+
+namespace {
+std::optional<Error> routingInvariantError(const Project& p) {
+    RoutingValidationResult vr = validateRoutingGraph(p);
+    if (vr.valid) return std::nullopt;
+    const RoutingValidationIssue& issue = vr.errors.front();
+    Error e = validationError(issue.code, issue.message, issue.field);
+    Value det = issue.details.isObject() ? issue.details : Value::object();
+    if (!det.isObject()) det = Value::object();
+    if (!issue.nodeId.empty()) det.set("nodeId", Value::str(issue.nodeId));
+    if (!issue.connectionId.empty()) det.set("edgeId", Value::str(issue.connectionId));
+    det.set("projectChanged", Value::boolean(false));
+    e.details = std::move(det);
+    return e;
+}
+
+bool isVisualOnlyMutation(const std::string& command, const json::Value& params) {
+    if (command == "routing.update_node_metadata") return true;
+    if (command == "system.batch") {
+        const Value* cmds = params.find("commands");
+        if (!cmds || !cmds->isArray() || cmds->asArray().empty()) return false;
+        for (const auto& it : cmds->asArray()) {
+            if (!it.isObject()) return false;
+            const Value* c = it.find("command");
+            if (!c || !c->isString() || c->asString() != "routing.update_node_metadata") return false;
+        }
+        return true;
+    }
+    return false;
+}
+} // namespace
 
 std::optional<std::string> Dispatcher::afterMutation() {
     if (transport.publish) {
@@ -1184,8 +1273,15 @@ ExecResult Dispatcher::executeNested(const std::string& command, const json::Val
     }
     nestedDepth_++;
     struct DepthGuard { int& d; ~DepthGuard() { --d; } } guard{nestedDepth_};
-    Outcome out = handle(command, params, ctx);
+    Outcome out = dispatchCommand(command, params, ctx);
     if (!out.ok) { res.error = out.error; res.failedIndex = out.failedIndex; return res; }
+    // Fase 2B.5: mantener proyecciones legacy (sends/sidechain) coherentes
+    // tambien dentro de un system.batch antes del siguiente subcomando.
+    syncLegacyProjectionsFromRouting(project_);
+    if (auto inv = routingInvariantError(project_)) {
+        res.error = std::move(*inv);
+        return res;
+    }
     res.ok = true;
     res.result = std::move(out.result);
     return res;
@@ -1291,11 +1387,17 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
         extensions_ = preExtensions;
     };
 
-    Outcome out = handle(command, params, ctx);
+    Outcome out = command == "system.batch" ? handleBatch(params, ctx) : dispatchCommand(command, params, ctx);
     if (!out.ok) {
         rollback();
         res.error = out.error;
         res.failedIndex = out.failedIndex;
+        return res;
+    }
+    syncLegacyProjectionsFromRouting(project_);
+    if (auto inv = routingInvariantError(project_)) {
+        rollback();
+        res.error = std::move(*inv);
         return res;
     }
 
@@ -1306,13 +1408,16 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
         if (out.result.isObject()) out.result.set("simulated", Value::boolean(true));
     } else if (effectiveMutating) {
         stateVersion_ = preVersion + 1;
-        if (auto pubErr = afterMutation()) {
+        const bool visualOnly = isVisualOnlyMutation(command, params);
+        if (!visualOnly) {
+            if (auto pubErr = afterMutation()) {
             // The project and engine must not silently diverge: rollback the
             // logical transaction and report the publish error. External side
             // effects already performed by handlers are documented as non-rollbackable.
-            rollback();
-            res.error = validationError("PUBLISH_FAILED", "no se pudo publicar el proyecto al motor: " + *pubErr);
-            return res;
+                rollback();
+                res.error = validationError("PUBLISH_FAILED", "no se pudo publicar el proyecto al motor: " + *pubErr);
+                return res;
+            }
         }
         if (!specialHistory) {
             undoStack_.push_back(json::stringify(preSnap));
@@ -1338,14 +1443,1498 @@ ExecResult Dispatcher::executeBatch(const std::vector<BatchItem>& items, const C
     return execute("system.batch", params, ctx);
 }
 
-Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Value& params, const CallContext& ctx) {
+Dispatcher::Outcome Dispatcher::handleLibrary(const std::string& name, const json::Value& params, const CallContext& ctx) {
+    // Extraido de handle(): el bloque library.* (indice, previews, colecciones)
+    // tiene muchos locales/lambdas; aislarlo reduce la pila en Debug.
+    Project& p = project_;
+    Error err;
+    const CommandSpec* spec = findSpec(name);
+    if (!spec) return errOut("UNSUPPORTED", "comando no disponible: " + name);
+    auto needTrack = [&](int64_t tid, Track*& out) -> std::optional<Outcome> {
+        out = p.findTrack(tid);
+        if (!out) return errOut("NOT_FOUND", "pista no encontrada", "trackId");
+        return std::nullopt;
+    };
+    (void)err;
+        loadLibraryDb();
+        auto& libsArr = libraryDb_.findMut("libraries")->asArrayMut();
+        auto& entriesArr = libraryDb_.findMut("entries")->asArrayMut();
+        auto& colsArr = libraryDb_.findMut("collections")->asArrayMut();
+        auto nowSecs = []() {
+            return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                            std::chrono::system_clock::now().time_since_epoch())
+                                            .count());
+        };
+        auto findLibIdx = [&](const std::string& id) -> int {
+            for (size_t i = 0; i < libsArr.size(); ++i)
+                if (libsArr[i].find("id") && libsArr[i].find("id")->asString() == id) return static_cast<int>(i);
+            return -1;
+        };
+        auto findEntryIdx = [&](const std::string& path) -> int {
+            // Normaliza separadores/forma canonica: el cliente puede enviar '/' o '\'.
+            std::string target = canonicalString(fs::path(path));
+            for (size_t i = 0; i < entriesArr.size(); ++i) {
+                if (!entriesArr[i].find("path")) continue;
+                if (canonicalString(fs::path(entriesArr[i].find("path")->asString())) == target)
+                    return static_cast<int>(i);
+            }
+            return -1;
+        };
+        auto contentHashOf = [](const fs::path& fp, uint64_t size) {
+            std::ifstream in(fp, std::ios::binary);
+            if (!in) return std::string();
+            uint64_t h = 1469598103934665603ull;
+            std::vector<unsigned char> buf(65536);
+            size_t want = static_cast<size_t>(std::min<uint64_t>(size, 65536));
+            if (want > 0) {
+                in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(want));
+                std::streamsize got = in.gcount();
+                for (std::streamsize i = 0; i < got; ++i) {
+                    h ^= buf[static_cast<size_t>(i)];
+                    h *= 1099511628211ull;
+                }
+            }
+            char hb[32];
+            std::snprintf(hb, sizeof(hb), "%016llx", static_cast<unsigned long long>(h));
+            return std::string(hb);
+        };
+        struct ScanCounts { int added = 0, updated = 0, removed = 0, unchanged = 0; bool available = true; };
+        auto scanLibrary = [&](int libIdx, bool apply) -> ScanCounts {
+            ScanCounts sc;
+            Value& lib = libsArr[static_cast<size_t>(libIdx)];
+            std::string libId = lib.find("id")->asString();
+            std::string root = lib.find("path")->asString();
+            std::error_code ec;
+            std::map<std::string, Value> oldByPath;
+            std::vector<Value> fresh;
+            for (const auto& e : entriesArr)
+                if (e.find("libraryId") && e.find("libraryId")->asString() == libId)
+                    oldByPath[e.find("path")->asString()] = e;
+            if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
+                sc.available = false;
+                sc.unchanged = static_cast<int>(oldByPath.size());
+                if (apply) {
+                    lib.set("available", Value::boolean(false));
+                    if (!ctx.simulate) saveLibraryDb();
+                }
+                return sc;
+            }
+            std::set<std::string> seen;
+            for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                std::string fname = it->path().filename().string();
+                std::string low = fname;
+                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                bool audioExt = low.ends_with(".wav") || low.ends_with(".aiff") || low.ends_with(".aif") ||
+                                low.ends_with(".flac") || low.ends_with(".mp3") || low.ends_with(".ogg");
+                if (!audioExt) continue;
+                std::string pathStr = canonicalString(it->path());
+                seen.insert(pathStr);
+                uint64_t fsize = fs::file_size(it->path(), ec);
+                int64_t mtime = static_cast<int64_t>(fs::last_write_time(it->path(), ec).time_since_epoch().count());
+                auto oldIt = oldByPath.find(pathStr);
+                if (oldIt != oldByPath.end() && oldIt->second.find("size") &&
+                    oldIt->second.find("size")->asInt() == static_cast<int64_t>(fsize) &&
+                    oldIt->second.find("mtimeTicks") && oldIt->second.find("mtimeTicks")->asInt() == mtime) {
+                    fresh.push_back(oldIt->second);
+                    ++sc.unchanged;
+                    continue;
+                }
+                audio::AudioFileMeta meta = audio::probeAudioFile(pathStr, true);
+                Value e = Value::object();
+                e.set("path", Value::str(pathStr));
+                e.set("libraryId", Value::str(libId));
+                e.set("name", Value::str(fname));
+                e.set("format", Value::str(meta.format.empty() ? low.substr(low.find_last_of('.') + 1) : meta.format));
+                e.set("size", Value::integer(static_cast<int64_t>(fsize)));
+                e.set("mtimeTicks", Value::integer(mtime));
+                e.set("readable", Value::boolean(meta.decodedOk));
+                if (!meta.error.empty()) e.set("error", Value::str(meta.error));
+                e.set("sampleRate", Value::integer(meta.sampleRate));
+                e.set("channels", Value::integer(meta.channels));
+                e.set("frames", Value::integer(meta.frames));
+                e.set("durationSeconds", Value::number(meta.durationSeconds));
+                e.set("bitDepth", Value::integer(meta.bitDepth));
+                e.set("contentHash", Value::str(contentHashOf(it->path(), fsize)));
+                e.set("addedAt", Value::integer(nowSecs()));
+                // BPM/tonalidad estimados solo con audio decodificado.
+                double bpm = 0.0;
+                std::string keyName;
+                double keyConf = 0.0;
+                if (meta.decodedOk) {
+                    bpm = audio::estimateBpm(meta.decoded);
+                    keyName = audio::estimateKey(meta.decoded, &keyConf);
+                }
+                e.set("bpm", Value::number(bpm));
+                e.set("bpmEstimated", Value::boolean(bpm > 0));
+                e.set("key", Value::str(keyName));
+                e.set("keyEstimated", Value::boolean(!keyName.empty()));
+                e.set("keyConfidence", Value::number(keyConf));
+                if (!meta.peaks.empty()) {
+                    Value pk = Value::array();
+                    for (float pv : meta.peaks) pk.push(Value::number(static_cast<double>(pv)));
+                    e.set("peaks", std::move(pk));
+                }
+                // Conservar etiquetas/favorito/manual si el archivo ya existia.
+                Value tags = Value::array();
+                bool fav = false;
+                if (oldIt != oldByPath.end()) {
+                    if (oldIt->second.find("tags") && oldIt->second.find("tags")->isArray()) tags = *oldIt->second.find("tags");
+                    if (oldIt->second.find("favorite") && oldIt->second.find("favorite")->asBool()) fav = true;
+                    if (oldIt->second.find("bpm") && oldIt->second.find("bpmEstimated") &&
+                        !oldIt->second.find("bpmEstimated")->asBool()) {
+                        e.set("bpm", *oldIt->second.find("bpm"));
+                        e.set("bpmEstimated", Value::boolean(false));
+                    }
+                    if (oldIt->second.find("key") && oldIt->second.find("keyEstimated") &&
+                        !oldIt->second.find("keyEstimated")->asBool()) {
+                        e.set("key", *oldIt->second.find("key"));
+                        e.set("keyEstimated", Value::boolean(false));
+                    }
+                    if (oldIt->second.find("addedAt")) e.set("addedAt", *oldIt->second.find("addedAt"));
+                    ++sc.updated;
+                } else {
+                    ++sc.added;
+                }
+                e.set("tags", std::move(tags));
+                e.set("favorite", Value::boolean(fav));
+                fresh.push_back(std::move(e));
+            }
+            for (const auto& kv : oldByPath)
+                if (!seen.count(kv.first)) ++sc.removed;
+            if (apply) {
+                std::vector<Value> kept;
+                for (const auto& e : entriesArr)
+                    if (!(e.find("libraryId") && e.find("libraryId")->asString() == libId)) kept.push_back(e);
+                for (auto& e : fresh) kept.push_back(e);
+                entriesArr = kept;
+                lib.set("available", Value::boolean(true));
+                lib.set("lastScanAt", Value::integer(nowSecs()));
+                // Podar colecciones: quitar rutas que ya no estan en la BD.
+                std::set<std::string> alive;
+                for (const auto& e : entriesArr) alive.insert(e.find("path")->asString());
+                for (auto& col : colsArr) {
+                    if (!col.find("items") || !col.find("items")->isArray()) continue;
+                    Value items = Value::array();
+                    for (const auto& ip : col.find("items")->asArray())
+                        if (alive.count(ip.asString())) items.push(ip);
+                    col.set("items", std::move(items));
+                }
+                if (!ctx.simulate) saveLibraryDb();
+            }
+            return sc;
+        };
+        auto duplicateGroupsOf = [&]() {
+            std::map<std::string, std::vector<std::string>> byHash;
+            for (const auto& e : entriesArr) {
+                if (!e.find("contentHash") || e.find("contentHash")->asString().empty()) continue;
+                if (!e.find("size") || e.find("size")->asInt() <= 0) continue;
+                byHash[e.find("contentHash")->asString() + ":" + std::to_string(e.find("size")->asInt())]
+                    .push_back(e.find("path")->asString());
+            }
+            Value groups = Value::array();
+            for (const auto& kv : byHash) {
+                if (kv.second.size() < 2) continue;
+                Value g = Value::array();
+                for (const auto& pp : kv.second) g.push(Value::str(pp));
+                groups.push(std::move(g));
+            }
+            return groups;
+        };
+        if (name == "library.list") {
+            Value j = Value::object();
+            Value libs = Value::array();
+            for (const auto& lib : libsArr) {
+                int64_t cnt = 0;
+                for (const auto& e : entriesArr)
+                    if (e.find("libraryId") && e.find("libraryId")->asString() == lib.find("id")->asString()) ++cnt;
+                Value lj = Value::object();
+                lj.set("id", *lib.find("id"));
+                lj.set("name", *lib.find("name"));
+                lj.set("path", *lib.find("path"));
+                lj.set("available", Value::boolean(lib.find("available") ? lib.find("available")->asBool() : false));
+                lj.set("lastScanAt", Value::integer(lib.find("lastScanAt") ? lib.find("lastScanAt")->asInt() : 0));
+                lj.set("entryCount", Value::integer(cnt));
+                libs.push(std::move(lj));
+            }
+            j.set("libraries", std::move(libs));
+            Value cols = Value::array();
+            for (const auto& col : colsArr) {
+                Value cj = Value::object();
+                cj.set("id", *col.find("id"));
+                cj.set("name", *col.find("name"));
+                cj.set("count", Value::integer(col.find("items") ? static_cast<int64_t>(col.find("items")->asArray().size()) : 0));
+                cols.push(std::move(cj));
+            }
+            j.set("collections", std::move(cols));
+            return okOut(std::move(j));
+        }
+        if (name == "library.add") {
+            std::string path, libName;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            optStr(params, "name", libName);
+            std::string canon;
+            if (!pathAllowed(path, canon))
+                return errOut("PERMISSION_DENIED", "path fuera de los directorios permitidos: " + path, "path");
+            std::error_code ec;
+            if (!fs::is_directory(canon, ec))
+                return errOut("IO_ERROR", "la ruta no es una carpeta existente: " + canon, "path");
+            if (libName.empty()) libName = fs::path(canon).filename().string();
+            int64_t nid = libraryDb_.find("nextId") ? libraryDb_.find("nextId")->asInt() : 1000;
+            std::string id = "lib-" + std::to_string(nid);
+            libraryDb_.set("nextId", Value::integer(nid + 1));
+            Value lib = Value::object();
+            lib.set("id", Value::str(id));
+            lib.set("name", Value::str(libName));
+            lib.set("path", Value::str(canon));
+            lib.set("available", Value::boolean(true));
+            lib.set("lastScanAt", Value::integer(0));
+            libsArr.push_back(lib);
+            int libIdx = static_cast<int>(libsArr.size()) - 1;
+            ScanCounts sc = scanLibrary(libIdx, !ctx.simulate);
+            Value j = Value::object();
+            j.set("id", Value::str(id));
+            j.set("name", Value::str(libName));
+            j.set("path", Value::str(canon));
+            j.set("available", Value::boolean(sc.available));
+            j.set("added", Value::integer(sc.added));
+            j.set("updated", Value::integer(sc.updated));
+            j.set("removed", Value::integer(sc.removed));
+            j.set("unchanged", Value::integer(sc.unchanged));
+            return okOut(std::move(j));
+        }
+        if (name == "library.remove") {
+            std::string id;
+            if (auto e = reqStr(params, "libraryId", id)) return errOut(*e);
+            int li = findLibIdx(id);
+            if (li < 0) return errOut("NOT_FOUND", "biblioteca no encontrada: " + id, "libraryId");
+            std::set<std::string> removedPaths;
+            for (const auto& e : entriesArr)
+                if (e.find("libraryId") && e.find("libraryId")->asString() == id) removedPaths.insert(e.find("path")->asString());
+            libsArr.erase(libsArr.begin() + li);
+            entriesArr.erase(std::remove_if(entriesArr.begin(), entriesArr.end(),
+                                            [&](const Value& e) {
+                                                return e.find("libraryId") && e.find("libraryId")->asString() == id;
+                                            }),
+                             entriesArr.end());
+            for (auto& col : colsArr) {
+                if (!col.find("items") || !col.find("items")->isArray()) continue;
+                Value items = Value::array();
+                for (const auto& ip : col.find("items")->asArray())
+                    if (!removedPaths.count(ip.asString())) items.push(ip);
+                col.set("items", std::move(items));
+            }
+            if (!ctx.simulate) saveLibraryDb();
+            Value j = Value::object();
+            j.set("removedLibraryId", Value::str(id));
+            j.set("removedEntries", Value::integer(static_cast<int64_t>(removedPaths.size())));
+            return okOut(std::move(j));
+        }
+        if (name == "library.scan") {
+            std::string onlyId;
+            optStr(params, "libraryId", onlyId);
+            if (!ctx.simulate) loadLibraryDb();
+            Value results = Value::array();
+            auto runOne = [&](int li) {
+                ScanCounts sc = scanLibrary(li, !ctx.simulate);
+                Value rj = Value::object();
+                rj.set("libraryId", *libsArr[static_cast<size_t>(li)].find("id"));
+                rj.set("available", Value::boolean(sc.available));
+                rj.set("added", Value::integer(sc.added));
+                rj.set("updated", Value::integer(sc.updated));
+                rj.set("removed", Value::integer(sc.removed));
+                rj.set("unchanged", Value::integer(sc.unchanged));
+                return rj;
+            };
+            if (!onlyId.empty()) {
+                int li = findLibIdx(onlyId);
+                if (li < 0) return errOut("NOT_FOUND", "biblioteca no encontrada: " + onlyId, "libraryId");
+                results.push(runOne(li));
+            } else {
+                for (size_t i = 0; i < libsArr.size(); ++i) results.push(runOne(static_cast<int>(i)));
+            }
+            Value j = Value::object();
+            j.set("libraries", std::move(results));
+            j.set("duplicateGroups", duplicateGroupsOf());
+            return okOut(std::move(j));
+        }
+        if (name == "library.index") {
+            const Value* arr = params.find("directories");
+            if (!arr || !arr->isArray()) return errOut("VALIDATION_MISSING_FIELD", "directories (array) requerido", "directories");
+            Value entries = Value::array();
+            int64_t count = 0;
+            for (const auto& dv : arr->asArray()) {
+                if (!dv.isString()) return errOut("VALIDATION_INVALID_TYPE", "directories debe contener textos", "directories");
+                std::string canon;
+                if (!pathAllowed(dv.asString(), canon))
+                    return errOut("PERMISSION_DENIED", "directorio fuera de los permitidos: " + dv.asString(), "directories");
+                std::error_code ec;
+                if (!fs::exists(canon)) continue;
+                for (auto it = fs::recursive_directory_iterator(canon, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                    if (count >= 5000) break;
+                    if (!it->is_regular_file(ec)) continue;
+                    std::string fname = it->path().filename().string();
+                    std::string low = fname;
+                    for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    bool audioExt = low.ends_with(".wav") || low.ends_with(".aiff") || low.ends_with(".aif") ||
+                                    low.ends_with(".flac") || low.ends_with(".mp3") || low.ends_with(".ogg");
+                    if (!audioExt) continue;
+                    audio::AudioFileMeta meta = audio::probeAudioFile(it->path().string(), false);
+                    Value entry = Value::object();
+                    entry.set("path", Value::str(it->path().string()));
+                    entry.set("name", Value::str(fname));
+                    entry.set("format", Value::str(meta.format));
+                    entry.set("readable", Value::boolean(meta.decodedOk));
+                    if (!meta.error.empty()) entry.set("error", Value::str(meta.error));
+                    entry.set("sampleRate", Value::integer(meta.sampleRate));
+                    entry.set("channels", Value::integer(meta.channels));
+                    entry.set("frames", Value::integer(meta.frames));
+                    entry.set("durationSeconds", Value::number(meta.durationSeconds));
+                    entry.set("bitDepth", Value::integer(meta.bitDepth));
+                    entries.push(std::move(entry));
+                    ++count;
+                }
+                if (count >= 5000) break;
+            }
+            Value out = Value::object();
+            out.set("entries", entries);
+            out.set("count", Value::integer(count));
+            if (!ctx.simulate) setLibraryIndex(out.find("entries")->asArray().empty() ? Value::array() : *out.find("entries"));
+            return okOut(std::move(out));
+        }
+        if (name == "library.search") {
+            std::string query, onlyLib, tag, colId, fmt, sortBy = "name";
+            optStr(params, "query", query);
+            optStr(params, "libraryId", onlyLib);
+            optStr(params, "tag", tag);
+            optStr(params, "collectionId", colId);
+            optStr(params, "format", fmt);
+            optStr(params, "sortBy", sortBy);
+            bool favOnly = false;
+            if (params.has("favorite")) favOnly = params.find("favorite")->asBool();
+            double minDur = -1, maxDur = -1;
+            optNum(params, "minDurationSeconds", minDur);
+            optNum(params, "maxDurationSeconds", maxDur);
+            if (sortBy != "name" && sortBy != "duration" && sortBy != "added")
+                return errOut("VALIDATION_OUT_OF_RANGE", "sortBy debe ser name|duration|added", "sortBy");
+            int64_t limit = 500;
+            if (auto e = optInt(params, "limit", limit)) return errOut(*e);
+            if (limit < 1 || limit > 5000) return errOut("VALIDATION_OUT_OF_RANGE", "limit fuera de 1..5000", "limit");
+            std::string q = query;
+            for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            std::set<std::string> colPaths;
+            if (!colId.empty()) {
+                bool foundCol = false;
+                for (const auto& col : colsArr) {
+                    if (col.find("id") && col.find("id")->asString() == colId) {
+                        foundCol = true;
+                        if (col.find("items"))
+                            for (const auto& ip : col.find("items")->asArray()) colPaths.insert(ip.asString());
+                    }
+                }
+                if (!foundCol) return errOut("NOT_FOUND", "coleccion no encontrada: " + colId, "collectionId");
+            }
+            auto entryMatches = [&](const Value& e) {
+                std::string nm = e.find("name") ? e.find("name")->asString() : "";
+                std::string low = nm;
+                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (!q.empty() && low.find(q) == std::string::npos) return false;
+                if (!onlyLib.empty() && !(e.find("libraryId") && e.find("libraryId")->asString() == onlyLib)) return false;
+                if (!fmt.empty() && !(e.find("format") && e.find("format")->asString() == fmt)) return false;
+                if (favOnly && !(e.find("favorite") && e.find("favorite")->asBool())) return false;
+                double dur = e.find("durationSeconds") ? e.find("durationSeconds")->asDouble() : 0.0;
+                if (minDur >= 0 && dur < minDur) return false;
+                if (maxDur >= 0 && dur > maxDur) return false;
+                if (!tag.empty()) {
+                    bool has = false;
+                    if (e.find("tags") && e.find("tags")->isArray())
+                        for (const auto& tv : e.find("tags")->asArray())
+                            if (tv.asString() == tag) has = true;
+                    if (!has) return false;
+                }
+                if (!colId.empty() && !colPaths.count(e.find("path")->asString())) return false;
+                return true;
+            };
+            auto publicEntry = [](const Value& e) {
+                Value j = e;
+                // Sin picos en la busqueda (ligero); get_metadata los incluye.
+                auto& obj = j.asObjectMut();
+                obj.erase(std::remove_if(obj.begin(), obj.end(),
+                                         [](const std::pair<std::string, Value>& kv) { return kv.first == "peaks"; }),
+                          obj.end());
+                return j;
+            };
+            if (!entriesArr.empty()) {
+                std::vector<Value> hits;
+                for (const auto& e : entriesArr)
+                    if (entryMatches(e)) hits.push_back(publicEntry(e));
+                std::sort(hits.begin(), hits.end(), [&](const Value& a, const Value& b) {
+                    if (sortBy == "duration") {
+                        double da = a.find("durationSeconds") ? a.find("durationSeconds")->asDouble() : 0;
+                        double db = b.find("durationSeconds") ? b.find("durationSeconds")->asDouble() : 0;
+                        return da < db;
+                    }
+                    if (sortBy == "added") {
+                        int64_t aa = a.find("addedAt") ? a.find("addedAt")->asInt() : 0;
+                        int64_t bb = b.find("addedAt") ? b.find("addedAt")->asInt() : 0;
+                        return aa < bb;
+                    }
+                    std::string na = a.find("name") ? a.find("name")->asString() : "";
+                    std::string nb = b.find("name") ? b.find("name")->asString() : "";
+                    return na < nb;
+                });
+                if (static_cast<int64_t>(hits.size()) > limit) hits.resize(static_cast<size_t>(limit));
+                Value arr = Value::array();
+                for (auto& h : hits) arr.push(std::move(h));
+                return okOut(arr);
+            }
+            if (!hasLibraryIndex()) return errOut("INVALID_OPERATION", "aún no hay índice: ejecuta library.index primero");
+            Value hits = Value::array();
+            for (const auto& e : lastLibrary_.asArray()) {
+                std::string nm = e.find("name")->asString();
+                std::string low = nm;
+                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (q.empty() || low.find(q) != std::string::npos) hits.push(e);
+            }
+            return okOut(hits);
+        }
+        if (name == "library.get_metadata") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            return okOut(entriesArr[static_cast<size_t>(ei)]);
+        }
+        if (name == "library.set_tags") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            const Value* tags = params.find("tags");
+            if (!tags || !tags->isArray()) return errOut("VALIDATION_INVALID_TYPE", "tags debe ser array", "tags");
+            Value out = Value::array();
+            std::set<std::string> seen;
+            for (const auto& tv : tags->asArray()) {
+                if (!tv.isString()) return errOut("VALIDATION_INVALID_TYPE", "tags debe contener textos", "tags");
+                std::string t = tv.asString();
+                if (t.size() > 64) return errOut("VALIDATION_OUT_OF_RANGE", "etiqueta demasiado larga", "tags");
+                if (!t.empty() && seen.insert(t).second) out.push(Value::str(t));
+            }
+            if (out.asArray().size() > 32) return errOut("VALIDATION_OUT_OF_RANGE", "maximo 32 etiquetas", "tags");
+            entriesArr[static_cast<size_t>(ei)].set("tags", out);
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(Value::object());
+        }
+        if (name == "library.set_favorite") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            bool fav = false;
+            if (auto e = optBool(params, "favorite", fav)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            entriesArr[static_cast<size_t>(ei)].set("favorite", Value::boolean(fav));
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(Value::object());
+        }
+        if (name == "library.set_metadata") {
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            Value& e = entriesArr[static_cast<size_t>(ei)];
+            if (params.has("bpm")) {
+                double bpm = 0;
+                if (auto err = optNum(params, "bpm", bpm)) return errOut(*err);
+                if (!(bpm >= 20.0 && bpm <= 300.0)) return errOut("VALIDATION_OUT_OF_RANGE", "bpm fuera de 20..300", "bpm");
+                e.set("bpm", Value::number(bpm));
+                e.set("bpmEstimated", Value::boolean(false));
+            }
+            if (params.has("key")) {
+                std::string k;
+                if (auto err2 = optStr(params, "key", k)) return errOut(*err2);
+                if (k.size() > 24) return errOut("VALIDATION_OUT_OF_RANGE", "key demasiado larga", "key");
+                e.set("key", Value::str(k));
+                e.set("keyEstimated", Value::boolean(false));
+            }
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(e);
+        }
+        if (name == "library.preview" || name == "library.stop_preview") {
+            if (name == "library.stop_preview") {
+                if (!ctx.simulate && transport.previewStop) transport.previewStop();
+                if (!ctx.simulate) lastPreviewPath_.clear();
+                return okOut(Value::object());
+            }
+            std::string path;
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            if (!entriesArr[static_cast<size_t>(ei)].find("readable") ||
+                !entriesArr[static_cast<size_t>(ei)].find("readable")->asBool())
+                return errOut("CONFLICT", "formato sin decodificacion en este motor (solo metadatos)", "path");
+            Value prm = Value::object();
+            prm.set("path", *entriesArr[static_cast<size_t>(ei)].find("path"));
+            ExecResult inner = executeNested("audio.preview", prm, ctx);
+            if (!inner.ok) return errOut(inner.error);
+            return okOut(inner.result);
+        }
+        if (name == "library.get_collections") {
+            Value arr = Value::array();
+            for (const auto& col : colsArr) {
+                Value cj = Value::object();
+                cj.set("id", *col.find("id"));
+                cj.set("name", *col.find("name"));
+                Value items = Value::array();
+                if (col.find("items"))
+                    for (const auto& ip : col.find("items")->asArray()) items.push(ip);
+                cj.set("items", std::move(items));
+                arr.push(std::move(cj));
+            }
+            return okOut(arr);
+        }
+        if (name == "library.create_collection") {
+            std::string cname;
+            if (auto e = reqStr(params, "name", cname)) return errOut(*e);
+            if (cname.empty() || cname.size() > 128) return errOut("VALIDATION_OUT_OF_RANGE", "nombre de coleccion invalido", "name");
+            int64_t nid = libraryDb_.find("nextId") ? libraryDb_.find("nextId")->asInt() : 1000;
+            std::string id = "col-" + std::to_string(nid);
+            libraryDb_.set("nextId", Value::integer(nid + 1));
+            Value col = Value::object();
+            col.set("id", Value::str(id));
+            col.set("name", Value::str(cname));
+            col.set("items", Value::array());
+            colsArr.push_back(col);
+            if (!ctx.simulate) saveLibraryDb();
+            Value j = Value::object();
+            j.set("id", Value::str(id));
+            j.set("name", Value::str(cname));
+            return okOut(std::move(j));
+        }
+        if (name == "library.add_to_collection" || name == "library.remove_from_collection") {
+            std::string colId, path;
+            if (auto e = reqStr(params, "collectionId", colId)) return errOut(*e);
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            int ci = -1;
+            for (size_t i = 0; i < colsArr.size(); ++i)
+                if (colsArr[i].find("id") && colsArr[i].find("id")->asString() == colId) ci = static_cast<int>(i);
+            if (ci < 0) return errOut("NOT_FOUND", "coleccion no encontrada: " + colId, "collectionId");
+            Value& col = colsArr[static_cast<size_t>(ci)];
+            if (name == "library.add_to_collection") {
+                int ei = findEntryIdx(path);
+                if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+                std::string storedPath = entriesArr[static_cast<size_t>(ei)].find("path")->asString();
+                auto& items = col.findMut("items")->asArrayMut();
+                bool exists = false;
+                for (const auto& ip : items)
+                    if (canonicalString(fs::path(ip.asString())) == canonicalString(fs::path(storedPath))) exists = true;
+                if (!exists) items.push_back(Value::str(storedPath));
+            } else {
+                auto& items = col.findMut("items")->asArrayMut();
+                std::string target = canonicalString(fs::path(path));
+                items.erase(std::remove_if(items.begin(), items.end(),
+                                           [&](const Value& v) {
+                                               return canonicalString(fs::path(v.asString())) == target;
+                                           }),
+                            items.end());
+            }
+            if (!ctx.simulate) saveLibraryDb();
+            return okOut(Value::object());
+        }
+        if (name == "library.load_sample") {
+            std::string path, target = "playlist";
+            if (auto e = reqStr(params, "path", path)) return errOut(*e);
+            optStr(params, "target", target);
+            int ei = findEntryIdx(path);
+            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
+            const Value& entry = entriesArr[static_cast<size_t>(ei)];
+            std::string storedPath = entry.find("path") ? entry.find("path")->asString() : path;
+            if (!entry.find("readable") || !entry.find("readable")->asBool())
+                return errOut("CONFLICT", "formato sin decodificacion en este motor (solo metadatos)", "path");
+            int64_t startTick = -1;
+            optInt(params, "startTick", startTick);
+            Value j = Value::object();
+            if (target == "sampler") {
+                int64_t tid = 0;
+                if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+                Track* t = nullptr;
+                if (auto o = needTrack(tid, t)) return *o;
+                if (t->kind != TrackKind::Midi) return errOut("CONFLICT", "el sampler requiere una pista MIDI", "trackId");
+                const audio::NativeInstrumentDef* def = audio::findNativeInstrument("dawai.sampler");
+                InstrumentRef ref;
+                ref.kind = "dawai.sampler:" + storedPath;
+                if (def && !def->presets.empty()) {
+                    ref.preset = def->presets[0].name;
+                    ref.params = def->presets[0].values;
+                }
+                t->instrument = ref;
+                j.set("trackId", Value::integer(tid));
+                j.set("target", Value::str("sampler"));
+                j.set("instrumentId", Value::str("dawai.sampler"));
+                return okOut(std::move(j));
+            }
+            if (target != "playlist")
+                return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser playlist|sampler (drums: voces sintetizadas, sin muestras)", "target");
+            Track* t = nullptr;
+            bool createdTrack = false;
+            if (params.has("trackId")) {
+                int64_t tid = 0;
+                if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
+                if (auto o = needTrack(tid, t)) return *o;
+                if (t->kind != TrackKind::Audio) return errOut("CONFLICT", "el destino debe ser una pista de audio", "trackId");
+            } else {
+                for (auto& cand : p.tracks)
+                    if (cand.kind == TrackKind::Audio) { t = &cand; break; }
+                if (!t) {
+                    Track nt;
+                    nt.id = p.allocId();
+                    nt.kind = TrackKind::Audio;
+                    nt.name = fs::path(path).stem().string();
+                    p.tracks.push_back(std::move(nt));
+                    t = &p.tracks.back();
+                    createdTrack = true;
+                    {
+                        RoutingNode rn;
+                        rn.kind = RoutingNodeKind::Track;
+                        rn.trackId = t->id;
+                        rn.id = canonicalNodeId(rn.kind, t->id);
+                        p.routing.nodes.push_back(rn);
+                        RoutingConnection rc;
+                        rc.id = "direct." + std::to_string(t->id);
+                        rc.sourceNodeId = rn.id;
+                        rc.targetNodeId = kRoutingMasterNodeId;
+                        rc.kind = RoutingConnectionKind::Direct;
+                        rc.gainDb = 0.0;
+                        rc.enabled = true;
+                        p.routing.connections.push_back(std::move(rc));
+                    }
+                }
+            }
+            if (startTick < 0) {
+                startTick = 0;
+                for (const auto& ac : t->audioClips) startTick = std::max(startTick, ac.startTick + ac.lengthTicks);
+            }
+            double dur = entry.find("durationSeconds") ? entry.find("durationSeconds")->asDouble() : 0.0;
+            int64_t lenTicks = std::max<int64_t>(1, p.secondsToTicks(dur));
+            AudioClip ac;
+            ac.id = p.allocId();
+            ac.name = fs::path(storedPath).filename().string();
+            ac.startTick = startTick;
+            ac.lengthTicks = lenTicks;
+            ac.sourcePath = storedPath;
+            t->audioClips.push_back(std::move(ac));
+            j.set("trackId", Value::integer(t->id));
+            j.set("clipId", Value::integer(t->audioClips.back().id));
+            j.set("createdTrack", Value::boolean(createdTrack));
+            j.set("startTick", Value::integer(startTick));
+            j.set("lengthTicks", Value::integer(lenTicks));
+            j.set("target", Value::str("playlist"));
+            return okOut(std::move(j));
+        }
+        return errOut("UNSUPPORTED", "comando de biblioteca no soportado: " + name);
+
+    return errOut("UNSUPPORTED", "comando library no disponible: " + name);
+}
+
+Dispatcher::Outcome Dispatcher::handleExtensions(const std::string& name, const json::Value& params, const CallContext& ctx) {
+    Project& p = project_;
+    Error err;
+    (void)p; (void)err;
+    // ---- Fase 4 B3/B5: extensiones (registro + ejecucion aislada)
+    auto extJson = [](const Dispatcher::ExtensionInfo& e) {
+        Value j = Value::object();
+        j.set("id", Value::str(e.id));
+        j.set("name", Value::str(e.name));
+        j.set("version", Value::str(e.version));
+        j.set("apiVersion", Value::integer(e.apiVersion));
+        j.set("entry", Value::str(e.entryPath));
+        j.set("description", Value::str(e.description));
+        Value ps = Value::array();
+        for (const auto& p : e.permissions) ps.push(Value::str(p));
+        j.set("permissions", std::move(ps));
+        return j;
+    };
+    if (name == "extensions.load") {
+        std::string path;
+        if (auto e = reqStr(params, "path", path)) return errOut(*e);
+        std::string canon;
+        if (!pathAllowed(path, canon))
+            return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
+        fs::path mp(canon);
+        std::error_code ec;
+        if (fs::is_directory(mp, ec)) mp /= "extension.json";
+        CanonicalPath manifestCp = canonicalizePath(mp.string());
+        if (!manifestCp.ok) return errOut("IO_ERROR", "manifiesto invalido: " + manifestCp.error, "path");
+        std::string manifestCanon;
+        if (!pathAllowed(manifestCp.path, manifestCanon))
+            return errOut("PERMISSION_DENIED", "manifiesto fuera de los directorios permitidos", "path");
+        std::string content, rerr;
+        if (!readTextFile(manifestCanon, content, rerr)) return errOut("IO_ERROR", rerr, "path");
+        auto parsed = json::parse(content);
+        if (!parsed.value) return errOut("PARSE_ERROR", "manifiesto JSON invalido: " + parsed.error);
+        const Value& m = *parsed.value;
+        auto reqField = [&](const char* k, std::string& out) -> std::optional<Error> {
+            const Value* v = m.find(k);
+            if (!v) return validationError("VALIDATION_MISSING_FIELD", std::string("falta campo del manifiesto: ") + k, k);
+            if (!v->isString()) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba texto: ") + k, k);
+            out = v->asString();
+            return std::nullopt;
+        };
+        ExtensionInfo info;
+        if (auto e = reqField("id", info.id)) return errOut(*e);
+        if (auto e = reqField("name", info.name)) return errOut(*e);
+        if (auto e = reqField("version", info.version)) return errOut(*e);
+        std::string entry;
+        if (auto e = reqField("entry", entry)) return errOut(*e);
+        const Value* av = m.find("apiVersion");
+        if (!av || av->type() != Value::Type::Int)
+            return errOut("VALIDATION_MISSING_FIELD", "falta apiVersion entero", "apiVersion");
+        info.apiVersion = static_cast<int>(av->asInt());
+        if (info.apiVersion != 1)
+            return errOut("UNSUPPORTED", "apiVersion no soportada: " + std::to_string(info.apiVersion) + " (host=1)", "apiVersion");
+        if (const Value* d = m.find("description"); d && d->isString()) info.description = d->asString();
+        if (const Value* ps = m.find("permissions")) {
+            if (!ps->isArray()) return errOut("VALIDATION_INVALID_TYPE", "permissions debe ser array", "permissions");
+            static const char* known[] = {"read", "edit", "delete", "export", "file"};
+            for (const auto& pv : ps->asArray()) {
+                if (!pv.isString()) return errOut("VALIDATION_INVALID_TYPE", "permissions debe contener textos", "permissions");
+                bool okp = false;
+                for (const char* k : known) if (pv.asString() == k) okp = true;
+                if (!okp) return errOut("VALIDATION_OUT_OF_RANGE", "permiso desconocido: " + pv.asString(), "permissions");
+                info.permissions.push_back(pv.asString());
+            }
+        }
+        for (unsigned char ch : info.id) {
+            const bool okc = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                             (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+            if (!okc || info.id.size() > 128)
+                return errOut("VALIDATION_OUT_OF_RANGE", "id de extension invalido", "id");
+        }
+        if (info.id.empty()) return errOut("VALIDATION_OUT_OF_RANGE", "id de extension vacio", "id");
+        CanonicalPath mdir = canonicalizePath(mp.parent_path().string());
+        CanonicalPath manifestDir = canonicalizePath(fs::path(manifestCanon).parent_path().string());
+        if (!mdir.ok || !manifestDir.ok)
+            return errOut("IO_ERROR", "directorio de extension invalido", "path");
+        mdir = manifestDir;
+        std::string candidate = fs::path(entry).is_absolute() ? entry : (mdir.path + "\\" + entry);
+        CanonicalPath entryCanon = canonicalizePath(candidate);
+        if (!entryCanon.ok) return errOut("IO_ERROR", "entry invalido: " + entryCanon.error, "entry");
+        if (!pathWithinDirectory(entryCanon.path, mdir.path))
+            return errOut("PERMISSION_DENIED", "entry fuera del directorio de la extension", "entry");
+        std::string allowedEntry;
+        if (!pathAllowed(entryCanon.path, allowedEntry))
+            return errOut("PERMISSION_DENIED", "entry fuera de los directorios permitidos", "entry");
+        if (!fs::exists(fs::path(entryCanon.path), ec)) return errOut("IO_ERROR", "entry no encontrado", "entry");
+        info.entryPath = entryCanon.path;
+        bool replaced = extensions_.count(info.id) != 0;
+        extensions_[info.id] = info;
+        Value j = extJson(info);
+        j.set("replaced", Value::boolean(replaced));
+        return okOut(std::move(j));
+    }
+    if (name == "extensions.list") {
+        Value arr = Value::array();
+        for (const auto& kv : extensions_) arr.push(extJson(kv.second));
+        return okOut(arr);
+    }
+    if (name == "extensions.info" || name == "extensions.unload") {
+        std::string eid;
+        if (auto e = reqStr(params, "extensionId", eid)) return errOut(*e);
+        auto it = extensions_.find(eid);
+        if (it == extensions_.end()) return errOut("NOT_FOUND", "extension no registrada", "extensionId");
+        if (name == "extensions.info") return okOut(extJson(it->second));
+        extensions_.erase(it);
+        Value j = Value::object();
+        j.set("unloaded", Value::boolean(true));
+        return okOut(std::move(j));
+    }
+    if (name == "extensions.call") {
+        if (ctx.simulate)
+            return errOut("INVALID_OPERATION", "simulate no disponible para extensions.call (subproceso externo)");
+        std::string eid, action;
+        if (auto e = reqStr(params, "extensionId", eid)) return errOut(*e);
+        if (auto e = reqStr(params, "action", action)) return errOut(*e);
+        auto it = extensions_.find(eid);
+        if (it == extensions_.end()) return errOut("NOT_FOUND", "extension no registrada", "extensionId");
+        ExtensionInfo info = it->second; // copy: bridge callbacks cannot invalidate the map reference
+        std::vector<std::string> effective;
+        for (const auto& perm : info.permissions)
+            if (ctx.hasPermission(perm)) effective.push_back(perm);
+        if (effective.empty())
+            return errOut("PERMISSION_DENIED", "la extension no tiene permisos efectivos con este llamante");
+        std::string runner = findSdkFile("run_extension.py");
+        if (runner.empty())
+            return errOut("UNSUPPORTED", "runner del SDK no encontrado junto al ejecutable (sdk/python/run_extension.py)");
+        std::string dawExe = findDawExe();
+        if (dawExe.empty())
+            return errOut("UNSUPPORTED", "daw.exe no encontrado junto al ejecutable actual");
+        Value eparams = Value::object();
+        if (const Value* ep = params.find("params"); ep && ep->isObject()) eparams = *ep;
+        char tmpBuf[MAX_PATH] = {};
+        GetTempPathA(MAX_PATH, tmpBuf);
+        std::string tmpName = "dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" +
+                              daw::ipc::generateSecureToken(6) + ".json";
+        fs::path tmpFile = fs::path(tmpBuf) / tmpName;
+        {
+            std::string werr;
+            if (!daw::ipc::writePrivateFileUtf8(tmpFile.string(), json::stringify(eparams), werr))
+                return errOut("IO_ERROR", "no se pudo escribir params temporales: " + werr);
+        }
+        auto cleanupTmp = [&]() { std::error_code ec; fs::remove(tmpFile, ec); };
+        std::string allowJoin;
+        for (const auto& perm : effective) { if (!allowJoin.empty()) allowJoin += ","; allowJoin += perm; }
+
+        auto state = std::make_shared<ExtensionCallState>();
+        state->token = daw::ipc::generateSecureToken(32);
+        std::string shortPipe = "dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" +
+                                daw::ipc::generateSecureToken(6);
+        daw::ipc::NamedPipeServer bridgeServer(daw::ipc::kMaxFrameBytes, 4);
+        std::string berr;
+        if (!bridgeServer.start(shortPipe, [state](std::shared_ptr<daw::ipc::IConnection> c) {
+                extensionConnectionHandler(std::move(c), state);
+            }, berr)) {
+            cleanupTmp();
+            return errOut("IO_ERROR", "no se pudo abrir el puente local de extension: " + berr);
+        }
+        const std::string fullPipe = daw::ipc::NamedPipeServer::normalizePipeName(shortPipe);
+        std::vector<std::string> args = {findPythonExe(), runner,
+                                         "--entry", info.entryPath,
+                                         "--action", action,
+                                         "--params", tmpFile.string(),
+                                         "--exe", dawExe,
+                                         "--allow", allowJoin,
+                                         "--actor", "extension:" + eid,
+                                         "--bridge-pipe", fullPipe,
+                                         "--bridge-token", state->token};
+        HANDLE hProcess = nullptr, hRead = nullptr;
+        std::string spawnErr;
+        if (!spawnProcessForExtension(args, hProcess, hRead, spawnErr)) {
+            bridgeServer.stop();
+            cleanupTmp();
+            return errOut("UNSUPPORTED", spawnErr + " (python disponible?)");
+        }
+
+        auto runOnePending = [&](ExtensionCallState::Pending& req) {
+            Value resp = Value::object();
+            resp.set("id", req.id);
+            resp.set("command", Value::str(req.command));
+            ExecResult rr;
+            if (req.command == "system.batch") {
+                rr.error = validationError("INVALID_OPERATION", "system.batch no permitido desde extension");
+            } else {
+                CallContext bctx;
+                bctx.permissions = effective;
+                bctx.actor = "extension:" + eid;
+                bctx.confirm = false; // sensitive confirmations cannot be self-asserted
+                bctx.simulate = false;
+                rr = executeNested(req.command, req.params, bctx);
+            }
+            resp.set("ok", Value::boolean(rr.ok));
+            resp.set("stateVersion", Value::integer(stateVersion_));
+            if (rr.ok) resp.set("result", rr.result);
+            else {
+                Value ev = Value::object();
+                ev.set("code", Value::str(rr.error.code));
+                ev.set("message", Value::str(rr.error.message));
+                if (!rr.error.field.empty()) ev.set("field", Value::str(rr.error.field));
+                resp.set("error", std::move(ev));
+            }
+            resolveExtensionSlot(req.slot, json::stringify(resp));
+        };
+
+        std::string output;
+        bool timedOut = false;
+        bool exited = false;
+        DWORD exitCode = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(30000);
+        char pipeBuf[4096];
+        while (true) {
+            // Process bridge calls strictly on the Dispatcher thread (no concurrent Dispatcher access).
+            for (;;) {
+                ExtensionCallState::Pending req;
+                {
+                    std::lock_guard<std::mutex> lk(state->mutex);
+                    if (state->pending.empty()) break;
+                    req = std::move(state->pending.front());
+                    state->pending.pop_front();
+                }
+                runOnePending(req);
+            }
+            // Non-blocking read of child stdout/stderr.
+            for (;;) {
+                DWORD avail = 0;
+                if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr)) break;
+                if (avail == 0) break;
+                DWORD got = 0;
+                if (!ReadFile(hRead, pipeBuf, static_cast<DWORD>(std::min<DWORD>(avail, sizeof(pipeBuf))), &got, nullptr) || got == 0) break;
+                if (output.size() < 4u * 1024u * 1024u) output.append(pipeBuf, got);
+            }
+            if (!exited) {
+                DWORD wr = WaitForSingleObject(hProcess, 0);
+                if (wr == WAIT_OBJECT_0) {
+                    exited = true;
+                    GetExitCodeProcess(hProcess, &exitCode);
+                    // Drain final output.
+                    for (;;) {
+                        DWORD avail = 0;
+                        if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) break;
+                        DWORD got = 0;
+                        if (!ReadFile(hRead, pipeBuf, static_cast<DWORD>(std::min<DWORD>(avail, sizeof(pipeBuf))), &got, nullptr) || got == 0) break;
+                        if (output.size() < 4u * 1024u * 1024u) output.append(pipeBuf, got);
+                    }
+                    break;
+                }
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                timedOut = true;
+                TerminateProcess(hProcess, 124);
+                WaitForSingleObject(hProcess, 5000);
+                break;
+            }
+            Sleep(2);
+        }
+        // Resolve any request that raced with child exit so bridge connection threads unblock.
+        for (;;) {
+            ExtensionCallState::Pending req;
+            {
+                std::lock_guard<std::mutex> lk(state->mutex);
+                if (state->pending.empty()) {
+                    state->stopping = true;
+                    break;
+                }
+                req = std::move(state->pending.front());
+                state->pending.pop_front();
+            }
+            Value resp = Value::object();
+            resp.set("id", req.id);
+            resp.set("ok", Value::boolean(false));
+            Value ev = Value::object();
+            ev.set("code", Value::str("CANCELLED"));
+            ev.set("message", Value::str("extension finalizada"));
+            resp.set("error", std::move(ev));
+            resolveExtensionSlot(req.slot, json::stringify(resp));
+        }
+        bridgeServer.stop();
+        CloseHandle(hRead);
+        CloseHandle(hProcess);
+        cleanupTmp();
+        if (timedOut) return errOut("IO_ERROR", "extension timeout (30 s): " + eid + "/" + action);
+        const std::string marker = "RESULT_JSON: ";
+        size_t pos = output.rfind(marker);
+        if (pos == std::string::npos)
+            return errOut("IO_ERROR", "la extension no devolvio resultado (exit=" + std::to_string(exitCode) + "): " + output.substr(0, 300));
+        std::string jsonText = output.substr(pos + marker.size());
+        size_t nl = jsonText.find('\n');
+        if (nl != std::string::npos) jsonText = jsonText.substr(0, nl);
+        auto parsed = json::parse(jsonText);
+        if (!parsed.value) return errOut("IO_ERROR", "resultado de extension ilegible");
+        const Value* okv = parsed.value->find("ok");
+        if (okv && okv->isBool() && !okv->asBool()) {
+            std::string msg;
+            if (const Value* ev = parsed.value->find("error"); ev && ev->isString()) msg = ev->asString();
+            return errOut("IO_ERROR", "extension: " + msg);
+        }
+        if (const Value* rv = parsed.value->find("result")) return okOut(*rv);
+        return okOut(Value::object());
+    }
+    return errOut("UNSUPPORTED", "comando extensions no disponible: " + name);
+}
+
+Dispatcher::Outcome Dispatcher::handleLearning(const std::string& name, const json::Value& params, const CallContext& ctx) {
+    Project& p = project_;
+    Error err;
+    const CommandSpec* spec = findSpec(name);
+    if (!spec) return errOut("UNSUPPORTED", "comando no disponible: " + name);
+    auto needTrack = [&](int64_t tid, Track*& out) -> std::optional<Outcome> {
+        out = p.findTrack(tid);
+        if (!out) return errOut("NOT_FOUND", "pista no encontrada", "trackId");
+        return std::nullopt;
+    };
+    (void)err;
+    // ---- Fase 5 G1: Learning System + Tutor IA
+    {
+        struct LessonStepDef { const char* id; const char* instruction; const char* hint; };
+        struct LessonDef { const char* id; const char* title; const char* level; std::vector<LessonStepDef> steps; };
+        static const std::vector<LessonDef> kLessons = {
+            {"first_production", "Tu primera produccion", "Principiante", {
+                {"create_track", "Crea una pista MIDI (boton + Pista MIDI o comando track.create).", "Usa el boton '+ Pista MIDI' de la barra superior."},
+                {"create_clip", "Crea un clip MIDI dentro de la pista (en Arrangement o Piano Roll).", "Selecciona la pista y crea un clip; en el Piano Roll las notas viven dentro de un clip."},
+                {"add_notes", "Anade al menos 4 notas en el clip (clic en el Piano Roll).", "Cada clic en la rejilla del Piano Roll crea una nota."},
+                {"play", "Reproduce tu proyecto (boton Reproducir).", "El boton Reproducir inicia el transporte: debes oir tus notas."},
+                {"save_project", "Guarda el proyecto (Guardar).", "Un .daw.json guarda pistas, notas, efectos y automatizaciones."},
+                {"export_project", "Exporta un WAV (Render WAV).", "El render mezcla tu proyecto a un archivo de audio real."},
+            }},
+            {"mixer_basics", "Mezcla basica: nivel, panorama y un efecto", "Principiante", {
+                {"set_gain", "Ajusta el volumen de una pista en el Mixer (o mixer.set_gain_db).", "Arrastra el fader de un canal en la pestana Mixer."},
+                {"set_pan", "Ajusta el panorama de una pista.", "Arrastra el control de pan del canal a izquierda o derecha."},
+                {"add_effect", "Anade un efecto a una pista (Browser > Insertar efecto, o effects.add).", "EQ y compresor internos ya estan disponibles."},
+                {"render_mix", "Renderiza la mezcla para escucharla fuera.", "Usa Render WAV y escucha el resultado."},
+            }},
+            {"automation_intro", "Automatizacion de volumen", "Principiante", {
+                {"create_lane", "Crea una lane de automatizacion de ganancia (Automation > Nueva lane).", "La pestana Automation crea lanes gainDb/pan/fxParam."},
+                {"add_points", "Anade al menos 2 puntos a la lane (clic en el editor).", "Cada clic crea un punto valor/tiempo."},
+                {"move_point", "Mueve un punto arrastrandolo (o automation.update_point).", "Arrastra un punto del editor."},
+            }},
+            {"piano_roll_basics", "Piano Roll: acordes, cuantizar y velocidad", "Principiante", {
+                {"create_clip", "Crea un clip MIDI en una pista (doble clic en la Playlist o boton + Pista MIDI).", "El Piano Roll edita las notas de un clip concreto."},
+                {"add_chord", "Crea un acorde: al menos 3 notas que empiecen en el mismo tick (herramienta Dibujar).", "Coloca 3 notas en vertical sobre la misma linea de tiempo."},
+                {"quantize_notes", "Pulsa Cuantizar en el Piano Roll para alinear los inicios a la rejilla.", "El boton Cuantizar usa el Snap vigente (1/32 a 1/4)."},
+                {"set_velocity", "Cambia la velocidad de alguna nota desde el carril inferior VELOCIDAD.", "Arrastra la barra de una nota en el carril inferior."},
+                {"play", "Reproduce el proyecto para escuchar el acorde.", "Boton Reproducir de la barra superior."},
+            }},
+            {"effects_and_master", "Efectos, envios y ganancia master", "Intermedio", {
+                {"add_effect", "Anade un efecto a una pista (efectos internos desde el Mixer o effects.add).", "Inserta un EQ o compresor y escucha la diferencia."},
+                {"set_master", "Mueve el fader MASTER del Mixer (o mixer.set_master_gain).", "El fader blanco de la derecha es la ganancia master."},
+                {"create_send_any", "Crea un bus y un envio: pista bus + envio desde un canal (fila de envios del Mixer).", "La fila de envios del canal ofrece crear el envio al primer bus."},
+                {"render_mix", "Renderiza la mezcla para comprobar el resultado.", "Boton Render WAV de la barra superior."},
+            }},
+            {"automation_master", "Automatizacion de la ganancia master", "Intermedio", {
+                {"create_master_lane", "Crea la lane Master en la pestana Automation (boton Lane master).", "La lane masterGainDb controla el fader master en el tiempo."},
+                {"add_master_points", "Anade al menos 2 puntos a la curva master (clic en el editor).", "Por ejemplo -12 dB al inicio y 0 dB al final: un fade-in general."},
+                {"play", "Reproduce y escucha como sube el volumen general.", "El motor evalua la curva en cada bloque de audio."},
+            }},
+        };
+        auto findLesson = [&](const std::string& id) -> const LessonDef* {
+            for (const auto& l : kLessons) if (id == l.id) return &l;
+            return nullptr;
+        };
+        auto progressListHas = [&](const char* key, const std::string& id) {
+            const Value* arr = learnProgress_.find(key);
+            if (!arr || !arr->isArray()) return false;
+            for (const auto& v : arr->asArray()) if (v.isString() && v.asString() == id) return true;
+            return false;
+        };
+        auto progressAddUnique = [&](const char* key, const std::string& id) {
+            if (progressListHas(key, id)) return;
+            Value* arr = learnProgress_.findMut(key);
+            if (!arr) { learnProgress_.set(key, Value::array()); arr = learnProgress_.findMut(key); }
+            arr->push(Value::str(id));
+        };
+        auto progressRemove = [&](const char* key, const std::string& id) {
+            Value* arr = learnProgress_.findMut(key);
+            if (!arr || !arr->isArray()) return;
+            auto& a = arr->asArrayMut();
+            a.erase(std::remove_if(a.begin(), a.end(), [&](const Value& v) { return v.isString() && v.asString() == id; }), a.end());
+        };
+        auto logHas = [&](const std::string& command, bool okOnly) {
+            auto entries = logSince(0, 8192);
+            for (const auto& e : entries)
+                if (e.command == command && (!okOnly || e.ok)) return true;
+            return false;
+        };
+        auto evalStep = [&](const std::string& stepId) -> bool {
+            if (stepId == "create_track") {
+                for (const auto& t : p.tracks) if (t.kind == TrackKind::Midi) return true;
+                return false;
+            }
+            if (stepId == "create_clip") {
+                for (const auto& t : p.tracks) if (!t.midiClips.empty()) return true;
+                return false;
+            }
+            if (stepId == "add_notes") {
+                int64_t n = 0;
+                for (const auto& t : p.tracks) for (const auto& c : t.midiClips) n += static_cast<int64_t>(c.notes.size());
+                return n >= 4;
+            }
+            if (stepId == "play") return logHas("transport.play", false);
+            if (stepId == "save_project") return !p.filePath.empty();
+            if (stepId == "export_project") return hasLastRender_ || logHas("render.offline", true) || logHas("render.mp3", true);
+            if (stepId == "set_gain") return logHas("mixer.set_gain_db", true);
+            if (stepId == "set_pan") return logHas("mixer.set_pan", true);
+            if (stepId == "add_effect") {
+                for (const auto& t : p.tracks) if (!t.effects.empty()) return true;
+                return false;
+            }
+            if (stepId == "render_mix") return hasLastRender_ || logHas("render.offline", true);
+            if (stepId == "create_lane") return !p.automationLanes.empty();
+            if (stepId == "add_points") {
+                int64_t n = 0;
+                for (const auto& l : p.automationLanes) n += static_cast<int64_t>(l.points.size());
+                return n >= 2;
+            }
+            if (stepId == "move_point") return logHas("automation.update_point", true);
+            if (stepId == "add_chord") {
+                for (const auto& t : p.tracks)
+                    for (const auto& c : t.midiClips) {
+                        std::map<int64_t, int> byStart;
+                        for (const auto& n : c.notes)
+                            if (++byStart[n.startTick] >= 3) return true;
+                    }
+                return false;
+            }
+            if (stepId == "quantize_notes") return logHas("midi.quantize", true);
+            if (stepId == "set_velocity") {
+                for (const auto& t : p.tracks)
+                    for (const auto& c : t.midiClips)
+                        for (const auto& n : c.notes)
+                            if (n.velocity != 100) return true;
+                return false;
+            }
+            if (stepId == "set_master") return p.masterGainDb != 0.0;
+            if (stepId == "create_send_any") {
+                for (const auto& t : p.tracks)
+                    if (!t.sends.empty()) return true;
+                return false;
+            }
+            if (stepId == "create_master_lane") {
+                for (const auto& l : p.automationLanes)
+                    if (l.target == "masterGainDb") return true;
+                return false;
+            }
+            if (stepId == "add_master_points") {
+                for (const auto& l : p.automationLanes)
+                    if (l.target == "masterGainDb" && l.points.size() >= 2) return true;
+                return false;
+            }
+            return false;
+        };
+        auto stepJson = [&](const LessonDef& lesson, size_t idx) {
+            Value j = Value::object();
+            if (idx >= lesson.steps.size()) return j;
+            j.set("id", Value::str(lesson.steps[idx].id));
+            j.set("instruction", Value::str(lesson.steps[idx].instruction));
+            j.set("hint", Value::str(lesson.steps[idx].hint));
+            j.set("index", Value::integer(static_cast<int64_t>(idx)));
+            j.set("totalSteps", Value::integer(static_cast<int64_t>(lesson.steps.size())));
+            return j;
+        };
+        auto learnStateJson = [&]() {
+            loadLearnProgress();
+            Value j = Value::object();
+            j.set("active", Value::boolean(learnSession_.active));
+            j.set("paused", Value::boolean(learnSession_.paused));
+            Value comp = Value::array();
+            if (const Value* a = learnProgress_.find("completed"); a && a->isArray()) comp = *a;
+            j.set("completedLessons", std::move(comp));
+            Value skip = Value::array();
+            if (const Value* a = learnProgress_.find("skipped"); a && a->isArray()) skip = *a;
+            j.set("skippedLessons", std::move(skip));
+            if (learnSession_.active) {
+                const LessonDef* lesson = findLesson(learnSession_.lessonId);
+                if (lesson) {
+                    j.set("lessonId", Value::str(lesson->id));
+                    j.set("title", Value::str(lesson->title));
+                    j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+                }
+            }
+            return j;
+        };
+
+        if (name == "learn.list") {
+            loadLearnProgress();
+            Value arr = Value::array();
+            for (const auto& l : kLessons) {
+                Value j = Value::object();
+                j.set("id", Value::str(l.id));
+                j.set("title", Value::str(l.title));
+                j.set("level", Value::str(l.level));
+                j.set("stepCount", Value::integer(static_cast<int64_t>(l.steps.size())));
+                j.set("completed", Value::boolean(progressListHas("completed", l.id)));
+                j.set("skipped", Value::boolean(progressListHas("skipped", l.id)));
+                Value steps = Value::array();
+                for (const auto& s : l.steps) {
+                    Value sj = Value::object();
+                    sj.set("id", Value::str(s.id));
+                    sj.set("instruction", Value::str(s.instruction));
+                    steps.push(std::move(sj));
+                }
+                j.set("steps", std::move(steps));
+                arr.push(std::move(j));
+            }
+            return okOut(arr);
+        }
+        if (name == "learn.start") {
+            std::string lid;
+            if (auto e = reqStr(params, "lessonId", lid)) return errOut(*e);
+            const LessonDef* lesson = findLesson(lid);
+            if (!lesson) return errOut("NOT_FOUND", "leccion no encontrada", "lessonId");
+            loadLearnProgress();
+            size_t startIdx = 0;
+            if (const Value* sess = learnProgress_.find("sessions")) {
+                if (const Value* sv = sess->find(lid); sv && sv->type() == Value::Type::Int) {
+                    int64_t v = sv->asInt();
+                    if (v >= 0 && static_cast<size_t>(v) < lesson->steps.size()) startIdx = static_cast<size_t>(v);
+                }
+            }
+            learnSession_ = LearnSession{true, false, lid, startIdx};
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.state") {
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.check") {
+            loadLearnProgress();
+            if (!learnSession_.active) return errOut("INVALID_OPERATION", "no hay leccion activa (learn.start primero)");
+            const LessonDef* lesson = findLesson(learnSession_.lessonId);
+            if (!lesson) return errOut("INVALID_OPERATION", "leccion activa desconocida");
+            Value j = Value::object();
+            j.set("paused", Value::boolean(learnSession_.paused));
+            if (learnSession_.paused) {
+                j.set("stepComplete", Value::boolean(false));
+                j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+                return okOut(std::move(j));
+            }
+            bool done = evalStep(lesson->steps[learnSession_.stepIndex].id);
+            j.set("stepComplete", Value::boolean(done));
+            if (!done) {
+                j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+                return okOut(std::move(j));
+            }
+            learnSession_.stepIndex++;
+            if (learnSession_.stepIndex >= lesson->steps.size()) {
+                progressAddUnique("completed", lesson->id);
+                progressRemove("skipped", lesson->id);
+                if (Value* sess = learnProgress_.findMut("sessions")) sess->asObjectMut().erase(
+                    std::remove_if(sess->asObjectMut().begin(), sess->asObjectMut().end(),
+                                   [&](const std::pair<std::string, Value>& kv) { return kv.first == lesson->id; }),
+                    sess->asObjectMut().end());
+                learnSession_.active = false;
+                if (!ctx.simulate) saveLearnProgress();
+                j.set("lessonComplete", Value::boolean(true));
+                j.set("lessonId", Value::str(lesson->id));
+                return okOut(std::move(j));
+            }
+            if (Value* sess = learnProgress_.findMut("sessions"))
+                sess->set(lesson->id, Value::integer(static_cast<int64_t>(learnSession_.stepIndex)));
+            if (!ctx.simulate) saveLearnProgress();
+            j.set("lessonComplete", Value::boolean(false));
+            j.set("step", stepJson(*lesson, learnSession_.stepIndex));
+            return okOut(std::move(j));
+        }
+        if (name == "learn.skip") {
+            loadLearnProgress();
+            if (!learnSession_.active) return errOut("INVALID_OPERATION", "no hay leccion activa");
+            progressAddUnique("skipped", learnSession_.lessonId);
+            learnSession_.active = false;
+            if (!ctx.simulate) saveLearnProgress();
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.pause") {
+            bool paused = false;
+            if (auto e = optBool(params, "paused", paused)) return errOut(*e);
+            if (!params.has("paused")) return errOut("VALIDATION_MISSING_FIELD", "falta paused", "paused");
+            learnSession_.paused = paused;
+            return okOut(learnStateJson());
+        }
+        if (name == "learn.reset") {
+            loadLearnProgress();
+            std::string lid;
+            if (auto e = reqStr(params, "lessonId", lid)) return errOut(*e);
+            if (!findLesson(lid)) return errOut("NOT_FOUND", "leccion no encontrada", "lessonId");
+            progressRemove("completed", lid);
+            progressRemove("skipped", lid);
+            if (Value* sess = learnProgress_.findMut("sessions")) sess->asObjectMut().erase(
+                std::remove_if(sess->asObjectMut().begin(), sess->asObjectMut().end(),
+                               [&](const std::pair<std::string, Value>& kv) { return kv.first == lid; }),
+                sess->asObjectMut().end());
+            if (learnSession_.lessonId == lid) learnSession_ = LearnSession{};
+            if (!ctx.simulate) saveLearnProgress();
+            return okOut(learnStateJson());
+        }
+        if (name == "tutor.ask") {
+            std::string q;
+            if (auto e = reqStr(params, "question", q)) return errOut(*e);
+            std::string moduleName;
+            optStr(params, "module", moduleName);
+            std::string lq = q;
+            for (char& c : lq) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            auto contains = [&](const char* needle) { return lq.find(needle) != std::string::npos; };
+            const Track* firstMidi = nullptr;
+            const Track* hottest = nullptr;
+            int64_t noteCount = 0;
+            for (const auto& t : p.tracks) {
+                if (!firstMidi && t.kind == TrackKind::Midi) firstMidi = &t;
+                if (!hottest || t.gainDb > hottest->gainDb) hottest = &t;
+                for (const auto& c : t.midiClips) noteCount += static_cast<int64_t>(c.notes.size());
+            }
+            Value context = Value::object();
+            context.set("trackCount", Value::integer(static_cast<int64_t>(p.tracks.size())));
+            context.set("noteCount", Value::integer(noteCount));
+            context.set("tempoBpm", Value::number(p.tempoBpm));
+            context.set("hasRender", Value::boolean(hasLastRender_));
+            context.set("module", Value::str(moduleName.empty() ? std::string("general") : moduleName));
+            context.set("masterGainDb", Value::number(p.masterGainDb));
+            {
+                int64_t audioClips = 0, fxCount = 0, sendCount = 0;
+                for (const auto& t : p.tracks) {
+                    audioClips += static_cast<int64_t>(t.audioClips.size());
+                    fxCount += static_cast<int64_t>(t.effects.size());
+                    sendCount += static_cast<int64_t>(t.sends.size());
+                }
+                context.set("audioClipCount", Value::integer(audioClips));
+                context.set("effectCount", Value::integer(fxCount));
+                context.set("sendCount", Value::integer(sendCount));
+                context.set("automationLaneCount", Value::integer(static_cast<int64_t>(p.automationLanes.size())));
+            }
+            if (hottest) context.set("hottestTrack", Value::str(hottest->name));
+            if (hasLastRender_) {
+                if (const Value* pk = lastRenderStats_.find("peak")) context.set("lastPeak", *pk);
+                if (const Value* tp = lastRenderStats_.find("truePeakDbTp")) context.set("lastTruePeakDbTp", *tp);
+            }
+            Value proposals = Value::array();
+            auto addProposal = [&](const std::string& label, const std::string& command, Value prm) {
+                Value pj = Value::object();
+                pj.set("label", Value::str(label));
+                pj.set("command", Value::str(command));
+                pj.set("params", std::move(prm));
+                proposals.push(std::move(pj));
+            };
+            std::string answer;
+            std::string mode = "explicar";
+            if (contains("saturad") || contains("clipping") || contains("distorsion") || contains("pico")) {
+                mode = "recomendar";
+                double pk = 0;
+                if (const Value* pv = lastRenderStats_.find("peak"); pv && pv->isNumber()) pk = pv->asDouble();
+                answer = "Tu ultimo render tiene un pico de " + std::to_string(pk) +
+                         ". Por encima de ~0 dBFS el audio recorta (clipping). Baja la ganancia del canal mas caliente";
+                if (hottest) {
+                    answer += " (" + hottest->name + ", ahora a " + std::to_string(hottest->gainDb) + " dB)";
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(hottest->id));
+                    prm.set("gainDb", Value::number(hottest->gainDb - 3.0));
+                    addProposal("Bajar " + hottest->name + " 3 dB", "mixer.set_gain_db", std::move(prm));
+                }
+                answer += " y vuelve a renderizar para comprobar el pico. Si hay un compresor, revisa su reduccion de ganancia.";
+            } else if (contains("bajo")) {
+                answer = "Un bajo efectivo suele vivir entre 40 y 100 Hz: crea una pista MIDI, usa el sintetizador interno con preset 'saw' "
+                         "o un instrumento VST3 de graves, y dibuja notas largas en la raiz de cada acorde. Despues aplica un EQ con realce suave en 80 Hz si falta cuerpo.";
+                mode = "recomendar";
+                if (!firstMidi) {
+                    Value prm = Value::object();
+                    prm.set("kind", Value::str("midi"));
+                    prm.set("name", Value::str("Bajo"));
+                    addProposal("Crear pista MIDI para el bajo", "track.create", std::move(prm));
+                } else {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(firstMidi->id));
+                    prm.set("preset", Value::str("saw"));
+                    addProposal("Poner el sintetizador interno en 'saw' en " + firstMidi->name, "instrument.set_synth", std::move(prm));
+                }
+            } else if (contains("melodia") || contains("acorde") || contains("armonia")) {
+                answer = "Empieza con un motivo corto de 3-4 notas dentro de una escala (por ejemplo La menor: La, Do, Mi), repitelo con variacion ritmica y deja espacios: el silencio tambien es melodia.";
+                mode = "recomendar";
+                if (firstMidi && !firstMidi->midiClips.empty()) {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(firstMidi->id));
+                    prm.set("clipId", Value::integer(firstMidi->midiClips[0].id));
+                    prm.set("pitch", Value::integer(69));
+                    prm.set("startTick", Value::integer(0));
+                    prm.set("lengthTicks", Value::integer(480));
+                    prm.set("velocity", Value::integer(100));
+                    addProposal("Anadir una nota guia (La4) al primer clip", "midi.add_note", std::move(prm));
+                }
+            } else if (contains("plugin") || contains("vst") || contains("instrumento")) {
+                answer = "Los plugins se descubren en el Browser (plugin.scan): cada clase muestra latencia, parametros y si tiene editor. "
+                         "Inserta un instrumento con instrument.set_vst3/set_clap o un efecto con effects.add_plugin; sus parametros "
+                         "se fijan con instrument.set_param/effects.update y se automatizan con lanes fxParam. Si un plugin no expone "
+                         "parametros, solo su editor grafico (cuando existe) permite controlarlo.";
+                mode = "recomendar";
+                if (firstMidi) {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(firstMidi->id));
+                    prm.set("preset", Value::str("sine"));
+                    addProposal("Asignar el sintetizador interno a " + firstMidi->name, "instrument.set_synth", std::move(prm));
+                }
+            } else if (contains("transicion") || contains("fade") || contains("automatiz")) {
+                answer = "Una transicion suave se construye con automatizacion: una lane de ganancia que baja el canal saliente y sube el entrante "
+                         "a lo largo de 1-4 compases. Crea la lane con automation.create y anade puntos con automation.add_point; la curva 'smooth' suaviza los cambios.";
+                mode = "recomendar";
+                if (!p.tracks.empty()) {
+                    Value prm = Value::object();
+                    prm.set("trackId", Value::integer(p.tracks[0].id));
+                    prm.set("target", Value::str("gainDb"));
+                    addProposal("Crear lane de ganancia en " + p.tracks[0].name, "automation.create", std::move(prm));
+                }
+            } else if (contains("export") || contains("mp3") || contains("render")) {
+                answer = "Exporta con render.offline (WAV 16/24/float), render.mp3 (Media Foundation, 64-320 kbps) o render.stems (un WAV por pista). "
+                         "Los jobs (jobs.start) renderizan en segundo plano con progreso y cancelacion. El analisis posterior (analysis.wav) mide LUFS BS.1770 y true peak reales.";
+                mode = "recomendar";
+                Value prm = Value::object();
+                prm.set("outputPath", Value::str("mezcla.mp3"));
+                prm.set("bitrateKbps", Value::integer(192));
+                addProposal("Exportar mezcla.mp3 a 192 kbps", "render.mp3", std::move(prm));
+            } else if (contains("que hace") || contains("control") || contains("para que sirve")) {
+                answer = "Cada control de la interfaz ejecuta exactamente una operacion del dispatcher (la misma que usan MCP, la API y los scripts): "
+                         "busca su nombre en el registro de herramientas (system.capabilities las enumera todas con esquema y permisos). "
+                         "Si un control no tubiera operacion equivalente seria un fallo de paridad: reportalo.";
+            } else {
+                answer = "Puedo ayudarte con el proyecto actual: " + std::to_string(p.tracks.size()) + " pistas, " +
+                         std::to_string(noteCount) + " notas, tempo " + std::to_string(p.tempoBpm) + " BPM. " +
+                         "Preguntame por como crear un bajo, una melodia, usar un plugin, automatizar una transicion, "
+                         "por que una mezcla satura o como exportar. Si solo quieres explorar, la leccion 'first_production' te guia paso a paso.";
+            }
+            // Deteccion de problemas reales del proyecto (sin modificar nada)
+            std::vector<std::string> problems;
+            {
+                double pk = 0;
+                if (const Value* pv = lastRenderStats_.find("peak"); pv && pv->isNumber()) pk = pv->asDouble();
+                if (pk >= 0.99)
+                    problems.push_back("El ultimo render recorta (pico " + std::to_string(pk) + "): baja canales o el master.");
+                std::string hot;
+                for (const auto& t : p.tracks)
+                    if (t.gainDb > 6.0) { if (!hot.empty()) hot += ", "; hot += t.name; }
+                if (!hot.empty()) problems.push_back("Canales muy calientes (>"+ std::string("6 dB") + "): " + hot + ".");
+                bool anyMidiClips = false, anyMidiAudible = false;
+                for (const auto& t : p.tracks)
+                    if (t.kind == TrackKind::Midi && !t.midiClips.empty()) {
+                        anyMidiClips = true;
+                        if (!t.mute) anyMidiAudible = true;
+                    }
+                if (anyMidiClips && !anyMidiAudible)
+                    problems.push_back("Todas las pistas MIDI con clips estan en mute: no sonara nada.");
+                if (p.tracks.empty())
+                    problems.push_back("El proyecto esta vacio: crea una pista para empezar.");
+                if (p.masterGainDb <= -30.0)
+                    problems.push_back("La ganancia master esta muy baja (" + std::to_string(p.masterGainDb) + " dB).");
+            }
+            if (!problems.empty()) {
+                answer += "\nProblemas detectados:";
+                for (const auto& pr2 : problems) answer += "\n- " + pr2;
+            }
+            Value problemsJson = Value::array();
+            for (const auto& pr2 : problems) problemsJson.push(Value::str(pr2));
+            Value j = Value::object();
+            j.set("problems", std::move(problemsJson));
+            j.set("mode", Value::str(mode));
+            j.set("answer", Value::str(answer));
+            j.set("context", std::move(context));
+            j.set("proposals", std::move(proposals));
+            return okOut(std::move(j));
+        }
+        if (name == "tutor.apply") {
+            std::string command;
+            if (auto e = reqStr(params, "command", command)) return errOut(*e);
+            if (!findSpec(command)) return errOut("VALIDATION_OUT_OF_RANGE", "comando no registrado: " + command, "command");
+            Value prm = Value::object();
+            if (const Value* pv = params.find("params"); pv && pv->isObject()) prm = *pv;
+            CallContext inner = ctx;
+            inner.actor = "tutor";
+            ExecResult r = executeNested(command, prm, inner);
+            if (!r.ok) return errOut(r.error);
+            Value j = Value::object();
+            j.set("applied", Value::str(command));
+            j.set("result", r.result);
+            return okOut(std::move(j));
+        }
+    }
+    return errOut("UNSUPPORTED", "comando learn/tutor no disponible: " + name);
+}
+
+Dispatcher::Outcome Dispatcher::dispatchCommand(const std::string& name, const json::Value& params, const CallContext& ctx) {
     const CommandSpec* spec = findSpec(name);
     if (!spec) return errOut("UNSUPPORTED", "comando no disponible: " + name);
     if (auto e = checkUnknown(params, *spec)) return errOut(*e);
-    Project& p = project_;
-    Error err;
+    if (name.rfind("routing.", 0) == 0) return handleRouting(name, params, ctx);
+    if (name.rfind("library.", 0) == 0) return handleLibrary(name, params, ctx);
+    if (name.rfind("extensions.", 0) == 0) return handleExtensions(name, params, ctx);
+    if (name.rfind("learn.", 0) == 0 || name.rfind("tutor.", 0) == 0) return handleLearning(name, params, ctx);
+    return handle(name, params, ctx);
+}
 
-    if (name == "system.batch") {
+// Fase 2B.5: system.batch en su propio frame (Debug). Evita anidar dos
+// frames gigantes de handle() (que desbordaban la pila en Debug al
+// ejecutar subcomandos) manteniendo identica semantica transaccional.
+Dispatcher::Outcome Dispatcher::handleBatch(const json::Value& params, const CallContext& ctx) {
+    Error err;
         const Value* cmds = params.find("commands");
         if (!cmds || !cmds->isArray())
             return errOut("VALIDATION_MISSING_FIELD", "falta commands (array)", "commands");
@@ -1375,8 +2964,648 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         r.set("results", std::move(results));
         r.set("count", Value::integer(static_cast<int64_t>(cmds->asArray().size())));
         return okOut(std::move(r));
-    }
+}
 
+Dispatcher::Outcome Dispatcher::handleRouting(const std::string& name, const json::Value& params, const CallContext& ctx) {
+    // Extraido de handle(): en Debug un unico frame monolitico con cientos de
+    // locales desbordaba la pila al anidar system.batch -> handle. Mantener
+    // los locales de routing en su propio frame elimina el stack overflow.
+    Project& p = project_;
+    Error err;
+        // Los comandos de lectura no normalizan ni mutan el proyecto: la
+        // normalizacion se mantiene en Dispatcher/track/load/undo.
+        auto issueToJson = [](const RoutingValidationIssue& i) {
+            Value j = Value::object();
+            j.set("code", Value::str(i.code));
+            j.set("message", Value::str(i.message));
+            if (!i.nodeId.empty()) j.set("nodeId", Value::str(i.nodeId));
+            if (!i.connectionId.empty()) j.set("connectionId", Value::str(i.connectionId));
+            if (!i.field.empty()) j.set("field", Value::str(i.field));
+            if (i.details.isObject() && !i.details.asObject().empty()) j.set("details", i.details);
+            return j;
+        };
+        auto failRouting = [&](const RoutingValidationResult& vr, const std::string& src, const std::string& dst,
+                               const std::string& connId) -> Outcome {
+            if (vr.errors.empty()) return errOut("ROUTING_INVALID", "routing invalido");
+            const RoutingValidationIssue& issue = vr.errors.front();
+            Error e = validationError(issue.code, issue.message, issue.field);
+            Value det = issue.details.isObject() ? issue.details : Value::object();
+            if (!det.isObject()) det = Value::object();
+            if (!src.empty()) det.set("sourceNodeId", Value::str(src));
+            if (!dst.empty()) det.set("targetNodeId", Value::str(dst));
+            if (!connId.empty()) det.set("connectionId", Value::str(connId));
+            if (!issue.connectionId.empty()) det.set("edgeId", Value::str(issue.connectionId));
+            det.set("projectChanged", Value::boolean(false));
+            e.details = std::move(det);
+            return errOut(std::move(e));
+        };
+        auto nodeTypeName = [](const RoutingNode& rn, const Track* t) -> std::string {
+            if (rn.kind == RoutingNodeKind::Master) return "master";
+            if (rn.kind == RoutingNodeKind::Return) return "return";
+            if (rn.kind == RoutingNodeKind::Bus) return "bus";
+            if (t && t->kind == TrackKind::Audio) return "audio_track";
+            if (t && t->kind == TrackKind::Midi) return "midi_track";
+            return "track";
+        };
+        auto nodeApiJson = [&](const RoutingNode& rn, bool includeMetadata) {
+            Value j = Value::object();
+            const Track* t = rn.kind == RoutingNodeKind::Master ? nullptr : p.findTrack(rn.trackId);
+            j.set("id", Value::str(rn.id));
+            j.set("type", Value::str(nodeTypeName(rn, t)));
+            j.set("kind", Value::str(toString(rn.kind)));
+            j.set("trackId", Value::integer(rn.trackId));
+            j.set("name", Value::str(rn.kind == RoutingNodeKind::Master ? "Master" : (t ? t->name : rn.id)));
+            if (t) {
+                j.set("trackKind", Value::str(toString(t->kind)));
+                j.set("color", Value::str(t->color));
+                j.set("gainDb", Value::number(t->gainDb));
+                j.set("pan", Value::number(t->pan));
+                j.set("mute", Value::boolean(t->mute));
+                j.set("solo", Value::boolean(t->solo));
+                if (t->instrument) {
+                    Value ins = Value::object();
+                    ins.set("kind", Value::str(t->instrument->kind));
+                    ins.set("preset", Value::str(t->instrument->preset));
+                    j.set("instrument", std::move(ins));
+                }
+                j.set("chainLatencySamples", Value::integer(audio::trackLatencySamples(*t, p.sampleRate)));
+                j.set("effectCount", Value::integer(static_cast<int64_t>(t->effects.size())));
+                Value effArr = Value::array();
+                Value compIds = Value::array();
+                int shownFx = 0;
+                for (const auto& ef : t->effects) {
+                    if (ef.kind == "compressor") compIds.push(Value::integer(ef.id));
+                    if (shownFx < 16) {
+                        Value ej = Value::object();
+                        ej.set("id", Value::integer(ef.id));
+                        ej.set("kind", Value::str(ef.kind));
+                        ej.set("enabled", Value::boolean(ef.enabled));
+                        effArr.push(std::move(ej));
+                        ++shownFx;
+                    }
+                }
+                j.set("effects", std::move(effArr));
+                j.set("compressorEffectIds", std::move(compIds));
+            } else {
+                j.set("gainDb", Value::number(0.0));
+                j.set("chainLatencySamples", Value::integer(0));
+            }
+            Value ins = Value::array();
+            if (rn.kind == RoutingNodeKind::Bus || rn.kind == RoutingNodeKind::Return) {
+                Value inPort = Value::object();
+                inPort.set("id", Value::str("in"));
+                inPort.set("signalType", Value::str("audio_stereo"));
+                inPort.set("channels", Value::integer(2));
+                inPort.set("multiConnection", Value::boolean(true));
+                ins.push(std::move(inPort));
+            }
+            if (rn.kind != RoutingNodeKind::Master) {
+                Value sc = Value::object();
+                sc.set("id", Value::str("sidechain"));
+                sc.set("signalType", Value::str("audio_stereo"));
+                sc.set("semantic", Value::str("sidechain"));
+                ins.push(std::move(sc));
+            }
+            j.set("inputs", std::move(ins));
+            Value outs = Value::array();
+            Value outPort = Value::object();
+            outPort.set("id", Value::str("out"));
+            outPort.set("signalType", Value::str("audio_stereo"));
+            outPort.set("channels", Value::integer(2));
+            outs.push(std::move(outPort));
+            j.set("outputs", std::move(outs));
+            if (includeMetadata) j.set("metadata", rn.metadata);
+            return j;
+        };
+        auto connApiJson = [&](const RoutingConnection& c) {
+            Value j = Value::object();
+            j.set("id", Value::str(c.id));
+            j.set("source", Value::str(c.sourceNodeId));
+            j.set("target", Value::str(c.targetNodeId));
+            j.set("type", Value::str(toString(c.kind)));
+            j.set("kind", Value::str(toString(c.kind)));
+            j.set("gainDb", Value::number(c.gainDb));
+            j.set("enabled", Value::boolean(c.enabled));
+            j.set("sendMode", Value::str(toString(c.sendMode)));
+            j.set("targetEffectId", Value::integer(c.targetEffectId));
+            const RoutingNode* sn = findRoutingNode(p.routing, c.sourceNodeId);
+            const RoutingNode* dn = findRoutingNode(p.routing, c.targetNodeId);
+            if (sn) j.set("sourceTrackId", Value::integer(sn->trackId));
+            if (dn) j.set("targetTrackId", Value::integer(dn->trackId));
+            if (c.metadata.isObject() && !c.metadata.asObject().empty()) j.set("metadata", c.metadata);
+            return j;
+        };
+        auto summaryJson = [&](bool includeMetadata, int nodeOffset, int nodeLimit, int connOffset, int connLimit,
+                               const std::string& nodeFilter) {
+            RoutingValidationResult vr = validateRoutingGraph(p);
+            Value root = Value::object();
+            root.set("schemaVersion", Value::integer(1));
+            root.set("projectRevision", Value::integer(stateVersion_));
+            root.set("stateVersion", Value::integer(stateVersion_));
+            root.set("sampleRate", Value::integer(p.sampleRate));
+            Value rj = Value::object();
+            rj.set("schemaVersion", Value::integer(p.routing.schemaVersion));
+            rj.set("graphId", Value::str(p.routing.graphId));
+            rj.set("valid", Value::boolean(vr.valid));
+            rj.set("nodeCount", Value::integer(static_cast<int64_t>(p.routing.nodes.size())));
+            rj.set("connectionCount", Value::integer(static_cast<int64_t>(p.routing.connections.size())));
+            Value nodes = Value::array();
+            int64_t emittedNodes = 0, totalNodesMatch = 0;
+            for (const auto& rn : p.routing.nodes) {
+                if (!nodeFilter.empty() && rn.id != nodeFilter) continue;
+                if (totalNodesMatch >= nodeOffset && emittedNodes < nodeLimit) {
+                    nodes.push(nodeApiJson(rn, includeMetadata));
+                    ++emittedNodes;
+                }
+                ++totalNodesMatch;
+            }
+            rj.set("nodes", std::move(nodes));
+            Value conns = Value::array();
+            int64_t emittedConns = 0;
+            for (size_t ci = 0; ci < p.routing.connections.size(); ++ci) {
+                if (ci < static_cast<size_t>(std::max(0, connOffset))) continue;
+                if (emittedConns >= connLimit) break;
+                conns.push(connApiJson(p.routing.connections[ci]));
+                ++emittedConns;
+            }
+            rj.set("connections", std::move(conns));
+            Value caps = Value::object();
+            caps.set("busToBus", Value::boolean(true));
+            caps.set("returns", Value::boolean(true));
+            caps.set("preFaderSends", Value::boolean(true));
+            caps.set("postFaderSends", Value::boolean(true));
+            caps.set("sidechainCompressor", Value::boolean(true));
+            Value scTargets = Value::array(); scTargets.push(Value::str("compressor"));
+            caps.set("sidechainTargets", std::move(scTargets));
+            caps.set("audioFeedback", Value::boolean(false));
+            caps.set("hardwareInputs", Value::boolean(false));
+            caps.set("hardwareOutputs", Value::boolean(false));
+            caps.set("multichannelIo", Value::boolean(false));
+            caps.set("notes", Value::str("hardware/multichannel I/O no disponible en 2B.5; master usa la salida del dispositivo/WAV"));
+            rj.set("capabilities", std::move(caps));
+            root.set("routing", std::move(rj));
+            Value pg = Value::object();
+            pg.set("nodeOffset", Value::integer(nodeOffset));
+            pg.set("nodeLimit", Value::integer(nodeLimit));
+            pg.set("nodeTotal", Value::integer(totalNodesMatch));
+            const int64_t nextNode = nodeOffset + emittedNodes;
+            pg.set("nextNodeOffset", Value::integer(nextNode < totalNodesMatch ? nextNode : -1));
+            pg.set("connectionOffset", Value::integer(connOffset));
+            pg.set("connectionLimit", Value::integer(connLimit));
+            pg.set("connectionTotal", Value::integer(static_cast<int64_t>(p.routing.connections.size())));
+            const int64_t nextConn = connOffset + emittedConns;
+            pg.set("nextConnectionOffset", Value::integer(nextConn < static_cast<int64_t>(p.routing.connections.size()) ? nextConn : -1));
+            root.set("pagination", std::move(pg));
+            if (name == "routing.describe") {
+                Value errs = Value::array();
+                for (const auto& i : vr.errors) errs.push(issueToJson(i));
+                root.set("valid", Value::boolean(vr.valid));
+                root.set("errors", std::move(errs));
+            }
+            return root;
+        };
+
+        if (name == "routing.validate") {
+            RoutingValidationResult vr = validateRoutingGraph(p);
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("projectRevision", Value::integer(stateVersion_));
+            j.set("valid", Value::boolean(vr.valid));
+            Value errs = Value::array();
+            for (const auto& i : vr.errors) errs.push(issueToJson(i));
+            j.set("errorCount", Value::integer(static_cast<int64_t>(vr.errors.size())));
+            j.set("errors", std::move(errs));
+            Value warns = Value::array();
+            for (const auto& i : vr.warnings) warns.push(issueToJson(i));
+            j.set("warnings", std::move(warns));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.describe") {
+            bool includeMetadata = true;
+            if (auto e = optBool(params, "includeMetadata", includeMetadata)) return errOut(*e);
+            std::string nodeId;
+            if (auto e = optStr(params, "nodeId", nodeId)) return errOut(*e);
+            int64_t no = 0, nl = 256, co = 0, cl = 512;
+            if (auto e = optInt(params, "nodeOffset", no)) return errOut(*e);
+            if (auto e = optInt(params, "nodeLimit", nl)) return errOut(*e);
+            if (auto e = optInt(params, "connectionOffset", co)) return errOut(*e);
+            if (auto e = optInt(params, "connectionLimit", cl)) return errOut(*e);
+            if (!rangeCheckInt(no, 0, kMaxRoutingNodes, "nodeOffset", err)) return errOut(err);
+            if (!rangeCheckInt(nl, 1, 500, "nodeLimit", err)) return errOut(err);
+            if (!rangeCheckInt(co, 0, kMaxRoutingConnections, "connectionOffset", err)) return errOut(err);
+            if (!rangeCheckInt(cl, 1, 1000, "connectionLimit", err)) return errOut(err);
+            return okOut(summaryJson(includeMetadata, static_cast<int>(no), static_cast<int>(nl),
+                                     static_cast<int>(co), static_cast<int>(cl), nodeId));
+        }
+        if (name == "routing.list_nodes") {
+            int64_t off = 0, lim = 256;
+            if (auto e = optInt(params, "offset", off)) return errOut(*e);
+            if (auto e = optInt(params, "limit", lim)) return errOut(*e);
+            std::string kind;
+            if (auto e = optStr(params, "kind", kind)) return errOut(*e);
+            if (!rangeCheckInt(off, 0, kMaxRoutingNodes, "offset", err)) return errOut(err);
+            if (!rangeCheckInt(lim, 1, 500, "limit", err)) return errOut(err);
+            Value arr = Value::array();
+            int64_t total = 0, emitted = 0;
+            for (const auto& rn : p.routing.nodes) {
+                if (!kind.empty() && toString(rn.kind) != kind) continue;
+                if (total >= off && emitted < lim) { arr.push(nodeApiJson(rn, true)); ++emitted; }
+                ++total;
+            }
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("offset", Value::integer(off));
+            j.set("limit", Value::integer(lim));
+            j.set("total", Value::integer(total));
+            j.set("nodes", std::move(arr));
+            j.set("nextOffset", Value::integer(off + emitted < total ? off + emitted : -1));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.list_connections") {
+            int64_t off = 0, lim = 512;
+            if (auto e = optInt(params, "offset", off)) return errOut(*e);
+            if (auto e = optInt(params, "limit", lim)) return errOut(*e);
+            std::string src, dst, kind;
+            if (auto e = optStr(params, "sourceNodeId", src)) return errOut(*e);
+            if (auto e = optStr(params, "targetNodeId", dst)) return errOut(*e);
+            if (auto e = optStr(params, "kind", kind)) return errOut(*e);
+            if (!rangeCheckInt(off, 0, kMaxRoutingConnections, "offset", err)) return errOut(err);
+            if (!rangeCheckInt(lim, 1, 1000, "limit", err)) return errOut(err);
+            Value arr = Value::array();
+            int64_t total = 0, emitted = 0;
+            for (const auto& c : p.routing.connections) {
+                if (!src.empty() && c.sourceNodeId != src) continue;
+                if (!dst.empty() && c.targetNodeId != dst) continue;
+                if (!kind.empty() && toString(c.kind) != kind) continue;
+                if (total >= off && emitted < lim) { arr.push(connApiJson(c)); ++emitted; }
+                ++total;
+            }
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("offset", Value::integer(off));
+            j.set("limit", Value::integer(lim));
+            j.set("total", Value::integer(total));
+            j.set("connections", std::move(arr));
+            j.set("nextOffset", Value::integer(off + emitted < total ? off + emitted : -1));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.connect") {
+            std::string src, dst, kindStr = "direct", connId, modeStr = "post_fader";
+            if (auto e = reqStr(params, "sourceNodeId", src)) return errOut(*e);
+            if (auto e = reqStr(params, "targetNodeId", dst)) return errOut(*e);
+            if (auto e = optStr(params, "connectionId", connId)) return errOut(*e);
+            if (auto e = optStr(params, "kind", kindStr)) return errOut(*e);
+            auto kindOpt = parseRoutingConnectionKind(kindStr);
+            if (!kindOpt) return errOut("VALIDATION_OUT_OF_RANGE", "kind debe ser direct|send|sidechain", "kind");
+            double gdb = 0.0;
+            if (auto e = optNum(params, "gainDb", gdb)) return errOut(*e);
+            if (!std::isfinite(gdb) || !(gdb >= -60.0 && gdb <= 12.0))
+                return errOut("VALIDATION_OUT_OF_RANGE", "gainDb fuera de -60..12", "gainDb");
+            bool enabled = true;
+            if (auto e = optBool(params, "enabled", enabled)) return errOut(*e);
+            if (auto e = optStr(params, "sendMode", modeStr)) return errOut(*e);
+            auto modeOpt = parseRoutingSendMode(modeStr);
+            if (!modeOpt) return errOut("VALIDATION_OUT_OF_RANGE", "sendMode debe ser post_fader|pre_fader", "sendMode");
+            int64_t targetEffectId = 0;
+            if (auto e = optInt(params, "targetEffectId", targetEffectId)) return errOut(*e);
+            if (targetEffectId < 0) return errOut("VALIDATION_OUT_OF_RANGE", "targetEffectId invalido", "targetEffectId");
+            bool replaceDirect = false;
+            if (auto e = optBool(params, "replaceDirect", replaceDirect)) return errOut(*e);
+            RoutingGraph oldRouting = p.routing;
+            if (*kindOpt == RoutingConnectionKind::Direct && replaceDirect) {
+                p.routing.connections.erase(std::remove_if(p.routing.connections.begin(), p.routing.connections.end(),
+                    [&](const RoutingConnection& c) { return c.sourceNodeId == src && c.kind == RoutingConnectionKind::Direct; }),
+                    p.routing.connections.end());
+            }
+            RoutingConnection c;
+            c.id = connId.empty() ? nextConnectionId(p.routing, "route") : connId;
+            c.sourceNodeId = src;
+            c.targetNodeId = dst;
+            c.kind = *kindOpt;
+            c.gainDb = gdb;
+            c.enabled = enabled;
+            c.sendMode = *modeOpt;
+            c.targetEffectId = targetEffectId;
+            if (findRoutingConnection(p.routing, c.id)) {
+                p.routing = oldRouting;
+                return errOut("CONFLICT", "connectionId ya existe: " + c.id, "connectionId");
+            }
+            p.routing.connections.push_back(c);
+            RoutingValidationResult vr = validateRoutingGraph(p);
+            if (!vr.valid) {
+                p.routing = oldRouting;
+                return failRouting(vr, src, dst, c.id);
+            }
+            syncLegacyProjectionsFromRouting(p);
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("valid", Value::boolean(true));
+            j.set("connection", connApiJson(p.routing.connections.back()));
+            j.set("nodeCount", Value::integer(static_cast<int64_t>(p.routing.nodes.size())));
+            j.set("connectionCount", Value::integer(static_cast<int64_t>(p.routing.connections.size())));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.disconnect") {
+            std::string connId;
+            if (auto e = reqStr(params, "connectionId", connId)) return errOut(*e);
+            const RoutingConnection* c = findRoutingConnection(p.routing, connId);
+            if (!c) return errOut("NOT_FOUND", "conexion no encontrada", "connectionId");
+            const std::string src = c->sourceNodeId, dst = c->targetNodeId;
+            RoutingGraph oldRouting = p.routing;
+            removeRoutingConnection(p.routing, connId);
+            RoutingValidationResult vr = validateRoutingGraph(p);
+            if (!vr.valid) { p.routing = oldRouting; return failRouting(vr, src, dst, connId); }
+            syncLegacyProjectionsFromRouting(p);
+            Value j = Value::object();
+            j.set("deletedConnectionId", Value::str(connId));
+            j.set("valid", Value::boolean(true));
+            j.set("connectionCount", Value::integer(static_cast<int64_t>(p.routing.connections.size())));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.update_connection" || name == "routing.set_send_gain" || name == "routing.set_send_mode" ||
+            name == "routing.set_connection_enabled") {
+            std::string connId;
+            if (auto e = reqStr(params, "connectionId", connId)) return errOut(*e);
+            RoutingConnection* c = findRoutingConnection(p.routing, connId);
+            if (!c) return errOut("NOT_FOUND", "conexion no encontrada", "connectionId");
+            const std::string src = c->sourceNodeId, dst = c->targetNodeId;
+            RoutingGraph oldRouting = p.routing;
+            if (name == "routing.update_connection") {
+                double gdb = 0.0;
+                if (params.has("gainDb")) {
+                    if (auto e = optNum(params, "gainDb", gdb)) return errOut(*e);
+                    if (!std::isfinite(gdb) || !(gdb >= -60.0 && gdb <= 12.0))
+                        return errOut("VALIDATION_OUT_OF_RANGE", "gainDb fuera de -60..12", "gainDb");
+                    c->gainDb = gdb;
+                }
+                if (params.has("enabled")) {
+                    bool en = false;
+                    if (auto e = optBool(params, "enabled", en)) return errOut(*e);
+                    c->enabled = en;
+                }
+                if (params.has("sendMode")) {
+                    std::string ms;
+                    if (auto e = optStr(params, "sendMode", ms)) return errOut(*e);
+                    auto mo = parseRoutingSendMode(ms);
+                    if (!mo) return errOut("VALIDATION_OUT_OF_RANGE", "sendMode debe ser post_fader|pre_fader", "sendMode");
+                    c->sendMode = *mo;
+                }
+            } else if (name == "routing.set_send_gain") {
+                if (c->kind != RoutingConnectionKind::Send)
+                    return errOut("ROUTING_INVALID_FIELD", "la conexion no es un send", "connectionId");
+                const Value* vv = params.find("gainDb");
+                if (!vv || !vv->isNumber()) return errOut("VALIDATION_MISSING_FIELD", "falta gainDb", "gainDb");
+                const double gdb = vv->asDouble();
+                if (!std::isfinite(gdb) || !(gdb >= -60.0 && gdb <= 12.0))
+                    return errOut("VALIDATION_OUT_OF_RANGE", "gainDb fuera de -60..12", "gainDb");
+                c->gainDb = gdb;
+            } else if (name == "routing.set_send_mode") {
+                if (c->kind != RoutingConnectionKind::Send)
+                    return errOut("ROUTING_INVALID_FIELD", "la conexion no es un send", "connectionId");
+                std::string ms;
+                if (auto e = reqStr(params, "sendMode", ms)) return errOut(*e);
+                auto mo = parseRoutingSendMode(ms);
+                if (!mo) return errOut("VALIDATION_OUT_OF_RANGE", "sendMode debe ser post_fader|pre_fader", "sendMode");
+                c->sendMode = *mo;
+            } else {
+                bool en = false;
+                if (params.has("enabled")) {
+                    if (auto e = optBool(params, "enabled", en)) return errOut(*e);
+                } else {
+                    return errOut("VALIDATION_MISSING_FIELD", "falta enabled", "enabled");
+                }
+                c->enabled = en;
+            }
+            RoutingValidationResult vr = validateRoutingGraph(p);
+            if (!vr.valid) { p.routing = oldRouting; return failRouting(vr, src, dst, connId); }
+            syncLegacyProjectionsFromRouting(p);
+            const RoutingConnection* updated = findRoutingConnection(p.routing, connId);
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            if (updated) j.set("connection", connApiJson(*updated));
+            j.set("valid", Value::boolean(true));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.create_bus" || name == "routing.create_return") {
+            std::string tname;
+            double gainDb = 0.0, pan = 0.0;
+            if (auto e = optStr(params, "name", tname)) return errOut(*e);
+            if (auto e = optNum(params, "gainDb", gainDb)) return errOut(*e);
+            if (auto e = optNum(params, "pan", pan)) return errOut(*e);
+            if (!rangeCheckNum(gainDb, -60, 24, "gainDb", err)) return errOut(err);
+            if (!rangeCheckNum(pan, -1, 1, "pan", err)) return errOut(err);
+            if (tname.empty()) tname = name == "routing.create_return" ? "Return" : "Bus";
+            if (tname.size() > 128) return errOut("VALIDATION_OUT_OF_RANGE", "name demasiado largo", "name");
+            Track t;
+            t.id = p.allocId();
+            t.kind = TrackKind::Bus;
+            t.name = tname;
+            t.gainDb = gainDb;
+            t.pan = pan;
+            p.tracks.push_back(t);
+            RoutingNode rn;
+            rn.kind = name == "routing.create_return" ? RoutingNodeKind::Return : RoutingNodeKind::Bus;
+            rn.trackId = t.id;
+            rn.id = canonicalNodeId(rn.kind, t.id);
+            p.routing.nodes.push_back(rn);
+            RoutingConnection rc;
+            rc.id = "busmaster." + std::to_string(t.id);
+            rc.sourceNodeId = rn.id;
+            rc.targetNodeId = kRoutingMasterNodeId;
+            rc.kind = RoutingConnectionKind::Direct;
+            rc.gainDb = 0.0;
+            rc.enabled = true;
+            p.routing.connections.push_back(rc);
+            syncLegacyProjectionsFromRouting(p);
+            Value j = trackSummaryJson(p.tracks.back());
+            j.set("nodeId", Value::str(rn.id));
+            j.set("routingType", Value::str(toString(rn.kind)));
+            j.set("schemaVersion", Value::integer(1));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.update_node_metadata") {
+            std::string nodeId;
+            if (auto e = reqStr(params, "nodeId", nodeId)) return errOut(*e);
+            RoutingNode* rn = findRoutingNode(p.routing, nodeId);
+            if (!rn) return errOut("NOT_FOUND", "nodo de routing no encontrado", "nodeId");
+            Value md = rn->metadata.isObject() ? rn->metadata : Value::object();
+            Value ui = md.find("ui") && md.find("ui")->isObject() ? *md.find("ui") : Value::object();
+            auto setNum = [&](const char* key) -> std::optional<Error> {
+                double v = 0;
+                if (auto e = optNum(params, key, v)) return e;
+                if (params.has(key)) {
+                    if (!std::isfinite(v)) return validationError("VALIDATION_OUT_OF_RANGE", "valor no finito", key);
+                    ui.set(key, Value::number(v));
+                }
+                return std::nullopt;
+            };
+            if (auto e = setNum("x")) return errOut(*e);
+            if (auto e = setNum("y")) return errOut(*e);
+            std::string color, group;
+            if (auto e = optStr(params, "color", color)) return errOut(*e);
+            if (auto e = optStr(params, "group", group)) return errOut(*e);
+            if (params.has("color")) ui.set("color", Value::str(color));
+            if (params.has("group")) ui.set("group", Value::str(group));
+            bool collapsed = false;
+            if (auto e = optBool(params, "collapsed", collapsed)) return errOut(*e);
+            if (params.has("collapsed")) ui.set("collapsed", Value::boolean(collapsed));
+            md.set("ui", std::move(ui));
+            std::string why;
+            if (!daw::graph::isMetadataJsonAllowed(md, &why))
+                return errOut("VALIDATION_OUT_OF_RANGE", "metadata invalida: " + why, "metadata");
+            rn->metadata = std::move(md);
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("node", nodeApiJson(*rn, true));
+            j.set("visualOnly", Value::boolean(true));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.inspect") {
+            audio::RoutingPlanResult plan = audio::compileRoutingPlan(p, p.sampleRate, 512);
+            RoutingValidationResult vr = validateRoutingGraph(p);
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("projectRevision", Value::integer(stateVersion_));
+            j.set("stateVersion", Value::integer(stateVersion_));
+            j.set("sampleRate", Value::integer(p.sampleRate));
+            j.set("valid", Value::boolean(vr.valid && plan.ok));
+            j.set("nodeCount", Value::integer(static_cast<int64_t>(p.routing.nodes.size())));
+            j.set("connectionCount", Value::integer(static_cast<int64_t>(p.routing.connections.size())));
+            Value errs = Value::array();
+            for (const auto& i : vr.errors) errs.push(issueToJson(i));
+            for (const auto& e : plan.compileErrors) {
+                Value ej = Value::object();
+                ej.set("code", Value::str(e.code));
+                ej.set("message", Value::str(e.message));
+                if (!e.nodeId.empty()) ej.set("nodeId", Value::str(e.nodeId));
+                if (!e.edgeId.empty()) ej.set("edgeId", Value::str(e.edgeId));
+                errs.push(std::move(ej));
+            }
+            j.set("errors", std::move(errs));
+            if (plan.ok && plan.graph) {
+                j.set("outputLatencySamples", Value::integer(plan.outputLatencySamples));
+                j.set("outputLatencyMs", Value::number(p.sampleRate > 0 ? plan.outputLatencySamples * 1000.0 / p.sampleRate : 0.0));
+                j.set("plan", daw::graph::compiledGraphDiagnosticsToJson(*plan.graph));
+            }
+            if (transport.routingEngineInfo) {
+                std::string info = transport.routingEngineInfo();
+                if (!info.empty()) {
+                    auto parsed = json::parse(info);
+                    if (parsed.value) j.set("engine", *parsed.value);
+                    else {
+                        Value en = Value::object();
+                        en.set("available", Value::boolean(false));
+                        j.set("engine", std::move(en));
+                    }
+                } else {
+                    Value en = Value::object();
+                    en.set("available", Value::boolean(false));
+                    en.set("reason", Value::str("sin motor de audio en vivo"));
+                    j.set("engine", std::move(en));
+                }
+            } else {
+                Value en = Value::object();
+                en.set("available", Value::boolean(false));
+                en.set("reason", Value::str("sin motor de audio en vivo"));
+                j.set("engine", std::move(en));
+            }
+            return okOut(std::move(j));
+        }
+        if (name == "routing.get_latency") {
+            int64_t sr = p.sampleRate;
+            if (auto e = optInt(params, "sampleRate", sr)) return errOut(*e);
+            if (!rangeCheckInt(sr, 8000, 384000, "sampleRate", err)) return errOut(err);
+            audio::RoutingPlanResult plan = audio::compileRoutingPlan(p, static_cast<int>(sr), 512);
+            if (!plan.ok || !plan.graph) {
+                if (!plan.routingErrors.empty()) {
+                    RoutingValidationResult vr; vr.errors = plan.routingErrors;
+                    return failRouting(vr, {}, {}, {});
+                }
+                Error e = validationError("GRAPH_" + (plan.compileErrors.empty() ? std::string("COMPILE_ERROR") : plan.compileErrors.front().code),
+                                          plan.message.empty() ? "no se pudo compilar el routing" : plan.message);
+                e.details = Value::object();
+                e.details.set("projectChanged", Value::boolean(false));
+                return errOut(std::move(e));
+            }
+            const auto& g = *plan.graph;
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("sampleRate", Value::integer(sr));
+            j.set("pdcEnabled", Value::boolean(g.pdcEnabled));
+            j.set("outputLatencySamples", Value::integer(plan.outputLatencySamples));
+            j.set("outputLatencyMs", Value::number(sr > 0 ? plan.outputLatencySamples * 1000.0 / sr : 0.0));
+            Value nodes = Value::array();
+            for (size_t oi = 0; oi < g.nodes.size(); ++oi) {
+                const auto& cn = g.nodes[oi];
+                const RoutingNode* rn = findRoutingNode(p.routing, cn.nodeId);
+                Value nj = Value::object();
+                nj.set("order", Value::integer(static_cast<int64_t>(oi)));
+                nj.set("nodeId", Value::str(cn.nodeId));
+                nj.set("typeId", Value::str(cn.typeId));
+                nj.set("latencySamples", Value::integer(cn.declaredLatencySamples));
+                nj.set("inputArrivalSamples", Value::integer(cn.inputArrivalSamples));
+                nj.set("outputArrivalSamples", Value::integer(cn.outputArrivalSamples));
+                if (rn) {
+                    nj.set("kind", Value::str(toString(rn->kind)));
+                    nj.set("trackId", Value::integer(rn->trackId));
+                }
+                nodes.push(std::move(nj));
+            }
+            j.set("nodes", std::move(nodes));
+            Value conns = Value::array();
+            for (const auto& c : g.connections) {
+                Value cj = Value::object();
+                cj.set("id", Value::str(c.edgeId));
+                cj.set("source", Value::str(c.fromNodeId));
+                cj.set("target", Value::str(c.toNodeId));
+                cj.set("compensationDelaySamples", Value::integer(c.compensationDelaySamples));
+                conns.push(std::move(cj));
+            }
+            j.set("connections", std::move(conns));
+            Value notes = Value::array();
+            notes.push(Value::str("PDC compensa latencia de procesamiento en aristas de audio (incluye cadenas de efectos/plugins)"));
+            notes.push(Value::str("delays creativos (efectos delay) no se compensan"));
+            notes.push(Value::str("latencia de monitorizacion/dispositivo WASAPI es independiente de este plan"));
+            j.set("notes", std::move(notes));
+            return okOut(std::move(j));
+        }
+        if (name == "routing.get_levels") {
+            Value j = Value::object();
+            j.set("schemaVersion", Value::integer(1));
+            j.set("projectRevision", Value::integer(stateVersion_));
+            bool got = false;
+            if (transport.routingLevels) {
+                std::string raw = transport.routingLevels();
+                if (!raw.empty()) {
+                    auto parsed = json::parse(raw);
+                    if (parsed.value && parsed.value->isObject()) {
+                        j = *parsed.value;
+                        j.set("schemaVersion", Value::integer(1));
+                        j.set("projectRevision", Value::integer(stateVersion_));
+                        got = true;
+                    }
+                }
+            }
+            if (!got) {
+                j.set("available", Value::boolean(false));
+                j.set("playing", Value::boolean(false));
+                j.set("reason", Value::str("sin motor de audio en vivo (standalone sin audio o render offline)"));
+                j.set("levels", Value::array());
+            }
+            return okOut(std::move(j));
+        }
+    return errOut("UNSUPPORTED", "comando routing no disponible: " + name);
+}
+
+Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Value& params, const CallContext& ctx) {
+    const CommandSpec* spec = findSpec(name);
+    if (!spec) return errOut("UNSUPPORTED", "comando no disponible: " + name);
+    if (auto e = checkUnknown(params, *spec)) return errOut(*e);
+    Project& p = project_;
+    Error err;
+
+    if (name == "system.batch")
+        return errOut("INVALID_OPERATION", "system.batch se ejecuta en executeInternal");
     auto needTrack = [&](int64_t tid, Track*& out) -> std::optional<Outcome> {
         out = p.findTrack(tid);
         if (!out) return errOut("NOT_FOUND", "pista no encontrada", "trackId");
@@ -1418,6 +3647,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (!rangeCheckNum(bpm, 20, 300, "tempoBpm", err)) return errOut(err);
         Project np;
         np.id = 1; np.nextId = 2; np.name = pname; np.tempoBpm = bpm;
+        normalizeRoutingGraph(np);
         p = np;
         if (!ctx.simulate) {
             projectLease_.reset();
@@ -1438,7 +3668,21 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         std::string canon;
         if (!pathAllowed(path, canon))
             return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
-        std::string content = json::stringify(projectDocumentToJson(p), pretty);
+        int targetVersion = projectFormatVersionFor(p);
+        bool explicitVersion = false;
+        if (params.has("formatVersion")) {
+            int64_t rv = 0;
+            if (auto e = optInt(params, "formatVersion", rv)) return errOut(*e);
+            if (rv != 7 && rv != 8)
+                return errOut("VALIDATION_OUT_OF_RANGE", "formatVersion debe ser 7 u 8", "formatVersion");
+            targetVersion = static_cast<int>(rv);
+            explicitVersion = true;
+        }
+        (void)explicitVersion;
+        Error verr;
+        auto docOpt = projectDocumentToJsonVersion(p, targetVersion, &verr);
+        if (!docOpt) return errOut(verr);
+        std::string content = json::stringify(*docOpt, pretty);
         const bool simulateSave = ctx.simulate;
         if (!simulateSave) {
             // Fase 2B.1: cooperative per-path lease (duplicate sessions/procs)
@@ -1482,6 +3726,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         Value j = Value::object();
         j.set("path", Value::str(canon));
         j.set("bytes", Value::integer(static_cast<int64_t>(content.size())));
+        j.set("formatVersion", Value::integer(targetVersion));
         return okOut(std::move(j));
     }
     if (name == "project.load" || name == "project.load_backup") {
@@ -1567,6 +3812,22 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         t.pan = pan;
         if (*kind == TrackKind::Midi) t.instrument = InstrumentRef{};
         p.tracks.push_back(std::move(t));
+        {
+            Track& createdTrack = p.tracks.back();
+            RoutingNode rn;
+            rn.kind = createdTrack.kind == TrackKind::Bus ? RoutingNodeKind::Bus : RoutingNodeKind::Track;
+            rn.trackId = createdTrack.id;
+            rn.id = canonicalNodeId(rn.kind, createdTrack.id);
+            p.routing.nodes.push_back(rn);
+            RoutingConnection rc;
+            rc.id = (createdTrack.kind == TrackKind::Bus ? "busmaster." : "direct.") + std::to_string(createdTrack.id);
+            rc.sourceNodeId = rn.id;
+            rc.targetNodeId = kRoutingMasterNodeId;
+            rc.kind = RoutingConnectionKind::Direct;
+            rc.gainDb = 0.0;
+            rc.enabled = true;
+            p.routing.connections.push_back(std::move(rc));
+        }
         return okOut(trackSummaryJson(p.tracks.back()));
     }
     if (name == "track.update") {
@@ -1603,7 +3864,26 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         for (size_t i = 0; i < p.tracks.size(); ++i) {
             if (p.tracks[i].id == tid) {
+                const RoutingNode* rn = findRoutingNodeByTrackId(p.routing, tid);
+                const std::string nodeId = rn ? rn->id : std::string();
                 p.tracks.erase(p.tracks.begin() + static_cast<long>(i));
+                if (!nodeId.empty()) {
+                    p.routing.nodes.erase(std::remove_if(p.routing.nodes.begin(), p.routing.nodes.end(),
+                                                         [&](const RoutingNode& n) { return n.id == nodeId; }),
+                                          p.routing.nodes.end());
+                    p.routing.connections.erase(std::remove_if(p.routing.connections.begin(), p.routing.connections.end(),
+                        [&](const RoutingConnection& c) {
+                            return c.sourceNodeId == nodeId || c.targetNodeId == nodeId;
+                        }), p.routing.connections.end());
+                }
+                // Limpiar automatizacion que referenciaba la pista/bus eliminado.
+                p.automationLanes.erase(std::remove_if(p.automationLanes.begin(), p.automationLanes.end(),
+                    [&](const AutomationLane& l) {
+                        if (l.trackId == tid) return true;
+                        if (l.target == "sendDb" && l.effectId == tid) return true;
+                        return false;
+                    }), p.automationLanes.end());
+                syncLegacyProjectionsFromRouting(p);
                 Value j = Value::object();
                 j.set("deletedTrackId", Value::integer(tid));
                 return okOut(std::move(j));
@@ -1624,7 +3904,51 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             for (auto& n : c.notes) n.id = p.allocId();
         }
         for (auto& c : copy.audioClips) c.id = p.allocId();
+        const RoutingNode* srcNode = findRoutingNodeByTrackId(p.routing, tid);
+        const std::string srcNodeId = srcNode ? srcNode->id : std::string();
+        const Id newTrackId = copy.id;
         p.tracks.push_back(std::move(copy));
+        {
+            RoutingNode rn;
+            rn.kind = p.tracks.back().kind == TrackKind::Bus ? RoutingNodeKind::Bus : RoutingNodeKind::Track;
+            rn.trackId = newTrackId;
+            rn.id = canonicalNodeId(rn.kind, newTrackId);
+            p.routing.nodes.push_back(rn);
+            std::vector<RoutingConnection> outgoing;
+            if (!srcNodeId.empty()) {
+                for (const auto& c : p.routing.connections)
+                    if (c.sourceNodeId == srcNodeId) outgoing.push_back(c);
+            }
+            for (const auto& original : outgoing) {
+                RoutingConnection c = original;
+                c.sourceNodeId = rn.id;
+                c.metadata = Value::object();
+                const RoutingNode* dst = findRoutingNode(p.routing, c.targetNodeId);
+                if (c.kind == RoutingConnectionKind::Direct && c.targetNodeId == kRoutingMasterNodeId) {
+                    c.id = (rn.kind == RoutingNodeKind::Bus ? "busmaster." : "direct.") + std::to_string(newTrackId);
+                } else if (c.kind == RoutingConnectionKind::Send && dst) {
+                    c.id = "send." + std::to_string(newTrackId) + "." + std::to_string(dst->trackId);
+                } else if (c.kind == RoutingConnectionKind::Sidechain && dst) {
+                    c.id = "sidechain." + std::to_string(newTrackId) + "." + std::to_string(dst->trackId) + "." +
+                           std::to_string(c.targetEffectId);
+                } else {
+                    c.id = nextConnectionId(p.routing, "route");
+                }
+                if (findRoutingConnection(p.routing, c.id)) c.id = nextConnectionId(p.routing, "route");
+                p.routing.connections.push_back(std::move(c));
+            }
+            if (outgoing.empty()) {
+                RoutingConnection rc;
+                rc.id = (rn.kind == RoutingNodeKind::Bus ? "busmaster." : "direct.") + std::to_string(newTrackId);
+                rc.sourceNodeId = rn.id;
+                rc.targetNodeId = kRoutingMasterNodeId;
+                rc.kind = RoutingConnectionKind::Direct;
+                rc.gainDb = 0.0;
+                rc.enabled = true;
+                p.routing.connections.push_back(std::move(rc));
+            }
+        }
+        syncLegacyProjectionsFromRouting(p);
         return okOut(trackSummaryJson(p.tracks.back()));
     }
     if (name == "midi.create_clip" || name == "midi.list_clips" || name == "midi.get_clip" ||
@@ -2720,12 +5044,13 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         Track* t = nullptr;
         if (auto o = needTrack(tid, t)) return *o;
+        syncLegacyProjectionsFromRouting(p);
         auto sendsJson = [&](const Track& tr) {
             Value arr = Value::array();
-            for (const auto& s : tr.sends) {
+            for (const auto& snd : tr.sends) {
                 Value sj = Value::object();
-                sj.set("busTrackId", Value::integer(s.busTrackId));
-                sj.set("gainDb", Value::number(s.gainDb));
+                sj.set("busTrackId", Value::integer(snd.busTrackId));
+                sj.set("gainDb", Value::number(snd.gainDb));
                 arr.push(std::move(sj));
             }
             return arr;
@@ -2733,33 +5058,53 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (name == "mixer.list_sends") return okOut(sendsJson(*t));
         int64_t busId = 0;
         if (auto e = reqInt(params, "busTrackId", busId, *spec)) return errOut(*e);
+        const std::string srcNodeId = trackNodeIdFor(p, tid);
+        const std::string dstNodeId = trackNodeIdFor(p, busId);
+        auto findSendConn = [&]() -> RoutingConnection* {
+            for (auto& c : p.routing.connections) {
+                if (c.kind == RoutingConnectionKind::Send && c.sourceNodeId == srcNodeId && c.targetNodeId == dstNodeId)
+                    return &c;
+            }
+            return nullptr;
+        };
         if (name == "mixer.create_send") {
             const Track* bus = p.findTrack(busId);
             if (!bus) return errOut("NOT_FOUND", "bus no encontrado", "busTrackId");
             if (bus->kind != TrackKind::Bus) return errOut("CONFLICT", "el destino de un send debe ser un bus", "busTrackId");
-            if (busId == tid) return errOut("CONFLICT", "una pista no puede enviarse a sí misma", "busTrackId");
-            for (const auto& s : t->sends) if (s.busTrackId == busId) return errOut("CONFLICT", "send duplicado a ese bus");
+            if (busId == tid) return errOut("CONFLICT", "una pista no puede enviarse a si misma", "busTrackId");
+            if (findSendConn()) return errOut("CONFLICT", "send duplicado a ese bus");
             double gdb = 0.0;
             if (auto e = optNum(params, "gainDb", gdb)) return errOut(*e);
             if (!rangeCheckNum(gdb, -60, 12, "gainDb", err)) return errOut(err);
-            t->sends.push_back(SendRef{busId, gdb});
+            RoutingConnection c;
+            c.id = "send." + std::to_string(tid) + "." + std::to_string(busId);
+            if (findRoutingConnection(p.routing, c.id)) c.id = nextConnectionId(p.routing, "route");
+            c.sourceNodeId = srcNodeId;
+            c.targetNodeId = dstNodeId;
+            c.kind = RoutingConnectionKind::Send;
+            c.gainDb = gdb;
+            c.enabled = true;
+            c.sendMode = RoutingSendMode::PostFader;
+            p.routing.connections.push_back(std::move(c));
+            syncLegacyProjectionsFromRouting(p);
             return okOut(sendsJson(*t));
         }
-        SendRef* found = nullptr;
-        for (auto& s : t->sends) if (s.busTrackId == busId) found = &s;
-        if (!found) return errOut("NOT_FOUND", "send no encontrado", "busTrackId");
+        RoutingConnection* conn = findSendConn();
+        if (!conn) return errOut("NOT_FOUND", "send no encontrado", "busTrackId");
         if (name == "mixer.update_send") {
             const Value* vv = params.find("gainDb");
-            if (!vv || !vv->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "gainDb numérico requerido", "gainDb");
+            if (!vv || !vv->isNumber()) return errOut("VALIDATION_INVALID_TYPE", "gainDb numerico requerido", "gainDb");
             if (!rangeCheckNum(vv->asDouble(), -60, 12, "gainDb", err)) return errOut(err);
-            found->gainDb = vv->asDouble();
+            conn->gainDb = vv->asDouble();
+            syncLegacyProjectionsFromRouting(p);
             return okOut(sendsJson(*t));
         }
-        t->sends.erase(std::remove_if(t->sends.begin(), t->sends.end(),
-                                      [&](const SendRef& s) { return s.busTrackId == busId; }),
-                       t->sends.end());
+        p.routing.connections.erase(std::remove_if(p.routing.connections.begin(), p.routing.connections.end(),
+            [&](const RoutingConnection& c) { return c.id == conn->id; }), p.routing.connections.end());
+        syncLegacyProjectionsFromRouting(p);
         return okOut(sendsJson(*t));
     }
+    // routing.* se despacha en handleRouting (fuera del frame de handle).
     if (name == "marker.create" || name == "marker.list" || name == "marker.delete") {
         if (name == "marker.list") {
             Value arr = Value::array();
@@ -4124,668 +6469,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("value", Value::number(vv->asDouble()));
         return okOut(std::move(j));
     }
-    if (name.rfind("library.", 0) == 0) {
-        loadLibraryDb();
-        auto& libsArr = libraryDb_.findMut("libraries")->asArrayMut();
-        auto& entriesArr = libraryDb_.findMut("entries")->asArrayMut();
-        auto& colsArr = libraryDb_.findMut("collections")->asArrayMut();
-        auto nowSecs = []() {
-            return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(
-                                            std::chrono::system_clock::now().time_since_epoch())
-                                            .count());
-        };
-        auto findLibIdx = [&](const std::string& id) -> int {
-            for (size_t i = 0; i < libsArr.size(); ++i)
-                if (libsArr[i].find("id") && libsArr[i].find("id")->asString() == id) return static_cast<int>(i);
-            return -1;
-        };
-        auto findEntryIdx = [&](const std::string& path) -> int {
-            // Normaliza separadores/forma canonica: el cliente puede enviar '/' o '\'.
-            std::string target = canonicalString(fs::path(path));
-            for (size_t i = 0; i < entriesArr.size(); ++i) {
-                if (!entriesArr[i].find("path")) continue;
-                if (canonicalString(fs::path(entriesArr[i].find("path")->asString())) == target)
-                    return static_cast<int>(i);
-            }
-            return -1;
-        };
-        auto contentHashOf = [](const fs::path& fp, uint64_t size) {
-            std::ifstream in(fp, std::ios::binary);
-            if (!in) return std::string();
-            uint64_t h = 1469598103934665603ull;
-            std::vector<unsigned char> buf(65536);
-            size_t want = static_cast<size_t>(std::min<uint64_t>(size, 65536));
-            if (want > 0) {
-                in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(want));
-                std::streamsize got = in.gcount();
-                for (std::streamsize i = 0; i < got; ++i) {
-                    h ^= buf[static_cast<size_t>(i)];
-                    h *= 1099511628211ull;
-                }
-            }
-            char hb[32];
-            std::snprintf(hb, sizeof(hb), "%016llx", static_cast<unsigned long long>(h));
-            return std::string(hb);
-        };
-        struct ScanCounts { int added = 0, updated = 0, removed = 0, unchanged = 0; bool available = true; };
-        auto scanLibrary = [&](int libIdx, bool apply) -> ScanCounts {
-            ScanCounts sc;
-            Value& lib = libsArr[static_cast<size_t>(libIdx)];
-            std::string libId = lib.find("id")->asString();
-            std::string root = lib.find("path")->asString();
-            std::error_code ec;
-            std::map<std::string, Value> oldByPath;
-            std::vector<Value> fresh;
-            for (const auto& e : entriesArr)
-                if (e.find("libraryId") && e.find("libraryId")->asString() == libId)
-                    oldByPath[e.find("path")->asString()] = e;
-            if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
-                sc.available = false;
-                sc.unchanged = static_cast<int>(oldByPath.size());
-                if (apply) {
-                    lib.set("available", Value::boolean(false));
-                    if (!ctx.simulate) saveLibraryDb();
-                }
-                return sc;
-            }
-            std::set<std::string> seen;
-            for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-                if (!it->is_regular_file(ec)) continue;
-                std::string fname = it->path().filename().string();
-                std::string low = fname;
-                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                bool audioExt = low.ends_with(".wav") || low.ends_with(".aiff") || low.ends_with(".aif") ||
-                                low.ends_with(".flac") || low.ends_with(".mp3") || low.ends_with(".ogg");
-                if (!audioExt) continue;
-                std::string pathStr = canonicalString(it->path());
-                seen.insert(pathStr);
-                uint64_t fsize = fs::file_size(it->path(), ec);
-                int64_t mtime = static_cast<int64_t>(fs::last_write_time(it->path(), ec).time_since_epoch().count());
-                auto oldIt = oldByPath.find(pathStr);
-                if (oldIt != oldByPath.end() && oldIt->second.find("size") &&
-                    oldIt->second.find("size")->asInt() == static_cast<int64_t>(fsize) &&
-                    oldIt->second.find("mtimeTicks") && oldIt->second.find("mtimeTicks")->asInt() == mtime) {
-                    fresh.push_back(oldIt->second);
-                    ++sc.unchanged;
-                    continue;
-                }
-                audio::AudioFileMeta meta = audio::probeAudioFile(pathStr, true);
-                Value e = Value::object();
-                e.set("path", Value::str(pathStr));
-                e.set("libraryId", Value::str(libId));
-                e.set("name", Value::str(fname));
-                e.set("format", Value::str(meta.format.empty() ? low.substr(low.find_last_of('.') + 1) : meta.format));
-                e.set("size", Value::integer(static_cast<int64_t>(fsize)));
-                e.set("mtimeTicks", Value::integer(mtime));
-                e.set("readable", Value::boolean(meta.decodedOk));
-                if (!meta.error.empty()) e.set("error", Value::str(meta.error));
-                e.set("sampleRate", Value::integer(meta.sampleRate));
-                e.set("channels", Value::integer(meta.channels));
-                e.set("frames", Value::integer(meta.frames));
-                e.set("durationSeconds", Value::number(meta.durationSeconds));
-                e.set("bitDepth", Value::integer(meta.bitDepth));
-                e.set("contentHash", Value::str(contentHashOf(it->path(), fsize)));
-                e.set("addedAt", Value::integer(nowSecs()));
-                // BPM/tonalidad estimados solo con audio decodificado.
-                double bpm = 0.0;
-                std::string keyName;
-                double keyConf = 0.0;
-                if (meta.decodedOk) {
-                    bpm = audio::estimateBpm(meta.decoded);
-                    keyName = audio::estimateKey(meta.decoded, &keyConf);
-                }
-                e.set("bpm", Value::number(bpm));
-                e.set("bpmEstimated", Value::boolean(bpm > 0));
-                e.set("key", Value::str(keyName));
-                e.set("keyEstimated", Value::boolean(!keyName.empty()));
-                e.set("keyConfidence", Value::number(keyConf));
-                if (!meta.peaks.empty()) {
-                    Value pk = Value::array();
-                    for (float pv : meta.peaks) pk.push(Value::number(static_cast<double>(pv)));
-                    e.set("peaks", std::move(pk));
-                }
-                // Conservar etiquetas/favorito/manual si el archivo ya existia.
-                Value tags = Value::array();
-                bool fav = false;
-                if (oldIt != oldByPath.end()) {
-                    if (oldIt->second.find("tags") && oldIt->second.find("tags")->isArray()) tags = *oldIt->second.find("tags");
-                    if (oldIt->second.find("favorite") && oldIt->second.find("favorite")->asBool()) fav = true;
-                    if (oldIt->second.find("bpm") && oldIt->second.find("bpmEstimated") &&
-                        !oldIt->second.find("bpmEstimated")->asBool()) {
-                        e.set("bpm", *oldIt->second.find("bpm"));
-                        e.set("bpmEstimated", Value::boolean(false));
-                    }
-                    if (oldIt->second.find("key") && oldIt->second.find("keyEstimated") &&
-                        !oldIt->second.find("keyEstimated")->asBool()) {
-                        e.set("key", *oldIt->second.find("key"));
-                        e.set("keyEstimated", Value::boolean(false));
-                    }
-                    if (oldIt->second.find("addedAt")) e.set("addedAt", *oldIt->second.find("addedAt"));
-                    ++sc.updated;
-                } else {
-                    ++sc.added;
-                }
-                e.set("tags", std::move(tags));
-                e.set("favorite", Value::boolean(fav));
-                fresh.push_back(std::move(e));
-            }
-            for (const auto& kv : oldByPath)
-                if (!seen.count(kv.first)) ++sc.removed;
-            if (apply) {
-                std::vector<Value> kept;
-                for (const auto& e : entriesArr)
-                    if (!(e.find("libraryId") && e.find("libraryId")->asString() == libId)) kept.push_back(e);
-                for (auto& e : fresh) kept.push_back(e);
-                entriesArr = kept;
-                lib.set("available", Value::boolean(true));
-                lib.set("lastScanAt", Value::integer(nowSecs()));
-                // Podar colecciones: quitar rutas que ya no estan en la BD.
-                std::set<std::string> alive;
-                for (const auto& e : entriesArr) alive.insert(e.find("path")->asString());
-                for (auto& col : colsArr) {
-                    if (!col.find("items") || !col.find("items")->isArray()) continue;
-                    Value items = Value::array();
-                    for (const auto& ip : col.find("items")->asArray())
-                        if (alive.count(ip.asString())) items.push(ip);
-                    col.set("items", std::move(items));
-                }
-                if (!ctx.simulate) saveLibraryDb();
-            }
-            return sc;
-        };
-        auto duplicateGroupsOf = [&]() {
-            std::map<std::string, std::vector<std::string>> byHash;
-            for (const auto& e : entriesArr) {
-                if (!e.find("contentHash") || e.find("contentHash")->asString().empty()) continue;
-                if (!e.find("size") || e.find("size")->asInt() <= 0) continue;
-                byHash[e.find("contentHash")->asString() + ":" + std::to_string(e.find("size")->asInt())]
-                    .push_back(e.find("path")->asString());
-            }
-            Value groups = Value::array();
-            for (const auto& kv : byHash) {
-                if (kv.second.size() < 2) continue;
-                Value g = Value::array();
-                for (const auto& pp : kv.second) g.push(Value::str(pp));
-                groups.push(std::move(g));
-            }
-            return groups;
-        };
-        if (name == "library.list") {
-            Value j = Value::object();
-            Value libs = Value::array();
-            for (const auto& lib : libsArr) {
-                int64_t cnt = 0;
-                for (const auto& e : entriesArr)
-                    if (e.find("libraryId") && e.find("libraryId")->asString() == lib.find("id")->asString()) ++cnt;
-                Value lj = Value::object();
-                lj.set("id", *lib.find("id"));
-                lj.set("name", *lib.find("name"));
-                lj.set("path", *lib.find("path"));
-                lj.set("available", Value::boolean(lib.find("available") ? lib.find("available")->asBool() : false));
-                lj.set("lastScanAt", Value::integer(lib.find("lastScanAt") ? lib.find("lastScanAt")->asInt() : 0));
-                lj.set("entryCount", Value::integer(cnt));
-                libs.push(std::move(lj));
-            }
-            j.set("libraries", std::move(libs));
-            Value cols = Value::array();
-            for (const auto& col : colsArr) {
-                Value cj = Value::object();
-                cj.set("id", *col.find("id"));
-                cj.set("name", *col.find("name"));
-                cj.set("count", Value::integer(col.find("items") ? static_cast<int64_t>(col.find("items")->asArray().size()) : 0));
-                cols.push(std::move(cj));
-            }
-            j.set("collections", std::move(cols));
-            return okOut(std::move(j));
-        }
-        if (name == "library.add") {
-            std::string path, libName;
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            optStr(params, "name", libName);
-            std::string canon;
-            if (!pathAllowed(path, canon))
-                return errOut("PERMISSION_DENIED", "path fuera de los directorios permitidos: " + path, "path");
-            std::error_code ec;
-            if (!fs::is_directory(canon, ec))
-                return errOut("IO_ERROR", "la ruta no es una carpeta existente: " + canon, "path");
-            if (libName.empty()) libName = fs::path(canon).filename().string();
-            int64_t nid = libraryDb_.find("nextId") ? libraryDb_.find("nextId")->asInt() : 1000;
-            std::string id = "lib-" + std::to_string(nid);
-            libraryDb_.set("nextId", Value::integer(nid + 1));
-            Value lib = Value::object();
-            lib.set("id", Value::str(id));
-            lib.set("name", Value::str(libName));
-            lib.set("path", Value::str(canon));
-            lib.set("available", Value::boolean(true));
-            lib.set("lastScanAt", Value::integer(0));
-            libsArr.push_back(lib);
-            int libIdx = static_cast<int>(libsArr.size()) - 1;
-            ScanCounts sc = scanLibrary(libIdx, !ctx.simulate);
-            Value j = Value::object();
-            j.set("id", Value::str(id));
-            j.set("name", Value::str(libName));
-            j.set("path", Value::str(canon));
-            j.set("available", Value::boolean(sc.available));
-            j.set("added", Value::integer(sc.added));
-            j.set("updated", Value::integer(sc.updated));
-            j.set("removed", Value::integer(sc.removed));
-            j.set("unchanged", Value::integer(sc.unchanged));
-            return okOut(std::move(j));
-        }
-        if (name == "library.remove") {
-            std::string id;
-            if (auto e = reqStr(params, "libraryId", id)) return errOut(*e);
-            int li = findLibIdx(id);
-            if (li < 0) return errOut("NOT_FOUND", "biblioteca no encontrada: " + id, "libraryId");
-            std::set<std::string> removedPaths;
-            for (const auto& e : entriesArr)
-                if (e.find("libraryId") && e.find("libraryId")->asString() == id) removedPaths.insert(e.find("path")->asString());
-            libsArr.erase(libsArr.begin() + li);
-            entriesArr.erase(std::remove_if(entriesArr.begin(), entriesArr.end(),
-                                            [&](const Value& e) {
-                                                return e.find("libraryId") && e.find("libraryId")->asString() == id;
-                                            }),
-                             entriesArr.end());
-            for (auto& col : colsArr) {
-                if (!col.find("items") || !col.find("items")->isArray()) continue;
-                Value items = Value::array();
-                for (const auto& ip : col.find("items")->asArray())
-                    if (!removedPaths.count(ip.asString())) items.push(ip);
-                col.set("items", std::move(items));
-            }
-            if (!ctx.simulate) saveLibraryDb();
-            Value j = Value::object();
-            j.set("removedLibraryId", Value::str(id));
-            j.set("removedEntries", Value::integer(static_cast<int64_t>(removedPaths.size())));
-            return okOut(std::move(j));
-        }
-        if (name == "library.scan") {
-            std::string onlyId;
-            optStr(params, "libraryId", onlyId);
-            if (!ctx.simulate) loadLibraryDb();
-            Value results = Value::array();
-            auto runOne = [&](int li) {
-                ScanCounts sc = scanLibrary(li, !ctx.simulate);
-                Value rj = Value::object();
-                rj.set("libraryId", *libsArr[static_cast<size_t>(li)].find("id"));
-                rj.set("available", Value::boolean(sc.available));
-                rj.set("added", Value::integer(sc.added));
-                rj.set("updated", Value::integer(sc.updated));
-                rj.set("removed", Value::integer(sc.removed));
-                rj.set("unchanged", Value::integer(sc.unchanged));
-                return rj;
-            };
-            if (!onlyId.empty()) {
-                int li = findLibIdx(onlyId);
-                if (li < 0) return errOut("NOT_FOUND", "biblioteca no encontrada: " + onlyId, "libraryId");
-                results.push(runOne(li));
-            } else {
-                for (size_t i = 0; i < libsArr.size(); ++i) results.push(runOne(static_cast<int>(i)));
-            }
-            Value j = Value::object();
-            j.set("libraries", std::move(results));
-            j.set("duplicateGroups", duplicateGroupsOf());
-            return okOut(std::move(j));
-        }
-        if (name == "library.index") {
-            const Value* arr = params.find("directories");
-            if (!arr || !arr->isArray()) return errOut("VALIDATION_MISSING_FIELD", "directories (array) requerido", "directories");
-            Value entries = Value::array();
-            int64_t count = 0;
-            for (const auto& dv : arr->asArray()) {
-                if (!dv.isString()) return errOut("VALIDATION_INVALID_TYPE", "directories debe contener textos", "directories");
-                std::string canon;
-                if (!pathAllowed(dv.asString(), canon))
-                    return errOut("PERMISSION_DENIED", "directorio fuera de los permitidos: " + dv.asString(), "directories");
-                std::error_code ec;
-                if (!fs::exists(canon)) continue;
-                for (auto it = fs::recursive_directory_iterator(canon, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-                    if (count >= 5000) break;
-                    if (!it->is_regular_file(ec)) continue;
-                    std::string fname = it->path().filename().string();
-                    std::string low = fname;
-                    for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                    bool audioExt = low.ends_with(".wav") || low.ends_with(".aiff") || low.ends_with(".aif") ||
-                                    low.ends_with(".flac") || low.ends_with(".mp3") || low.ends_with(".ogg");
-                    if (!audioExt) continue;
-                    audio::AudioFileMeta meta = audio::probeAudioFile(it->path().string(), false);
-                    Value entry = Value::object();
-                    entry.set("path", Value::str(it->path().string()));
-                    entry.set("name", Value::str(fname));
-                    entry.set("format", Value::str(meta.format));
-                    entry.set("readable", Value::boolean(meta.decodedOk));
-                    if (!meta.error.empty()) entry.set("error", Value::str(meta.error));
-                    entry.set("sampleRate", Value::integer(meta.sampleRate));
-                    entry.set("channels", Value::integer(meta.channels));
-                    entry.set("frames", Value::integer(meta.frames));
-                    entry.set("durationSeconds", Value::number(meta.durationSeconds));
-                    entry.set("bitDepth", Value::integer(meta.bitDepth));
-                    entries.push(std::move(entry));
-                    ++count;
-                }
-                if (count >= 5000) break;
-            }
-            Value out = Value::object();
-            out.set("entries", entries);
-            out.set("count", Value::integer(count));
-            if (!ctx.simulate) setLibraryIndex(out.find("entries")->asArray().empty() ? Value::array() : *out.find("entries"));
-            return okOut(std::move(out));
-        }
-        if (name == "library.search") {
-            std::string query, onlyLib, tag, colId, fmt, sortBy = "name";
-            optStr(params, "query", query);
-            optStr(params, "libraryId", onlyLib);
-            optStr(params, "tag", tag);
-            optStr(params, "collectionId", colId);
-            optStr(params, "format", fmt);
-            optStr(params, "sortBy", sortBy);
-            bool favOnly = false;
-            if (params.has("favorite")) favOnly = params.find("favorite")->asBool();
-            double minDur = -1, maxDur = -1;
-            optNum(params, "minDurationSeconds", minDur);
-            optNum(params, "maxDurationSeconds", maxDur);
-            if (sortBy != "name" && sortBy != "duration" && sortBy != "added")
-                return errOut("VALIDATION_OUT_OF_RANGE", "sortBy debe ser name|duration|added", "sortBy");
-            int64_t limit = 500;
-            if (auto e = optInt(params, "limit", limit)) return errOut(*e);
-            if (limit < 1 || limit > 5000) return errOut("VALIDATION_OUT_OF_RANGE", "limit fuera de 1..5000", "limit");
-            std::string q = query;
-            for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            std::set<std::string> colPaths;
-            if (!colId.empty()) {
-                bool foundCol = false;
-                for (const auto& col : colsArr) {
-                    if (col.find("id") && col.find("id")->asString() == colId) {
-                        foundCol = true;
-                        if (col.find("items"))
-                            for (const auto& ip : col.find("items")->asArray()) colPaths.insert(ip.asString());
-                    }
-                }
-                if (!foundCol) return errOut("NOT_FOUND", "coleccion no encontrada: " + colId, "collectionId");
-            }
-            auto entryMatches = [&](const Value& e) {
-                std::string nm = e.find("name") ? e.find("name")->asString() : "";
-                std::string low = nm;
-                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                if (!q.empty() && low.find(q) == std::string::npos) return false;
-                if (!onlyLib.empty() && !(e.find("libraryId") && e.find("libraryId")->asString() == onlyLib)) return false;
-                if (!fmt.empty() && !(e.find("format") && e.find("format")->asString() == fmt)) return false;
-                if (favOnly && !(e.find("favorite") && e.find("favorite")->asBool())) return false;
-                double dur = e.find("durationSeconds") ? e.find("durationSeconds")->asDouble() : 0.0;
-                if (minDur >= 0 && dur < minDur) return false;
-                if (maxDur >= 0 && dur > maxDur) return false;
-                if (!tag.empty()) {
-                    bool has = false;
-                    if (e.find("tags") && e.find("tags")->isArray())
-                        for (const auto& tv : e.find("tags")->asArray())
-                            if (tv.asString() == tag) has = true;
-                    if (!has) return false;
-                }
-                if (!colId.empty() && !colPaths.count(e.find("path")->asString())) return false;
-                return true;
-            };
-            auto publicEntry = [](const Value& e) {
-                Value j = e;
-                // Sin picos en la busqueda (ligero); get_metadata los incluye.
-                auto& obj = j.asObjectMut();
-                obj.erase(std::remove_if(obj.begin(), obj.end(),
-                                         [](const std::pair<std::string, Value>& kv) { return kv.first == "peaks"; }),
-                          obj.end());
-                return j;
-            };
-            if (!entriesArr.empty()) {
-                std::vector<Value> hits;
-                for (const auto& e : entriesArr)
-                    if (entryMatches(e)) hits.push_back(publicEntry(e));
-                std::sort(hits.begin(), hits.end(), [&](const Value& a, const Value& b) {
-                    if (sortBy == "duration") {
-                        double da = a.find("durationSeconds") ? a.find("durationSeconds")->asDouble() : 0;
-                        double db = b.find("durationSeconds") ? b.find("durationSeconds")->asDouble() : 0;
-                        return da < db;
-                    }
-                    if (sortBy == "added") {
-                        int64_t aa = a.find("addedAt") ? a.find("addedAt")->asInt() : 0;
-                        int64_t bb = b.find("addedAt") ? b.find("addedAt")->asInt() : 0;
-                        return aa < bb;
-                    }
-                    std::string na = a.find("name") ? a.find("name")->asString() : "";
-                    std::string nb = b.find("name") ? b.find("name")->asString() : "";
-                    return na < nb;
-                });
-                if (static_cast<int64_t>(hits.size()) > limit) hits.resize(static_cast<size_t>(limit));
-                Value arr = Value::array();
-                for (auto& h : hits) arr.push(std::move(h));
-                return okOut(arr);
-            }
-            if (!hasLibraryIndex()) return errOut("INVALID_OPERATION", "aún no hay índice: ejecuta library.index primero");
-            Value hits = Value::array();
-            for (const auto& e : lastLibrary_.asArray()) {
-                std::string nm = e.find("name")->asString();
-                std::string low = nm;
-                for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                if (q.empty() || low.find(q) != std::string::npos) hits.push(e);
-            }
-            return okOut(hits);
-        }
-        if (name == "library.get_metadata") {
-            std::string path;
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            int ei = findEntryIdx(path);
-            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
-            return okOut(entriesArr[static_cast<size_t>(ei)]);
-        }
-        if (name == "library.set_tags") {
-            std::string path;
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            int ei = findEntryIdx(path);
-            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
-            const Value* tags = params.find("tags");
-            if (!tags || !tags->isArray()) return errOut("VALIDATION_INVALID_TYPE", "tags debe ser array", "tags");
-            Value out = Value::array();
-            std::set<std::string> seen;
-            for (const auto& tv : tags->asArray()) {
-                if (!tv.isString()) return errOut("VALIDATION_INVALID_TYPE", "tags debe contener textos", "tags");
-                std::string t = tv.asString();
-                if (t.size() > 64) return errOut("VALIDATION_OUT_OF_RANGE", "etiqueta demasiado larga", "tags");
-                if (!t.empty() && seen.insert(t).second) out.push(Value::str(t));
-            }
-            if (out.asArray().size() > 32) return errOut("VALIDATION_OUT_OF_RANGE", "maximo 32 etiquetas", "tags");
-            entriesArr[static_cast<size_t>(ei)].set("tags", out);
-            if (!ctx.simulate) saveLibraryDb();
-            return okOut(Value::object());
-        }
-        if (name == "library.set_favorite") {
-            std::string path;
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            bool fav = false;
-            if (auto e = optBool(params, "favorite", fav)) return errOut(*e);
-            int ei = findEntryIdx(path);
-            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
-            entriesArr[static_cast<size_t>(ei)].set("favorite", Value::boolean(fav));
-            if (!ctx.simulate) saveLibraryDb();
-            return okOut(Value::object());
-        }
-        if (name == "library.set_metadata") {
-            std::string path;
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            int ei = findEntryIdx(path);
-            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
-            Value& e = entriesArr[static_cast<size_t>(ei)];
-            if (params.has("bpm")) {
-                double bpm = 0;
-                if (auto err = optNum(params, "bpm", bpm)) return errOut(*err);
-                if (!(bpm >= 20.0 && bpm <= 300.0)) return errOut("VALIDATION_OUT_OF_RANGE", "bpm fuera de 20..300", "bpm");
-                e.set("bpm", Value::number(bpm));
-                e.set("bpmEstimated", Value::boolean(false));
-            }
-            if (params.has("key")) {
-                std::string k;
-                if (auto err2 = optStr(params, "key", k)) return errOut(*err2);
-                if (k.size() > 24) return errOut("VALIDATION_OUT_OF_RANGE", "key demasiado larga", "key");
-                e.set("key", Value::str(k));
-                e.set("keyEstimated", Value::boolean(false));
-            }
-            if (!ctx.simulate) saveLibraryDb();
-            return okOut(e);
-        }
-        if (name == "library.preview" || name == "library.stop_preview") {
-            if (name == "library.stop_preview") {
-                if (!ctx.simulate && transport.previewStop) transport.previewStop();
-                if (!ctx.simulate) lastPreviewPath_.clear();
-                return okOut(Value::object());
-            }
-            std::string path;
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            int ei = findEntryIdx(path);
-            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
-            if (!entriesArr[static_cast<size_t>(ei)].find("readable") ||
-                !entriesArr[static_cast<size_t>(ei)].find("readable")->asBool())
-                return errOut("CONFLICT", "formato sin decodificacion en este motor (solo metadatos)", "path");
-            Value prm = Value::object();
-            prm.set("path", *entriesArr[static_cast<size_t>(ei)].find("path"));
-            ExecResult inner = executeNested("audio.preview", prm, ctx);
-            if (!inner.ok) return errOut(inner.error);
-            return okOut(inner.result);
-        }
-        if (name == "library.get_collections") {
-            Value arr = Value::array();
-            for (const auto& col : colsArr) {
-                Value cj = Value::object();
-                cj.set("id", *col.find("id"));
-                cj.set("name", *col.find("name"));
-                Value items = Value::array();
-                if (col.find("items"))
-                    for (const auto& ip : col.find("items")->asArray()) items.push(ip);
-                cj.set("items", std::move(items));
-                arr.push(std::move(cj));
-            }
-            return okOut(arr);
-        }
-        if (name == "library.create_collection") {
-            std::string cname;
-            if (auto e = reqStr(params, "name", cname)) return errOut(*e);
-            if (cname.empty() || cname.size() > 128) return errOut("VALIDATION_OUT_OF_RANGE", "nombre de coleccion invalido", "name");
-            int64_t nid = libraryDb_.find("nextId") ? libraryDb_.find("nextId")->asInt() : 1000;
-            std::string id = "col-" + std::to_string(nid);
-            libraryDb_.set("nextId", Value::integer(nid + 1));
-            Value col = Value::object();
-            col.set("id", Value::str(id));
-            col.set("name", Value::str(cname));
-            col.set("items", Value::array());
-            colsArr.push_back(col);
-            if (!ctx.simulate) saveLibraryDb();
-            Value j = Value::object();
-            j.set("id", Value::str(id));
-            j.set("name", Value::str(cname));
-            return okOut(std::move(j));
-        }
-        if (name == "library.add_to_collection" || name == "library.remove_from_collection") {
-            std::string colId, path;
-            if (auto e = reqStr(params, "collectionId", colId)) return errOut(*e);
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            int ci = -1;
-            for (size_t i = 0; i < colsArr.size(); ++i)
-                if (colsArr[i].find("id") && colsArr[i].find("id")->asString() == colId) ci = static_cast<int>(i);
-            if (ci < 0) return errOut("NOT_FOUND", "coleccion no encontrada: " + colId, "collectionId");
-            Value& col = colsArr[static_cast<size_t>(ci)];
-            if (name == "library.add_to_collection") {
-                int ei = findEntryIdx(path);
-                if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
-                std::string storedPath = entriesArr[static_cast<size_t>(ei)].find("path")->asString();
-                auto& items = col.findMut("items")->asArrayMut();
-                bool exists = false;
-                for (const auto& ip : items)
-                    if (canonicalString(fs::path(ip.asString())) == canonicalString(fs::path(storedPath))) exists = true;
-                if (!exists) items.push_back(Value::str(storedPath));
-            } else {
-                auto& items = col.findMut("items")->asArrayMut();
-                std::string target = canonicalString(fs::path(path));
-                items.erase(std::remove_if(items.begin(), items.end(),
-                                           [&](const Value& v) {
-                                               return canonicalString(fs::path(v.asString())) == target;
-                                           }),
-                            items.end());
-            }
-            if (!ctx.simulate) saveLibraryDb();
-            return okOut(Value::object());
-        }
-        if (name == "library.load_sample") {
-            std::string path, target = "playlist";
-            if (auto e = reqStr(params, "path", path)) return errOut(*e);
-            optStr(params, "target", target);
-            int ei = findEntryIdx(path);
-            if (ei < 0) return errOut("NOT_FOUND", "entrada no indexada: " + path, "path");
-            const Value& entry = entriesArr[static_cast<size_t>(ei)];
-            std::string storedPath = entry.find("path") ? entry.find("path")->asString() : path;
-            if (!entry.find("readable") || !entry.find("readable")->asBool())
-                return errOut("CONFLICT", "formato sin decodificacion en este motor (solo metadatos)", "path");
-            int64_t startTick = -1;
-            optInt(params, "startTick", startTick);
-            Value j = Value::object();
-            if (target == "sampler") {
-                int64_t tid = 0;
-                if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
-                Track* t = nullptr;
-                if (auto o = needTrack(tid, t)) return *o;
-                if (t->kind != TrackKind::Midi) return errOut("CONFLICT", "el sampler requiere una pista MIDI", "trackId");
-                const audio::NativeInstrumentDef* def = audio::findNativeInstrument("dawai.sampler");
-                InstrumentRef ref;
-                ref.kind = "dawai.sampler:" + storedPath;
-                if (def && !def->presets.empty()) {
-                    ref.preset = def->presets[0].name;
-                    ref.params = def->presets[0].values;
-                }
-                t->instrument = ref;
-                j.set("trackId", Value::integer(tid));
-                j.set("target", Value::str("sampler"));
-                j.set("instrumentId", Value::str("dawai.sampler"));
-                return okOut(std::move(j));
-            }
-            if (target != "playlist")
-                return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser playlist|sampler (drums: voces sintetizadas, sin muestras)", "target");
-            Track* t = nullptr;
-            bool createdTrack = false;
-            if (params.has("trackId")) {
-                int64_t tid = 0;
-                if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
-                if (auto o = needTrack(tid, t)) return *o;
-                if (t->kind != TrackKind::Audio) return errOut("CONFLICT", "el destino debe ser una pista de audio", "trackId");
-            } else {
-                for (auto& cand : p.tracks)
-                    if (cand.kind == TrackKind::Audio) { t = &cand; break; }
-                if (!t) {
-                    Track nt;
-                    nt.id = p.allocId();
-                    nt.kind = TrackKind::Audio;
-                    nt.name = fs::path(path).stem().string();
-                    p.tracks.push_back(std::move(nt));
-                    t = &p.tracks.back();
-                    createdTrack = true;
-                }
-            }
-            if (startTick < 0) {
-                startTick = 0;
-                for (const auto& ac : t->audioClips) startTick = std::max(startTick, ac.startTick + ac.lengthTicks);
-            }
-            double dur = entry.find("durationSeconds") ? entry.find("durationSeconds")->asDouble() : 0.0;
-            int64_t lenTicks = std::max<int64_t>(1, p.secondsToTicks(dur));
-            AudioClip ac;
-            ac.id = p.allocId();
-            ac.name = fs::path(storedPath).filename().string();
-            ac.startTick = startTick;
-            ac.lengthTicks = lenTicks;
-            ac.sourcePath = storedPath;
-            t->audioClips.push_back(std::move(ac));
-            j.set("trackId", Value::integer(t->id));
-            j.set("clipId", Value::integer(t->audioClips.back().id));
-            j.set("createdTrack", Value::boolean(createdTrack));
-            j.set("startTick", Value::integer(startTick));
-            j.set("lengthTicks", Value::integer(lenTicks));
-            j.set("target", Value::str("playlist"));
-            return okOut(std::move(j));
-        }
-        return errOut("UNSUPPORTED", "comando de biblioteca no soportado: " + name);
-    }
+    // library.* se despacha en handleLibrary (fuera del frame de handle).
     // ---- Fase 2 Bloque 1: cadenas de efectos internos
     if (name == "effects.list" || name == "effects.add" || name == "effects.remove" ||
         name == "effects.update" || name == "effects.response") {
@@ -4847,6 +6531,12 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             t->effects.erase(std::remove_if(t->effects.begin(), t->effects.end(),
                                              [&](const EffectDef& e) { return e.id == eid; }),
                              t->effects.end());
+            const std::string tnode = trackNodeIdFor(p, tid);
+            p.routing.connections.erase(std::remove_if(p.routing.connections.begin(), p.routing.connections.end(),
+                [&](const RoutingConnection& c) {
+                    return c.kind == RoutingConnectionKind::Sidechain && c.targetNodeId == tnode && c.targetEffectId == eid;
+                }), p.routing.connections.end());
+            syncLegacyProjectionsFromRouting(p);
             Value j = Value::object();
             j.set("removedEffectId", Value::integer(eid));
             return okOut(std::move(j));
@@ -4903,6 +6593,36 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             for (const auto& kv : ps->asObject()) {
                 const EffectParamSpec* sp = nullptr;
                 for (const auto& s : specs) if (kv.first == s.name) sp = &s;
+                if (kv.first == "sidechainTrackId") {
+                    if (found->kind != "compressor")
+                        return errOut("ROUTING_SIDECHAIN_UNSUPPORTED_TARGET", "solo compressor admite sidechain", "sidechainTrackId");
+                    if (!kv.second.isNumber()) return errOut("VALIDATION_INVALID_TYPE", "sidechainTrackId numerico requerido", "sidechainTrackId");
+                    const double rawSid = kv.second.asDouble();
+                    if (!std::isfinite(rawSid) || rawSid < 0 || rawSid != std::floor(rawSid))
+                        return errOut("VALIDATION_OUT_OF_RANGE", "sidechainTrackId invalido", "sidechainTrackId");
+                    const int64_t sid = static_cast<int64_t>(std::llround(rawSid));
+                    if (sid != 0 && !p.findTrack(sid))
+                        return errOut("NOT_FOUND", "pista sidechain no encontrada", "sidechainTrackId");
+                    const std::string tnode = trackNodeIdFor(p, tid);
+                    p.routing.connections.erase(std::remove_if(p.routing.connections.begin(), p.routing.connections.end(),
+                        [&](const RoutingConnection& c) {
+                            return c.kind == RoutingConnectionKind::Sidechain && c.targetNodeId == tnode && c.targetEffectId == eid;
+                        }), p.routing.connections.end());
+                    if (sid != 0) {
+                        RoutingConnection c;
+                        c.id = "sidechain." + std::to_string(sid) + "." + std::to_string(tid) + "." + std::to_string(eid);
+                        if (findRoutingConnection(p.routing, c.id)) c.id = nextConnectionId(p.routing, "route");
+                        c.sourceNodeId = trackNodeIdFor(p, sid);
+                        c.targetNodeId = tnode;
+                        c.kind = RoutingConnectionKind::Sidechain;
+                        c.gainDb = 0.0;
+                        c.enabled = true;
+                        c.sendMode = RoutingSendMode::PostFader;
+                        c.targetEffectId = eid;
+                        p.routing.connections.push_back(std::move(c));
+                    }
+                    continue;
+                }
                 if (!sp) return errOut("VALIDATION_UNKNOWN_FIELD", "parámetro no admitido: " + kv.first, kv.first);
                 if (!kv.second.isNumber()) return errOut("VALIDATION_INVALID_TYPE", "valor debe ser número", kv.first);
                 double v = kv.second.asDouble();
@@ -4914,6 +6634,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
                 if (!replaced) found->params.push_back({kv.first, v});
             }
         }
+        syncLegacyProjectionsFromRouting(p);
         return okOut(effectJson(*found));
     }
     // ---- Fase 2 Bloque 2: PDC
@@ -5611,303 +7332,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("state", Value::str("running"));
         return okOut(std::move(j));
     }
-    // ---- Fase 4 B3/B5: extensiones (registro + ejecucion aislada)
-    auto extJson = [](const Dispatcher::ExtensionInfo& e) {
-        Value j = Value::object();
-        j.set("id", Value::str(e.id));
-        j.set("name", Value::str(e.name));
-        j.set("version", Value::str(e.version));
-        j.set("apiVersion", Value::integer(e.apiVersion));
-        j.set("entry", Value::str(e.entryPath));
-        j.set("description", Value::str(e.description));
-        Value ps = Value::array();
-        for (const auto& p : e.permissions) ps.push(Value::str(p));
-        j.set("permissions", std::move(ps));
-        return j;
-    };
-    if (name == "extensions.load") {
-        std::string path;
-        if (auto e = reqStr(params, "path", path)) return errOut(*e);
-        std::string canon;
-        if (!pathAllowed(path, canon))
-            return errOut("PERMISSION_DENIED", "ruta fuera de los directorios permitidos: " + path, "path");
-        fs::path mp(canon);
-        std::error_code ec;
-        if (fs::is_directory(mp, ec)) mp /= "extension.json";
-        CanonicalPath manifestCp = canonicalizePath(mp.string());
-        if (!manifestCp.ok) return errOut("IO_ERROR", "manifiesto invalido: " + manifestCp.error, "path");
-        std::string manifestCanon;
-        if (!pathAllowed(manifestCp.path, manifestCanon))
-            return errOut("PERMISSION_DENIED", "manifiesto fuera de los directorios permitidos", "path");
-        std::string content, rerr;
-        if (!readTextFile(manifestCanon, content, rerr)) return errOut("IO_ERROR", rerr, "path");
-        auto parsed = json::parse(content);
-        if (!parsed.value) return errOut("PARSE_ERROR", "manifiesto JSON invalido: " + parsed.error);
-        const Value& m = *parsed.value;
-        auto reqField = [&](const char* k, std::string& out) -> std::optional<Error> {
-            const Value* v = m.find(k);
-            if (!v) return validationError("VALIDATION_MISSING_FIELD", std::string("falta campo del manifiesto: ") + k, k);
-            if (!v->isString()) return validationError("VALIDATION_INVALID_TYPE", std::string("se esperaba texto: ") + k, k);
-            out = v->asString();
-            return std::nullopt;
-        };
-        ExtensionInfo info;
-        if (auto e = reqField("id", info.id)) return errOut(*e);
-        if (auto e = reqField("name", info.name)) return errOut(*e);
-        if (auto e = reqField("version", info.version)) return errOut(*e);
-        std::string entry;
-        if (auto e = reqField("entry", entry)) return errOut(*e);
-        const Value* av = m.find("apiVersion");
-        if (!av || av->type() != Value::Type::Int)
-            return errOut("VALIDATION_MISSING_FIELD", "falta apiVersion entero", "apiVersion");
-        info.apiVersion = static_cast<int>(av->asInt());
-        if (info.apiVersion != 1)
-            return errOut("UNSUPPORTED", "apiVersion no soportada: " + std::to_string(info.apiVersion) + " (host=1)", "apiVersion");
-        if (const Value* d = m.find("description"); d && d->isString()) info.description = d->asString();
-        if (const Value* ps = m.find("permissions")) {
-            if (!ps->isArray()) return errOut("VALIDATION_INVALID_TYPE", "permissions debe ser array", "permissions");
-            static const char* known[] = {"read", "edit", "delete", "export", "file"};
-            for (const auto& pv : ps->asArray()) {
-                if (!pv.isString()) return errOut("VALIDATION_INVALID_TYPE", "permissions debe contener textos", "permissions");
-                bool okp = false;
-                for (const char* k : known) if (pv.asString() == k) okp = true;
-                if (!okp) return errOut("VALIDATION_OUT_OF_RANGE", "permiso desconocido: " + pv.asString(), "permissions");
-                info.permissions.push_back(pv.asString());
-            }
-        }
-        for (unsigned char ch : info.id) {
-            const bool okc = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                             (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
-            if (!okc || info.id.size() > 128)
-                return errOut("VALIDATION_OUT_OF_RANGE", "id de extension invalido", "id");
-        }
-        if (info.id.empty()) return errOut("VALIDATION_OUT_OF_RANGE", "id de extension vacio", "id");
-        CanonicalPath mdir = canonicalizePath(mp.parent_path().string());
-        CanonicalPath manifestDir = canonicalizePath(fs::path(manifestCanon).parent_path().string());
-        if (!mdir.ok || !manifestDir.ok)
-            return errOut("IO_ERROR", "directorio de extension invalido", "path");
-        mdir = manifestDir;
-        std::string candidate = fs::path(entry).is_absolute() ? entry : (mdir.path + "\\" + entry);
-        CanonicalPath entryCanon = canonicalizePath(candidate);
-        if (!entryCanon.ok) return errOut("IO_ERROR", "entry invalido: " + entryCanon.error, "entry");
-        if (!pathWithinDirectory(entryCanon.path, mdir.path))
-            return errOut("PERMISSION_DENIED", "entry fuera del directorio de la extension", "entry");
-        std::string allowedEntry;
-        if (!pathAllowed(entryCanon.path, allowedEntry))
-            return errOut("PERMISSION_DENIED", "entry fuera de los directorios permitidos", "entry");
-        if (!fs::exists(fs::path(entryCanon.path), ec)) return errOut("IO_ERROR", "entry no encontrado", "entry");
-        info.entryPath = entryCanon.path;
-        bool replaced = extensions_.count(info.id) != 0;
-        extensions_[info.id] = info;
-        Value j = extJson(info);
-        j.set("replaced", Value::boolean(replaced));
-        return okOut(std::move(j));
-    }
-    if (name == "extensions.list") {
-        Value arr = Value::array();
-        for (const auto& kv : extensions_) arr.push(extJson(kv.second));
-        return okOut(arr);
-    }
-    if (name == "extensions.info" || name == "extensions.unload") {
-        std::string eid;
-        if (auto e = reqStr(params, "extensionId", eid)) return errOut(*e);
-        auto it = extensions_.find(eid);
-        if (it == extensions_.end()) return errOut("NOT_FOUND", "extension no registrada", "extensionId");
-        if (name == "extensions.info") return okOut(extJson(it->second));
-        extensions_.erase(it);
-        Value j = Value::object();
-        j.set("unloaded", Value::boolean(true));
-        return okOut(std::move(j));
-    }
-    if (name == "extensions.call") {
-        if (ctx.simulate)
-            return errOut("INVALID_OPERATION", "simulate no disponible para extensions.call (subproceso externo)");
-        std::string eid, action;
-        if (auto e = reqStr(params, "extensionId", eid)) return errOut(*e);
-        if (auto e = reqStr(params, "action", action)) return errOut(*e);
-        auto it = extensions_.find(eid);
-        if (it == extensions_.end()) return errOut("NOT_FOUND", "extension no registrada", "extensionId");
-        ExtensionInfo info = it->second; // copy: bridge callbacks cannot invalidate the map reference
-        std::vector<std::string> effective;
-        for (const auto& perm : info.permissions)
-            if (ctx.hasPermission(perm)) effective.push_back(perm);
-        if (effective.empty())
-            return errOut("PERMISSION_DENIED", "la extension no tiene permisos efectivos con este llamante");
-        std::string runner = findSdkFile("run_extension.py");
-        if (runner.empty())
-            return errOut("UNSUPPORTED", "runner del SDK no encontrado junto al ejecutable (sdk/python/run_extension.py)");
-        std::string dawExe = findDawExe();
-        if (dawExe.empty())
-            return errOut("UNSUPPORTED", "daw.exe no encontrado junto al ejecutable actual");
-        Value eparams = Value::object();
-        if (const Value* ep = params.find("params"); ep && ep->isObject()) eparams = *ep;
-        char tmpBuf[MAX_PATH] = {};
-        GetTempPathA(MAX_PATH, tmpBuf);
-        std::string tmpName = "dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" +
-                              daw::ipc::generateSecureToken(6) + ".json";
-        fs::path tmpFile = fs::path(tmpBuf) / tmpName;
-        {
-            std::string werr;
-            if (!daw::ipc::writePrivateFileUtf8(tmpFile.string(), json::stringify(eparams), werr))
-                return errOut("IO_ERROR", "no se pudo escribir params temporales: " + werr);
-        }
-        auto cleanupTmp = [&]() { std::error_code ec; fs::remove(tmpFile, ec); };
-        std::string allowJoin;
-        for (const auto& perm : effective) { if (!allowJoin.empty()) allowJoin += ","; allowJoin += perm; }
-
-        auto state = std::make_shared<ExtensionCallState>();
-        state->token = daw::ipc::generateSecureToken(32);
-        std::string shortPipe = "dawai-ext-" + std::to_string(GetCurrentProcessId()) + "-" +
-                                daw::ipc::generateSecureToken(6);
-        daw::ipc::NamedPipeServer bridgeServer(daw::ipc::kMaxFrameBytes, 4);
-        std::string berr;
-        if (!bridgeServer.start(shortPipe, [state](std::shared_ptr<daw::ipc::IConnection> c) {
-                extensionConnectionHandler(std::move(c), state);
-            }, berr)) {
-            cleanupTmp();
-            return errOut("IO_ERROR", "no se pudo abrir el puente local de extension: " + berr);
-        }
-        const std::string fullPipe = daw::ipc::NamedPipeServer::normalizePipeName(shortPipe);
-        std::vector<std::string> args = {findPythonExe(), runner,
-                                         "--entry", info.entryPath,
-                                         "--action", action,
-                                         "--params", tmpFile.string(),
-                                         "--exe", dawExe,
-                                         "--allow", allowJoin,
-                                         "--actor", "extension:" + eid,
-                                         "--bridge-pipe", fullPipe,
-                                         "--bridge-token", state->token};
-        HANDLE hProcess = nullptr, hRead = nullptr;
-        std::string spawnErr;
-        if (!spawnProcessForExtension(args, hProcess, hRead, spawnErr)) {
-            bridgeServer.stop();
-            cleanupTmp();
-            return errOut("UNSUPPORTED", spawnErr + " (python disponible?)");
-        }
-
-        auto runOnePending = [&](ExtensionCallState::Pending& req) {
-            Value resp = Value::object();
-            resp.set("id", req.id);
-            resp.set("command", Value::str(req.command));
-            ExecResult rr;
-            if (req.command == "system.batch") {
-                rr.error = validationError("INVALID_OPERATION", "system.batch no permitido desde extension");
-            } else {
-                CallContext bctx;
-                bctx.permissions = effective;
-                bctx.actor = "extension:" + eid;
-                bctx.confirm = false; // sensitive confirmations cannot be self-asserted
-                bctx.simulate = false;
-                rr = executeNested(req.command, req.params, bctx);
-            }
-            resp.set("ok", Value::boolean(rr.ok));
-            resp.set("stateVersion", Value::integer(stateVersion_));
-            if (rr.ok) resp.set("result", rr.result);
-            else {
-                Value ev = Value::object();
-                ev.set("code", Value::str(rr.error.code));
-                ev.set("message", Value::str(rr.error.message));
-                if (!rr.error.field.empty()) ev.set("field", Value::str(rr.error.field));
-                resp.set("error", std::move(ev));
-            }
-            resolveExtensionSlot(req.slot, json::stringify(resp));
-        };
-
-        std::string output;
-        bool timedOut = false;
-        bool exited = false;
-        DWORD exitCode = 0;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(30000);
-        char pipeBuf[4096];
-        while (true) {
-            // Process bridge calls strictly on the Dispatcher thread (no concurrent Dispatcher access).
-            for (;;) {
-                ExtensionCallState::Pending req;
-                {
-                    std::lock_guard<std::mutex> lk(state->mutex);
-                    if (state->pending.empty()) break;
-                    req = std::move(state->pending.front());
-                    state->pending.pop_front();
-                }
-                runOnePending(req);
-            }
-            // Non-blocking read of child stdout/stderr.
-            for (;;) {
-                DWORD avail = 0;
-                if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr)) break;
-                if (avail == 0) break;
-                DWORD got = 0;
-                if (!ReadFile(hRead, pipeBuf, static_cast<DWORD>(std::min<DWORD>(avail, sizeof(pipeBuf))), &got, nullptr) || got == 0) break;
-                if (output.size() < 4u * 1024u * 1024u) output.append(pipeBuf, got);
-            }
-            if (!exited) {
-                DWORD wr = WaitForSingleObject(hProcess, 0);
-                if (wr == WAIT_OBJECT_0) {
-                    exited = true;
-                    GetExitCodeProcess(hProcess, &exitCode);
-                    // Drain final output.
-                    for (;;) {
-                        DWORD avail = 0;
-                        if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) break;
-                        DWORD got = 0;
-                        if (!ReadFile(hRead, pipeBuf, static_cast<DWORD>(std::min<DWORD>(avail, sizeof(pipeBuf))), &got, nullptr) || got == 0) break;
-                        if (output.size() < 4u * 1024u * 1024u) output.append(pipeBuf, got);
-                    }
-                    break;
-                }
-            }
-            if (std::chrono::steady_clock::now() >= deadline) {
-                timedOut = true;
-                TerminateProcess(hProcess, 124);
-                WaitForSingleObject(hProcess, 5000);
-                break;
-            }
-            Sleep(2);
-        }
-        // Resolve any request that raced with child exit so bridge connection threads unblock.
-        for (;;) {
-            ExtensionCallState::Pending req;
-            {
-                std::lock_guard<std::mutex> lk(state->mutex);
-                if (state->pending.empty()) {
-                    state->stopping = true;
-                    break;
-                }
-                req = std::move(state->pending.front());
-                state->pending.pop_front();
-            }
-            Value resp = Value::object();
-            resp.set("id", req.id);
-            resp.set("ok", Value::boolean(false));
-            Value ev = Value::object();
-            ev.set("code", Value::str("CANCELLED"));
-            ev.set("message", Value::str("extension finalizada"));
-            resp.set("error", std::move(ev));
-            resolveExtensionSlot(req.slot, json::stringify(resp));
-        }
-        bridgeServer.stop();
-        CloseHandle(hRead);
-        CloseHandle(hProcess);
-        cleanupTmp();
-        if (timedOut) return errOut("IO_ERROR", "extension timeout (30 s): " + eid + "/" + action);
-        const std::string marker = "RESULT_JSON: ";
-        size_t pos = output.rfind(marker);
-        if (pos == std::string::npos)
-            return errOut("IO_ERROR", "la extension no devolvio resultado (exit=" + std::to_string(exitCode) + "): " + output.substr(0, 300));
-        std::string jsonText = output.substr(pos + marker.size());
-        size_t nl = jsonText.find('\n');
-        if (nl != std::string::npos) jsonText = jsonText.substr(0, nl);
-        auto parsed = json::parse(jsonText);
-        if (!parsed.value) return errOut("IO_ERROR", "resultado de extension ilegible");
-        const Value* okv = parsed.value->find("ok");
-        if (okv && okv->isBool() && !okv->asBool()) {
-            std::string msg;
-            if (const Value* ev = parsed.value->find("error"); ev && ev->isString()) msg = ev->asString();
-            return errOut("IO_ERROR", "extension: " + msg);
-        }
-        if (const Value* rv = parsed.value->find("result")) return okOut(*rv);
-        return okOut(Value::object());
-    }
+    // extensions.* se despacha en handleExtensions (fuera del frame de handle).
     // ---- Fase 4 B5: estado y presets de plugins via IA
     if (name == "plugin.get_state" || name == "plugin.save_state" ||
         name == "plugin.load_state" || name == "plugin.presets") {
@@ -6010,472 +7435,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return okOut(std::move(j));
         }
     }
-    // ---- Fase 5 G1: Learning System + Tutor IA
-    {
-        struct LessonStepDef { const char* id; const char* instruction; const char* hint; };
-        struct LessonDef { const char* id; const char* title; const char* level; std::vector<LessonStepDef> steps; };
-        static const std::vector<LessonDef> kLessons = {
-            {"first_production", "Tu primera produccion", "Principiante", {
-                {"create_track", "Crea una pista MIDI (boton + Pista MIDI o comando track.create).", "Usa el boton '+ Pista MIDI' de la barra superior."},
-                {"create_clip", "Crea un clip MIDI dentro de la pista (en Arrangement o Piano Roll).", "Selecciona la pista y crea un clip; en el Piano Roll las notas viven dentro de un clip."},
-                {"add_notes", "Anade al menos 4 notas en el clip (clic en el Piano Roll).", "Cada clic en la rejilla del Piano Roll crea una nota."},
-                {"play", "Reproduce tu proyecto (boton Reproducir).", "El boton Reproducir inicia el transporte: debes oir tus notas."},
-                {"save_project", "Guarda el proyecto (Guardar).", "Un .daw.json guarda pistas, notas, efectos y automatizaciones."},
-                {"export_project", "Exporta un WAV (Render WAV).", "El render mezcla tu proyecto a un archivo de audio real."},
-            }},
-            {"mixer_basics", "Mezcla basica: nivel, panorama y un efecto", "Principiante", {
-                {"set_gain", "Ajusta el volumen de una pista en el Mixer (o mixer.set_gain_db).", "Arrastra el fader de un canal en la pestana Mixer."},
-                {"set_pan", "Ajusta el panorama de una pista.", "Arrastra el control de pan del canal a izquierda o derecha."},
-                {"add_effect", "Anade un efecto a una pista (Browser > Insertar efecto, o effects.add).", "EQ y compresor internos ya estan disponibles."},
-                {"render_mix", "Renderiza la mezcla para escucharla fuera.", "Usa Render WAV y escucha el resultado."},
-            }},
-            {"automation_intro", "Automatizacion de volumen", "Principiante", {
-                {"create_lane", "Crea una lane de automatizacion de ganancia (Automation > Nueva lane).", "La pestana Automation crea lanes gainDb/pan/fxParam."},
-                {"add_points", "Anade al menos 2 puntos a la lane (clic en el editor).", "Cada clic crea un punto valor/tiempo."},
-                {"move_point", "Mueve un punto arrastrandolo (o automation.update_point).", "Arrastra un punto del editor."},
-            }},
-            {"piano_roll_basics", "Piano Roll: acordes, cuantizar y velocidad", "Principiante", {
-                {"create_clip", "Crea un clip MIDI en una pista (doble clic en la Playlist o boton + Pista MIDI).", "El Piano Roll edita las notas de un clip concreto."},
-                {"add_chord", "Crea un acorde: al menos 3 notas que empiecen en el mismo tick (herramienta Dibujar).", "Coloca 3 notas en vertical sobre la misma linea de tiempo."},
-                {"quantize_notes", "Pulsa Cuantizar en el Piano Roll para alinear los inicios a la rejilla.", "El boton Cuantizar usa el Snap vigente (1/32 a 1/4)."},
-                {"set_velocity", "Cambia la velocidad de alguna nota desde el carril inferior VELOCIDAD.", "Arrastra la barra de una nota en el carril inferior."},
-                {"play", "Reproduce el proyecto para escuchar el acorde.", "Boton Reproducir de la barra superior."},
-            }},
-            {"effects_and_master", "Efectos, envios y ganancia master", "Intermedio", {
-                {"add_effect", "Anade un efecto a una pista (efectos internos desde el Mixer o effects.add).", "Inserta un EQ o compresor y escucha la diferencia."},
-                {"set_master", "Mueve el fader MASTER del Mixer (o mixer.set_master_gain).", "El fader blanco de la derecha es la ganancia master."},
-                {"create_send_any", "Crea un bus y un envio: pista bus + envio desde un canal (fila de envios del Mixer).", "La fila de envios del canal ofrece crear el envio al primer bus."},
-                {"render_mix", "Renderiza la mezcla para comprobar el resultado.", "Boton Render WAV de la barra superior."},
-            }},
-            {"automation_master", "Automatizacion de la ganancia master", "Intermedio", {
-                {"create_master_lane", "Crea la lane Master en la pestana Automation (boton Lane master).", "La lane masterGainDb controla el fader master en el tiempo."},
-                {"add_master_points", "Anade al menos 2 puntos a la curva master (clic en el editor).", "Por ejemplo -12 dB al inicio y 0 dB al final: un fade-in general."},
-                {"play", "Reproduce y escucha como sube el volumen general.", "El motor evalua la curva en cada bloque de audio."},
-            }},
-        };
-        auto findLesson = [&](const std::string& id) -> const LessonDef* {
-            for (const auto& l : kLessons) if (id == l.id) return &l;
-            return nullptr;
-        };
-        auto progressListHas = [&](const char* key, const std::string& id) {
-            const Value* arr = learnProgress_.find(key);
-            if (!arr || !arr->isArray()) return false;
-            for (const auto& v : arr->asArray()) if (v.isString() && v.asString() == id) return true;
-            return false;
-        };
-        auto progressAddUnique = [&](const char* key, const std::string& id) {
-            if (progressListHas(key, id)) return;
-            Value* arr = learnProgress_.findMut(key);
-            if (!arr) { learnProgress_.set(key, Value::array()); arr = learnProgress_.findMut(key); }
-            arr->push(Value::str(id));
-        };
-        auto progressRemove = [&](const char* key, const std::string& id) {
-            Value* arr = learnProgress_.findMut(key);
-            if (!arr || !arr->isArray()) return;
-            auto& a = arr->asArrayMut();
-            a.erase(std::remove_if(a.begin(), a.end(), [&](const Value& v) { return v.isString() && v.asString() == id; }), a.end());
-        };
-        auto logHas = [&](const std::string& command, bool okOnly) {
-            auto entries = logSince(0, 8192);
-            for (const auto& e : entries)
-                if (e.command == command && (!okOnly || e.ok)) return true;
-            return false;
-        };
-        auto evalStep = [&](const std::string& stepId) -> bool {
-            if (stepId == "create_track") {
-                for (const auto& t : p.tracks) if (t.kind == TrackKind::Midi) return true;
-                return false;
-            }
-            if (stepId == "create_clip") {
-                for (const auto& t : p.tracks) if (!t.midiClips.empty()) return true;
-                return false;
-            }
-            if (stepId == "add_notes") {
-                int64_t n = 0;
-                for (const auto& t : p.tracks) for (const auto& c : t.midiClips) n += static_cast<int64_t>(c.notes.size());
-                return n >= 4;
-            }
-            if (stepId == "play") return logHas("transport.play", false);
-            if (stepId == "save_project") return !p.filePath.empty();
-            if (stepId == "export_project") return hasLastRender_ || logHas("render.offline", true) || logHas("render.mp3", true);
-            if (stepId == "set_gain") return logHas("mixer.set_gain_db", true);
-            if (stepId == "set_pan") return logHas("mixer.set_pan", true);
-            if (stepId == "add_effect") {
-                for (const auto& t : p.tracks) if (!t.effects.empty()) return true;
-                return false;
-            }
-            if (stepId == "render_mix") return hasLastRender_ || logHas("render.offline", true);
-            if (stepId == "create_lane") return !p.automationLanes.empty();
-            if (stepId == "add_points") {
-                int64_t n = 0;
-                for (const auto& l : p.automationLanes) n += static_cast<int64_t>(l.points.size());
-                return n >= 2;
-            }
-            if (stepId == "move_point") return logHas("automation.update_point", true);
-            if (stepId == "add_chord") {
-                for (const auto& t : p.tracks)
-                    for (const auto& c : t.midiClips) {
-                        std::map<int64_t, int> byStart;
-                        for (const auto& n : c.notes)
-                            if (++byStart[n.startTick] >= 3) return true;
-                    }
-                return false;
-            }
-            if (stepId == "quantize_notes") return logHas("midi.quantize", true);
-            if (stepId == "set_velocity") {
-                for (const auto& t : p.tracks)
-                    for (const auto& c : t.midiClips)
-                        for (const auto& n : c.notes)
-                            if (n.velocity != 100) return true;
-                return false;
-            }
-            if (stepId == "set_master") return p.masterGainDb != 0.0;
-            if (stepId == "create_send_any") {
-                for (const auto& t : p.tracks)
-                    if (!t.sends.empty()) return true;
-                return false;
-            }
-            if (stepId == "create_master_lane") {
-                for (const auto& l : p.automationLanes)
-                    if (l.target == "masterGainDb") return true;
-                return false;
-            }
-            if (stepId == "add_master_points") {
-                for (const auto& l : p.automationLanes)
-                    if (l.target == "masterGainDb" && l.points.size() >= 2) return true;
-                return false;
-            }
-            return false;
-        };
-        auto stepJson = [&](const LessonDef& lesson, size_t idx) {
-            Value j = Value::object();
-            if (idx >= lesson.steps.size()) return j;
-            j.set("id", Value::str(lesson.steps[idx].id));
-            j.set("instruction", Value::str(lesson.steps[idx].instruction));
-            j.set("hint", Value::str(lesson.steps[idx].hint));
-            j.set("index", Value::integer(static_cast<int64_t>(idx)));
-            j.set("totalSteps", Value::integer(static_cast<int64_t>(lesson.steps.size())));
-            return j;
-        };
-        auto learnStateJson = [&]() {
-            loadLearnProgress();
-            Value j = Value::object();
-            j.set("active", Value::boolean(learnSession_.active));
-            j.set("paused", Value::boolean(learnSession_.paused));
-            Value comp = Value::array();
-            if (const Value* a = learnProgress_.find("completed"); a && a->isArray()) comp = *a;
-            j.set("completedLessons", std::move(comp));
-            Value skip = Value::array();
-            if (const Value* a = learnProgress_.find("skipped"); a && a->isArray()) skip = *a;
-            j.set("skippedLessons", std::move(skip));
-            if (learnSession_.active) {
-                const LessonDef* lesson = findLesson(learnSession_.lessonId);
-                if (lesson) {
-                    j.set("lessonId", Value::str(lesson->id));
-                    j.set("title", Value::str(lesson->title));
-                    j.set("step", stepJson(*lesson, learnSession_.stepIndex));
-                }
-            }
-            return j;
-        };
-
-        if (name == "learn.list") {
-            loadLearnProgress();
-            Value arr = Value::array();
-            for (const auto& l : kLessons) {
-                Value j = Value::object();
-                j.set("id", Value::str(l.id));
-                j.set("title", Value::str(l.title));
-                j.set("level", Value::str(l.level));
-                j.set("stepCount", Value::integer(static_cast<int64_t>(l.steps.size())));
-                j.set("completed", Value::boolean(progressListHas("completed", l.id)));
-                j.set("skipped", Value::boolean(progressListHas("skipped", l.id)));
-                Value steps = Value::array();
-                for (const auto& s : l.steps) {
-                    Value sj = Value::object();
-                    sj.set("id", Value::str(s.id));
-                    sj.set("instruction", Value::str(s.instruction));
-                    steps.push(std::move(sj));
-                }
-                j.set("steps", std::move(steps));
-                arr.push(std::move(j));
-            }
-            return okOut(arr);
-        }
-        if (name == "learn.start") {
-            std::string lid;
-            if (auto e = reqStr(params, "lessonId", lid)) return errOut(*e);
-            const LessonDef* lesson = findLesson(lid);
-            if (!lesson) return errOut("NOT_FOUND", "leccion no encontrada", "lessonId");
-            loadLearnProgress();
-            size_t startIdx = 0;
-            if (const Value* sess = learnProgress_.find("sessions")) {
-                if (const Value* sv = sess->find(lid); sv && sv->type() == Value::Type::Int) {
-                    int64_t v = sv->asInt();
-                    if (v >= 0 && static_cast<size_t>(v) < lesson->steps.size()) startIdx = static_cast<size_t>(v);
-                }
-            }
-            learnSession_ = LearnSession{true, false, lid, startIdx};
-            return okOut(learnStateJson());
-        }
-        if (name == "learn.state") {
-            return okOut(learnStateJson());
-        }
-        if (name == "learn.check") {
-            loadLearnProgress();
-            if (!learnSession_.active) return errOut("INVALID_OPERATION", "no hay leccion activa (learn.start primero)");
-            const LessonDef* lesson = findLesson(learnSession_.lessonId);
-            if (!lesson) return errOut("INVALID_OPERATION", "leccion activa desconocida");
-            Value j = Value::object();
-            j.set("paused", Value::boolean(learnSession_.paused));
-            if (learnSession_.paused) {
-                j.set("stepComplete", Value::boolean(false));
-                j.set("step", stepJson(*lesson, learnSession_.stepIndex));
-                return okOut(std::move(j));
-            }
-            bool done = evalStep(lesson->steps[learnSession_.stepIndex].id);
-            j.set("stepComplete", Value::boolean(done));
-            if (!done) {
-                j.set("step", stepJson(*lesson, learnSession_.stepIndex));
-                return okOut(std::move(j));
-            }
-            learnSession_.stepIndex++;
-            if (learnSession_.stepIndex >= lesson->steps.size()) {
-                progressAddUnique("completed", lesson->id);
-                progressRemove("skipped", lesson->id);
-                if (Value* sess = learnProgress_.findMut("sessions")) sess->asObjectMut().erase(
-                    std::remove_if(sess->asObjectMut().begin(), sess->asObjectMut().end(),
-                                   [&](const std::pair<std::string, Value>& kv) { return kv.first == lesson->id; }),
-                    sess->asObjectMut().end());
-                learnSession_.active = false;
-                if (!ctx.simulate) saveLearnProgress();
-                j.set("lessonComplete", Value::boolean(true));
-                j.set("lessonId", Value::str(lesson->id));
-                return okOut(std::move(j));
-            }
-            if (Value* sess = learnProgress_.findMut("sessions"))
-                sess->set(lesson->id, Value::integer(static_cast<int64_t>(learnSession_.stepIndex)));
-            if (!ctx.simulate) saveLearnProgress();
-            j.set("lessonComplete", Value::boolean(false));
-            j.set("step", stepJson(*lesson, learnSession_.stepIndex));
-            return okOut(std::move(j));
-        }
-        if (name == "learn.skip") {
-            loadLearnProgress();
-            if (!learnSession_.active) return errOut("INVALID_OPERATION", "no hay leccion activa");
-            progressAddUnique("skipped", learnSession_.lessonId);
-            learnSession_.active = false;
-            if (!ctx.simulate) saveLearnProgress();
-            return okOut(learnStateJson());
-        }
-        if (name == "learn.pause") {
-            bool paused = false;
-            if (auto e = optBool(params, "paused", paused)) return errOut(*e);
-            if (!params.has("paused")) return errOut("VALIDATION_MISSING_FIELD", "falta paused", "paused");
-            learnSession_.paused = paused;
-            return okOut(learnStateJson());
-        }
-        if (name == "learn.reset") {
-            loadLearnProgress();
-            std::string lid;
-            if (auto e = reqStr(params, "lessonId", lid)) return errOut(*e);
-            if (!findLesson(lid)) return errOut("NOT_FOUND", "leccion no encontrada", "lessonId");
-            progressRemove("completed", lid);
-            progressRemove("skipped", lid);
-            if (Value* sess = learnProgress_.findMut("sessions")) sess->asObjectMut().erase(
-                std::remove_if(sess->asObjectMut().begin(), sess->asObjectMut().end(),
-                               [&](const std::pair<std::string, Value>& kv) { return kv.first == lid; }),
-                sess->asObjectMut().end());
-            if (learnSession_.lessonId == lid) learnSession_ = LearnSession{};
-            if (!ctx.simulate) saveLearnProgress();
-            return okOut(learnStateJson());
-        }
-        if (name == "tutor.ask") {
-            std::string q;
-            if (auto e = reqStr(params, "question", q)) return errOut(*e);
-            std::string moduleName;
-            optStr(params, "module", moduleName);
-            std::string lq = q;
-            for (char& c : lq) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            auto contains = [&](const char* needle) { return lq.find(needle) != std::string::npos; };
-            const Track* firstMidi = nullptr;
-            const Track* hottest = nullptr;
-            int64_t noteCount = 0;
-            for (const auto& t : p.tracks) {
-                if (!firstMidi && t.kind == TrackKind::Midi) firstMidi = &t;
-                if (!hottest || t.gainDb > hottest->gainDb) hottest = &t;
-                for (const auto& c : t.midiClips) noteCount += static_cast<int64_t>(c.notes.size());
-            }
-            Value context = Value::object();
-            context.set("trackCount", Value::integer(static_cast<int64_t>(p.tracks.size())));
-            context.set("noteCount", Value::integer(noteCount));
-            context.set("tempoBpm", Value::number(p.tempoBpm));
-            context.set("hasRender", Value::boolean(hasLastRender_));
-            context.set("module", Value::str(moduleName.empty() ? std::string("general") : moduleName));
-            context.set("masterGainDb", Value::number(p.masterGainDb));
-            {
-                int64_t audioClips = 0, fxCount = 0, sendCount = 0;
-                for (const auto& t : p.tracks) {
-                    audioClips += static_cast<int64_t>(t.audioClips.size());
-                    fxCount += static_cast<int64_t>(t.effects.size());
-                    sendCount += static_cast<int64_t>(t.sends.size());
-                }
-                context.set("audioClipCount", Value::integer(audioClips));
-                context.set("effectCount", Value::integer(fxCount));
-                context.set("sendCount", Value::integer(sendCount));
-                context.set("automationLaneCount", Value::integer(static_cast<int64_t>(p.automationLanes.size())));
-            }
-            if (hottest) context.set("hottestTrack", Value::str(hottest->name));
-            if (hasLastRender_) {
-                if (const Value* pk = lastRenderStats_.find("peak")) context.set("lastPeak", *pk);
-                if (const Value* tp = lastRenderStats_.find("truePeakDbTp")) context.set("lastTruePeakDbTp", *tp);
-            }
-            Value proposals = Value::array();
-            auto addProposal = [&](const std::string& label, const std::string& command, Value prm) {
-                Value pj = Value::object();
-                pj.set("label", Value::str(label));
-                pj.set("command", Value::str(command));
-                pj.set("params", std::move(prm));
-                proposals.push(std::move(pj));
-            };
-            std::string answer;
-            std::string mode = "explicar";
-            if (contains("saturad") || contains("clipping") || contains("distorsion") || contains("pico")) {
-                mode = "recomendar";
-                double pk = 0;
-                if (const Value* pv = lastRenderStats_.find("peak"); pv && pv->isNumber()) pk = pv->asDouble();
-                answer = "Tu ultimo render tiene un pico de " + std::to_string(pk) +
-                         ". Por encima de ~0 dBFS el audio recorta (clipping). Baja la ganancia del canal mas caliente";
-                if (hottest) {
-                    answer += " (" + hottest->name + ", ahora a " + std::to_string(hottest->gainDb) + " dB)";
-                    Value prm = Value::object();
-                    prm.set("trackId", Value::integer(hottest->id));
-                    prm.set("gainDb", Value::number(hottest->gainDb - 3.0));
-                    addProposal("Bajar " + hottest->name + " 3 dB", "mixer.set_gain_db", std::move(prm));
-                }
-                answer += " y vuelve a renderizar para comprobar el pico. Si hay un compresor, revisa su reduccion de ganancia.";
-            } else if (contains("bajo")) {
-                answer = "Un bajo efectivo suele vivir entre 40 y 100 Hz: crea una pista MIDI, usa el sintetizador interno con preset 'saw' "
-                         "o un instrumento VST3 de graves, y dibuja notas largas en la raiz de cada acorde. Despues aplica un EQ con realce suave en 80 Hz si falta cuerpo.";
-                mode = "recomendar";
-                if (!firstMidi) {
-                    Value prm = Value::object();
-                    prm.set("kind", Value::str("midi"));
-                    prm.set("name", Value::str("Bajo"));
-                    addProposal("Crear pista MIDI para el bajo", "track.create", std::move(prm));
-                } else {
-                    Value prm = Value::object();
-                    prm.set("trackId", Value::integer(firstMidi->id));
-                    prm.set("preset", Value::str("saw"));
-                    addProposal("Poner el sintetizador interno en 'saw' en " + firstMidi->name, "instrument.set_synth", std::move(prm));
-                }
-            } else if (contains("melodia") || contains("acorde") || contains("armonia")) {
-                answer = "Empieza con un motivo corto de 3-4 notas dentro de una escala (por ejemplo La menor: La, Do, Mi), repitelo con variacion ritmica y deja espacios: el silencio tambien es melodia.";
-                mode = "recomendar";
-                if (firstMidi && !firstMidi->midiClips.empty()) {
-                    Value prm = Value::object();
-                    prm.set("trackId", Value::integer(firstMidi->id));
-                    prm.set("clipId", Value::integer(firstMidi->midiClips[0].id));
-                    prm.set("pitch", Value::integer(69));
-                    prm.set("startTick", Value::integer(0));
-                    prm.set("lengthTicks", Value::integer(480));
-                    prm.set("velocity", Value::integer(100));
-                    addProposal("Anadir una nota guia (La4) al primer clip", "midi.add_note", std::move(prm));
-                }
-            } else if (contains("plugin") || contains("vst") || contains("instrumento")) {
-                answer = "Los plugins se descubren en el Browser (plugin.scan): cada clase muestra latencia, parametros y si tiene editor. "
-                         "Inserta un instrumento con instrument.set_vst3/set_clap o un efecto con effects.add_plugin; sus parametros "
-                         "se fijan con instrument.set_param/effects.update y se automatizan con lanes fxParam. Si un plugin no expone "
-                         "parametros, solo su editor grafico (cuando existe) permite controlarlo.";
-                mode = "recomendar";
-                if (firstMidi) {
-                    Value prm = Value::object();
-                    prm.set("trackId", Value::integer(firstMidi->id));
-                    prm.set("preset", Value::str("sine"));
-                    addProposal("Asignar el sintetizador interno a " + firstMidi->name, "instrument.set_synth", std::move(prm));
-                }
-            } else if (contains("transicion") || contains("fade") || contains("automatiz")) {
-                answer = "Una transicion suave se construye con automatizacion: una lane de ganancia que baja el canal saliente y sube el entrante "
-                         "a lo largo de 1-4 compases. Crea la lane con automation.create y anade puntos con automation.add_point; la curva 'smooth' suaviza los cambios.";
-                mode = "recomendar";
-                if (!p.tracks.empty()) {
-                    Value prm = Value::object();
-                    prm.set("trackId", Value::integer(p.tracks[0].id));
-                    prm.set("target", Value::str("gainDb"));
-                    addProposal("Crear lane de ganancia en " + p.tracks[0].name, "automation.create", std::move(prm));
-                }
-            } else if (contains("export") || contains("mp3") || contains("render")) {
-                answer = "Exporta con render.offline (WAV 16/24/float), render.mp3 (Media Foundation, 64-320 kbps) o render.stems (un WAV por pista). "
-                         "Los jobs (jobs.start) renderizan en segundo plano con progreso y cancelacion. El analisis posterior (analysis.wav) mide LUFS BS.1770 y true peak reales.";
-                mode = "recomendar";
-                Value prm = Value::object();
-                prm.set("outputPath", Value::str("mezcla.mp3"));
-                prm.set("bitrateKbps", Value::integer(192));
-                addProposal("Exportar mezcla.mp3 a 192 kbps", "render.mp3", std::move(prm));
-            } else if (contains("que hace") || contains("control") || contains("para que sirve")) {
-                answer = "Cada control de la interfaz ejecuta exactamente una operacion del dispatcher (la misma que usan MCP, la API y los scripts): "
-                         "busca su nombre en el registro de herramientas (system.capabilities las enumera todas con esquema y permisos). "
-                         "Si un control no tubiera operacion equivalente seria un fallo de paridad: reportalo.";
-            } else {
-                answer = "Puedo ayudarte con el proyecto actual: " + std::to_string(p.tracks.size()) + " pistas, " +
-                         std::to_string(noteCount) + " notas, tempo " + std::to_string(p.tempoBpm) + " BPM. " +
-                         "Preguntame por como crear un bajo, una melodia, usar un plugin, automatizar una transicion, "
-                         "por que una mezcla satura o como exportar. Si solo quieres explorar, la leccion 'first_production' te guia paso a paso.";
-            }
-            // Deteccion de problemas reales del proyecto (sin modificar nada)
-            std::vector<std::string> problems;
-            {
-                double pk = 0;
-                if (const Value* pv = lastRenderStats_.find("peak"); pv && pv->isNumber()) pk = pv->asDouble();
-                if (pk >= 0.99)
-                    problems.push_back("El ultimo render recorta (pico " + std::to_string(pk) + "): baja canales o el master.");
-                std::string hot;
-                for (const auto& t : p.tracks)
-                    if (t.gainDb > 6.0) { if (!hot.empty()) hot += ", "; hot += t.name; }
-                if (!hot.empty()) problems.push_back("Canales muy calientes (>"+ std::string("6 dB") + "): " + hot + ".");
-                bool anyMidiClips = false, anyMidiAudible = false;
-                for (const auto& t : p.tracks)
-                    if (t.kind == TrackKind::Midi && !t.midiClips.empty()) {
-                        anyMidiClips = true;
-                        if (!t.mute) anyMidiAudible = true;
-                    }
-                if (anyMidiClips && !anyMidiAudible)
-                    problems.push_back("Todas las pistas MIDI con clips estan en mute: no sonara nada.");
-                if (p.tracks.empty())
-                    problems.push_back("El proyecto esta vacio: crea una pista para empezar.");
-                if (p.masterGainDb <= -30.0)
-                    problems.push_back("La ganancia master esta muy baja (" + std::to_string(p.masterGainDb) + " dB).");
-            }
-            if (!problems.empty()) {
-                answer += "\nProblemas detectados:";
-                for (const auto& pr2 : problems) answer += "\n- " + pr2;
-            }
-            Value problemsJson = Value::array();
-            for (const auto& pr2 : problems) problemsJson.push(Value::str(pr2));
-            Value j = Value::object();
-            j.set("problems", std::move(problemsJson));
-            j.set("mode", Value::str(mode));
-            j.set("answer", Value::str(answer));
-            j.set("context", std::move(context));
-            j.set("proposals", std::move(proposals));
-            return okOut(std::move(j));
-        }
-        if (name == "tutor.apply") {
-            std::string command;
-            if (auto e = reqStr(params, "command", command)) return errOut(*e);
-            if (!findSpec(command)) return errOut("VALIDATION_OUT_OF_RANGE", "comando no registrado: " + command, "command");
-            Value prm = Value::object();
-            if (const Value* pv = params.find("params"); pv && pv->isObject()) prm = *pv;
-            CallContext inner = ctx;
-            inner.actor = "tutor";
-            ExecResult r = executeNested(command, prm, inner);
-            if (!r.ok) return errOut(r.error);
-            Value j = Value::object();
-            j.set("applied", Value::str(command));
-            j.set("result", r.result);
-            return okOut(std::move(j));
-        }
-    }
+    // learn.*/tutor.* se despachan en handleLearning (fuera del frame de handle).
     return errOut("UNSUPPORTED", "comando no disponible en esta fase: " + name);
 }
 

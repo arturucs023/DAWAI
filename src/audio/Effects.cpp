@@ -157,16 +157,25 @@ CompressorProcessor::CompressorProcessor(const daw::core::EffectDef& def, int sa
     lookaheadSamples_ = static_cast<int64_t>(std::llround(paramOr(def, "lookaheadMs", 0) * 0.001 * sampleRate));
     if (lookaheadSamples_ > 0)
         delayBuf_.assign(static_cast<size_t>(lookaheadSamples_) * 2, 0.0f);
+    // Capacidad preparada en init (fuera de RT) para el buffer de sidechain.
+    sidechainBuf_.reserve(8192 * 2);
 }
 
 void CompressorProcessor::setSidechainBuffer(const float* interleaved, int frames) {
     if (!interleaved || frames <= 0) {
         sidechainActive_ = false;
-        sidechainBuf_.clear();
+        sidechainBufSamples_ = 0;
         return;
     }
-
-    sidechainBuf_.assign(interleaved, interleaved + static_cast<size_t>(frames) * 2);
+    const size_t need = static_cast<size_t>(frames) * 2u;
+    if (need > sidechainBuf_.capacity()) {
+        sidechainActive_ = false;
+        sidechainBufSamples_ = 0;
+        return;
+    }
+    if (sidechainBuf_.size() < need) sidechainBuf_.resize(need);
+    std::copy(interleaved, interleaved + need, sidechainBuf_.begin());
+    sidechainBufSamples_ = need;
     sidechainActive_ = true;
 }
 
@@ -197,7 +206,7 @@ void CompressorProcessor::process(float* data, int frames, int channels) {
         double inL = frame[0];
         double inR = channels >= 2 ? frame[1] : frame[0];
         double level;
-        if (sidechainActive_ && sidechainBuf_.size() >= (static_cast<size_t>(f) + 1) * 2) {
+        if (sidechainActive_ && sidechainBufSamples_ >= (static_cast<size_t>(f) + 1) * 2) {
             level = std::max(std::fabs(static_cast<double>(sidechainBuf_[static_cast<size_t>(f) * 2])),
                              std::fabs(static_cast<double>(sidechainBuf_[static_cast<size_t>(f) * 2 + 1])));
         } else {
@@ -245,7 +254,7 @@ void CompressorProcessor::reset() {
     delayWrite_ = 0;
     std::fill(delayBuf_.begin(), delayBuf_.end(), 0.0f);
     sidechainActive_ = false;
-    sidechainBuf_.clear();
+    sidechainBufSamples_ = 0;
 }
 
 // ---------------- Delay ----------------

@@ -1,0 +1,4 @@
+$ C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_routing.exe
+RESULTADO: 509 ok, 0 fallos
+
+[exit=0 wall=0.3s]

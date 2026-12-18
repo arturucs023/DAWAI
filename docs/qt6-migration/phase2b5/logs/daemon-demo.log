@@ -1,0 +1,9 @@
+[dawai-core] escuchando en \\.\pipe\dawai-2b5-grid-b609fb81 (token-file: C:\Users\artur\AppData\Local\Temp\dawai-2b5-demo-4kr7_ndg\daemon.token)
+[dawai-core] allow-dir iniciales: 1 | idle-timeout: desactivado
+[dawai-core] sesion creada ses_b0f69a24dc376c90 (perfil owner)
+[dawai-core] sesion creada ses_f12b363354bbbf74 (perfil owner)
+[dawai-core] sesion cerrada ses_f12b363354bbbf74
+[dawai-core] sesion cerrada ses_b0f69a24dc376c90
+[dawai-core] apagado solicitado por cliente autenticado sin sesiones
+[dawai-core] cerrando sesiones...
+[dawai-core] apagado limpio

@@ -1,0 +1,9 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/run_tests.py --exe C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw_tests.exe --level full --jobs 4 --report C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b5\logs\core-tests-core-release.json
+[RUN] backup-stress,loudness,batch,mcp,stems-analysis,delay-echo,activity-events,native-effects,sound-intel -> exit=0 99 ok / 0 fallos (9530 ms)
+[RUN] extensions,json,transport,render-wav,automation-buses,library,mp3,learning,advanced-audio -> exit=0 144 ok / 0 fallos (2458 ms)
+[RUN] jobs,validation,midi-crud,audio-clip,midi-processing,effects,vst3-host,native-instruments,music-eval -> exit=0 131 ok / 0 fallos (1224 ms)
+[RUN] recording -> exit=0 23 ok / 0 fallos (948 ms)
+[RUN] vst3-integration,mcp-acceptance,persistence,acceptance,clap-host,pdc,plugin-state,composition,project-publish -> exit=0 119 ok / 0 fallos (545 ms)
+RESULTADO: 516 ok, 0 fallos | wall=9.5s suites=37/37 informe=C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b5\logs\core-tests-core-release.json
+
+[exit=0 wall=9.7s]

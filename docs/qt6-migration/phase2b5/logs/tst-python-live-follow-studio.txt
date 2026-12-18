@@ -1,0 +1,6 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe tests/python/test_live_follow_studio.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\qt-release\Release
+studio#1 rc= 0 SCREENSHOT OK C:/Users/artur/AppData/Local/Temp/dawai-2b3-studio-c4g9qd_k/first.png 1280x760
+studio#2 reopen rc= 0 SCREENSHOT OK C:/Users/artur/AppData/Local/Temp/dawai-2b3-studio-c4g9qd_k/reopen.png 1280x760
+FASE 2B.3 STUDIO REOPEN OK
+
+[exit=0 wall=1.9s]

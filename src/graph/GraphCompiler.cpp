@@ -502,7 +502,7 @@ CompileResult compileGraph(const GraphDocument& doc, const NodeRegistry& registr
         }
         cn.inputs.assign(cn.inputPorts.size(), CompiledInputBinding{});
         cn.declaredLatencySamples = descriptorLatencySamples(d, effective, src.bypass);
-        cn.isAudioOutput = (src.typeId == "io.audio_output");
+        cn.isAudioOutput = (src.typeId == "io.audio_output" || src.typeId == "routing.master");
         if (cn.declaredLatencySamples > options.maxLatencySamples) {
             fail(makeGraphError("GRAPH_LATENCY_LIMIT_EXCEEDED", "latencia declarada excede maxLatencySamples", nodeId));
             return result;

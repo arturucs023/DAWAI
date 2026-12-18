@@ -2,6 +2,7 @@
 // Project Engine (Fase 1): modelo centralizado, validación e (de)serialización.
 // Ver docs/03-project-format.md. Ninguna entidad se crea sin pasar validación.
 #include "json/Json.hpp"
+#include "core/RoutingGraphModel.hpp"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -12,13 +13,15 @@ namespace daw::core {
 using Id = int64_t;
 inline constexpr Id kInvalidId = 0;
 inline constexpr int64_t kPpq = 960;
-inline constexpr int kFormatVersion = 7; // v1..v6 se migran al cargar (probability/fades ausentes = 100/0)
+inline constexpr int kFormatVersion = 8; // v1..v7 se migran al cargar; se escribe v7 si es representable sin perdida
+inline constexpr int kLegacyFormatVersion = 7;
 
 struct Error {
     std::string code;
     std::string message;
     std::string field;
     bool retryable = false;
+    json::Value details = json::Value::null();
 };
 
 inline Error validationError(const std::string& code, const std::string& msg, const std::string& field = "") {
@@ -173,6 +176,10 @@ struct Project {
     std::vector<AutomationLane> automationLanes;
     std::vector<Region> regions;
     std::vector<TrackGroup> groups;
+    // Fase 2B.5: routing explicito autoritativo (persistido en Project v8;
+    // derivado deterministamente al cargar v1..v7). Track.sends y el parametro
+    // sidechainTrackId son proyecciones en memoria para compatibilidad legacy.
+    RoutingGraph routing;
     std::string filePath;                       // no serializado; asociación local
 
     // Valor automatizado (o fallback) en un tick: interpola lineal/suave.
@@ -194,8 +201,13 @@ std::optional<Error> validate(const MidiNote& n, int64_t clipLengthTicks);
 std::optional<Error> validate(const Project& p);
 
 // Serialización exacta del formato v1 (docs/03).
+// JSON de API (incluye proyeccion legacy sends/sidechain y routing canonico).
 json::Value projectToJson(const Project& p);
-json::Value projectDocumentToJson(const Project& p); // {formatVersion, project}
+// Documento persistente: v7 si el proyecto es completamente representable en
+// v7 (sin routing avanzado/metadatos visuales/IDs no canonicos); si no, v8.
+json::Value projectDocumentToJson(const Project& p);
+// Fuerza una version concreta; v7 falla (nullopt) si habria perdida.
+std::optional<json::Value> projectDocumentToJsonVersion(const Project& p, int version, Error* error = nullptr);
 // En error devuelve código PARSE_ERROR/UNSUPPORTED y no toca `out`.
 std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& out);
 

@@ -1,4 +1,5 @@
 #include "core/session/ChangeSet.hpp"
+#include "core/RoutingGraph.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -370,6 +371,70 @@ void diffTrackScalars(const Track& tb, const Track& ta, ProjectDiffResult& out) 
     }
 }
 
+void diffRoutingGraph(const RoutingGraph& before, const RoutingGraph& after, ProjectDiffResult& out) {
+    auto nodeMap = [](const RoutingGraph& g) {
+        std::map<std::string, const RoutingNode*> m;
+        for (const auto& n : g.nodes) m[n.id] = &n;
+        return m;
+    };
+    auto connMap = [](const RoutingGraph& g) {
+        std::map<std::string, const RoutingConnection*> m;
+        for (const auto& c : g.connections) m[c.id] = &c;
+        return m;
+    };
+    auto na = nodeMap(before), nb = nodeMap(after);
+    for (const auto& kv : nb) {
+        auto it = na.find(kv.first);
+        if (it == na.end()) {
+            Value ch = makeChange("routing", "routing_node", "created", 0);
+            ch.set("routingId", Value::str(kv.first));
+            ch.set("data", routingNodeToJson(*kv.second));
+            pushChange(out, std::move(ch));
+        } else if (json::stringify(routingNodeToJson(*it->second)) != json::stringify(routingNodeToJson(*kv.second))) {
+            Value ch = makeChange("routing", "routing_node", "updated", 0);
+            ch.set("routingId", Value::str(kv.first));
+            ch.set("data", routingNodeToJson(*kv.second));
+            pushChange(out, std::move(ch));
+        }
+    }
+    for (const auto& kv : na) {
+        if (nb.count(kv.first)) continue;
+        Value ch = makeChange("routing", "routing_node", "deleted", 0);
+        ch.set("routingId", Value::str(kv.first));
+        ch.set("data", routingNodeToJson(*kv.second));
+        pushChange(out, std::move(ch));
+    }
+    auto ca = connMap(before), cb = connMap(after);
+    for (const auto& kv : cb) {
+        auto it = ca.find(kv.first);
+        if (it == ca.end()) {
+            Value ch = makeChange("routing", "routing_connection", "created", 0);
+            ch.set("routingId", Value::str(kv.first));
+            ch.set("data", routingConnectionToJson(*kv.second));
+            pushChange(out, std::move(ch));
+        } else if (json::stringify(routingConnectionToJson(*it->second)) != json::stringify(routingConnectionToJson(*kv.second))) {
+            Value ch = makeChange("routing", "routing_connection", "updated", 0);
+            ch.set("routingId", Value::str(kv.first));
+            ch.set("data", routingConnectionToJson(*kv.second));
+            pushChange(out, std::move(ch));
+        }
+    }
+    for (const auto& kv : ca) {
+        if (cb.count(kv.first)) continue;
+        Value ch = makeChange("routing", "routing_connection", "deleted", 0);
+        ch.set("routingId", Value::str(kv.first));
+        ch.set("data", routingConnectionToJson(*kv.second));
+        pushChange(out, std::move(ch));
+    }
+    if (before.graphId != after.graphId) {
+        Value ch = makeChange("routing", "routing", "updated", 0);
+        Value data = Value::object();
+        data.set("graphId", Value::str(after.graphId));
+        ch.set("data", std::move(data));
+        pushChange(out, std::move(ch));
+    }
+}
+
 } // namespace
 
 ProjectDiffResult diffProjects(const Project& before, const Project& after, size_t maxNoteChanges) {
@@ -515,6 +580,7 @@ ProjectDiffResult diffProjects(const Project& before, const Project& after, size
     }
     if (out.changes.asArray().size() > 8192) out.requiresRefresh = true;
     if (out.topics.empty() && out.changeCount > 0) out.topics.push_back("project");
+    diffRoutingGraph(before.routing, after.routing, out);
     return out;
 }
 

@@ -95,9 +95,12 @@ bool CoreClient::sendAndReceive(json::Value& msg, Reply& reply) {
         reply.error.message = str("message");
         reply.error.field = str("field");
         if (const auto* rt = ev->find("retryable"); rt && rt->isBool()) reply.error.retryable = rt->asBool();
-        if (const auto* det = ev->find("details"); det && det->isObject()) {
-            if (const auto* fi = det->find("failedIndex"); fi && fi->type() == json::Value::Type::Int)
-                reply.failedIndex = static_cast<int>(fi->asInt());
+        if (const auto* det = ev->find("details"); det && !det->isNull()) {
+            reply.error.details = *det;
+            if (det->isObject()) {
+                if (const auto* fi = det->find("failedIndex"); fi && fi->type() == json::Value::Type::Int)
+                    reply.failedIndex = static_cast<int>(fi->asInt());
+            }
         }
     } else {
         reply.error = daw::core::validationError("PROTOCOL_ERROR", "respuesta de error sin objeto error");

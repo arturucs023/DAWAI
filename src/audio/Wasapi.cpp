@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
+#include <chrono>
+#include "json/Json.hpp"
 #include <propvarutil.h>
 
 #pragma comment(lib, "ole32.lib")
@@ -128,6 +130,108 @@ std::vector<float> WasapiEngine::trackPeaksSnapshot() {
     return out;
 }
 
+std::vector<RoutingLevelSnapshot> WasapiEngine::routingLevelsSnapshot() {
+    std::lock_guard<std::mutex> lk(apiMutex_);
+    if (!apiRenderer_) return {};
+    return apiRenderer_->routingLevels();
+}
+
+void WasapiEngine::resetMeters() {
+    std::lock_guard<std::mutex> lk(apiMutex_);
+    if (apiRenderer_) apiRenderer_->resetMeters();
+}
+
+std::string WasapiEngine::routingEngineInfoJson() const {
+    using json::Value;
+    Value j = Value::object();
+    bool hasRenderer = false;
+    int64_t latency = 0;
+    uint64_t opsApplied = 0;
+    std::string fingerprint;
+    size_t retiredPending = 0;
+    {
+        std::lock_guard<std::mutex> lk(apiMutex_);
+        hasRenderer = apiRenderer_ != nullptr;
+        if (apiRenderer_) {
+            latency = apiRenderer_->outputLatencySamples();
+            opsApplied = apiRenderer_->liveParameterOpsApplied();
+            if (const auto* plan = apiRenderer_->routingPlan()) {
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(plan->acousticFingerprint));
+                fingerprint = buf;
+            }
+        }
+        retiredPending = pendingCrossfade_.size();
+    }
+    std::string device;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        device = deviceName_;
+    }
+    const int sr = sampleRate_.load(std::memory_order_acquire);
+    const double fadeMs = sr > 0 ? (static_cast<double>(sr) / 100.0) * 1000.0 / static_cast<double>(sr) : 10.0;
+    j.set("available", Value::boolean(hasRenderer));
+    j.set("audioReady", Value::boolean(ready_.load(std::memory_order_acquire)));
+    j.set("playing", Value::boolean(playing_.load(std::memory_order_acquire)));
+    j.set("deviceName", Value::str(device));
+    j.set("sampleRate", Value::integer(sr));
+    j.set("channels", Value::integer(channels_.load(std::memory_order_acquire)));
+    j.set("outputLatencySamples", Value::integer(latency));
+    j.set("liveParameterOpsApplied", Value::integer(static_cast<int64_t>(opsApplied)));
+    j.set("activePlanFingerprint", Value::str(fingerprint));
+    j.set("fullPublications", Value::integer(static_cast<int64_t>(fullPublications_.load(std::memory_order_acquire))));
+    j.set("hotParameterUpdates", Value::integer(static_cast<int64_t>(hotParameterUpdates_.load(std::memory_order_acquire))));
+    j.set("topologyTransitions", Value::integer(static_cast<int64_t>(topologyTransitions_.load(std::memory_order_acquire))));
+    j.set("retiredAfterFade", Value::integer(static_cast<int64_t>(retiredAfterFade_.load(std::memory_order_acquire))));
+    j.set("pendingRetired", Value::integer(static_cast<int64_t>(retiredPending)));
+    j.set("callbacks", Value::integer(static_cast<int64_t>(callbacks_.load(std::memory_order_acquire))));
+    j.set("callbackOverruns", Value::integer(static_cast<int64_t>(callbackOverruns_.load(std::memory_order_acquire))));
+    j.set("lastCallbackUs", Value::number(lastCallbackUs_.load(std::memory_order_acquire)));
+    j.set("maxCallbackUs", Value::number(maxCallbackUs_.load(std::memory_order_acquire)));
+    j.set("callbackBudgetUs", Value::number(callbackBudgetUs_.load(std::memory_order_acquire)));
+    j.set("fadeMs", Value::number(fadeMs));
+    j.set("activeFadeFrames", Value::integer(activeFadeFrames_.load(std::memory_order_acquire)));
+    j.set("hotSmoothingMs", Value::number(5.0));
+    j.set("transitionPolicy", Value::str("hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"));
+    return json::stringify(j);
+}
+
+std::string WasapiEngine::routingLevelsJson() {
+    using json::Value;
+    auto levels = routingLevelsSnapshot();
+    Value j = Value::object();
+    const bool ready = ready_.load(std::memory_order_acquire);
+    j.set("available", Value::boolean(ready && !levels.empty()));
+    j.set("playing", Value::boolean(ready && playing_.load(std::memory_order_acquire)));
+    j.set("audioReady", Value::boolean(ready));
+    if (!ready || levels.empty()) {
+        j.set("reason", Value::str(ready ? "sin nodos de routing en el renderer activo"
+                                         : "motor WASAPI no disponible en esta sesion/modo"));
+        j.set("levels", Value::array());
+        return json::stringify(j);
+    }
+    j.set("sampleRate", Value::integer(sampleRate_.load(std::memory_order_acquire)));
+    Value arr = Value::array();
+    for (const auto& l : levels) {
+        Value o = Value::object();
+        o.set("nodeId", Value::str(l.nodeId));
+        o.set("trackId", Value::integer(l.trackId));
+        o.set("isMaster", Value::boolean(l.isMaster));
+        o.set("available", Value::boolean(true));
+        o.set("peakL", Value::number(l.peakL));
+        o.set("peakR", Value::number(l.peakR));
+        o.set("rms", Value::number(l.rms));
+        auto db = [](float v) { return v > 1e-9f ? 20.0 * std::log10(static_cast<double>(v)) : -120.0; };
+        o.set("peakLDb", Value::number(db(l.peakL)));
+        o.set("peakRDb", Value::number(db(l.peakR)));
+        o.set("rmsDb", Value::number(db(l.rms)));
+        o.set("clipped", Value::boolean(l.clipped));
+        arr.push(std::move(o));
+    }
+    j.set("levels", std::move(arr));
+    return json::stringify(j);
+}
+
 bool WasapiEngine::closeEditorFor(int64_t trackId, int64_t effectId) {
     std::lock_guard<std::mutex> lk(apiMutex_);
     if (!apiRenderer_) return false;
@@ -188,6 +292,65 @@ void WasapiEngine::flushPendingCleanup() {
     pendingCleanup_ = std::move(remain);
 }
 
+bool WasapiEngine::pushFadeReclaimed(BlockRenderer* renderer) noexcept {
+    if (!renderer) return true;
+    const uint32_t h = fadeQueueHead_.load(std::memory_order_relaxed);
+    const uint32_t t = fadeQueueTail_.load(std::memory_order_acquire);
+    if (h - t >= kFadeQueueCapacity) return false;
+    fadeQueue_[h % kFadeQueueCapacity].store(renderer, std::memory_order_release);
+    fadeQueueHead_.store(h + 1, std::memory_order_release);
+    return true;
+}
+
+BlockRenderer* WasapiEngine::popFadeReclaimed() noexcept {
+    const uint32_t t = fadeQueueTail_.load(std::memory_order_relaxed);
+    const uint32_t h = fadeQueueHead_.load(std::memory_order_acquire);
+    if (t == h) return nullptr;
+    BlockRenderer* r = fadeQueue_[t % kFadeQueueCapacity].load(std::memory_order_acquire);
+    fadeQueue_[t % kFadeQueueCapacity].store(nullptr, std::memory_order_relaxed);
+    fadeQueueTail_.store(t + 1, std::memory_order_release);
+    return r;
+}
+
+void WasapiEngine::drainCompletedFades() {
+    while (BlockRenderer* r = popFadeReclaimed()) {
+        auto it = std::find(pendingCrossfade_.begin(), pendingCrossfade_.end(), r);
+        if (it != pendingCrossfade_.end()) pendingCrossfade_.erase(it);
+        retireRenderer(r, true);
+        retiredAfterFade_.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+bool WasapiEngine::publishHotParameters(const daw::core::Project& project) {
+    std::lock_guard<std::mutex> lk(apiMutex_);
+    if (!apiRenderer_ || !hasApiProject_) return false;
+    std::vector<HotParamChange> changes;
+    if (!diffHotRoutingParams(apiProject_, project, changes)) return false;
+    std::vector<LiveParamOp> ops;
+    ops.reserve(changes.size());
+    for (const auto& ch : changes) {
+        LiveParamOp op;
+        op.kind = ch.kind;
+        op.value = ch.value;
+        if (ch.kind == LiveParamOp::EdgeGainDb || ch.kind == LiveParamOp::EdgeSendMode) {
+            const int idx = apiRenderer_->findRoutingEdgeIndex(ch.edgeId);
+            if (idx < 0) return false;
+            op.index = idx;
+        } else if (ch.kind == LiveParamOp::MasterGainDb) {
+            op.index = 0;
+        } else {
+            const int idx = apiRenderer_->findTrackIndexById(ch.trackId);
+            if (idx < 0) return false;
+            op.index = idx;
+        }
+        ops.push_back(op);
+    }
+    if (!ops.empty() && !apiRenderer_->stageLiveOps(ops)) return false;
+    apiProject_ = project;
+    hotParameterUpdates_.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
 void WasapiEngine::cleanupAllRenderersAfterStop() {
     std::vector<BlockRenderer*> ptrs;
     auto addUnique = [&](BlockRenderer* r) {
@@ -196,10 +359,14 @@ void WasapiEngine::cleanupAllRenderersAfterStop() {
     addUnique(channel_.takeExitReturn());
     addUnique(channel_.takeReturned());
     addUnique(channel_.takeOffer());
+    while (BlockRenderer* r = popFadeReclaimed()) addUnique(r);
+    for (BlockRenderer* r : pendingCrossfade_) addUnique(r);
+    pendingCrossfade_.clear();
     {
         std::lock_guard<std::mutex> lk(apiMutex_);
         addUnique(apiRenderer_);
         apiRenderer_ = nullptr;
+        hasApiProject_ = false;
     }
     for (BlockRenderer* r : pendingCleanup_) addUnique(r);
     pendingCleanup_.clear();
@@ -226,6 +393,11 @@ void WasapiEngine::cleanupAllRenderersAfterStop() {
 
 bool WasapiEngine::publish(const daw::core::Project& project, const std::string& baseDir, std::string& error) {
     std::lock_guard<std::mutex> publishLock(publishMutex_);
+    drainCompletedFades();
+    flushPendingCleanup();
+    // Cambios solo parametricos (ganancia/pan/mute/solo/master/send gain/mode):
+    // cola SPSC al renderer activo con suavizado de 5 ms; NO se reconstruye DSP.
+    if (publishHotParameters(project)) return true;
     // Build/prepare resources on the calling control thread (never in RT).
     auto* renderer = new BlockRenderer();
     int sr = sampleRate_.load() > 0 ? sampleRate_.load() : project.sampleRate;
@@ -247,8 +419,12 @@ bool WasapiEngine::publish(const daw::core::Project& project, const std::string&
             std::lock_guard<std::mutex> lk(apiMutex_);
             old = apiRenderer_;
             apiRenderer_ = renderer;
+            apiProject_ = project;
+            hasApiProject_ = true;
         }
-        if (old) retireRenderer(old, true);
+        lastOutputLatencySamples_.store(renderer->outputLatencySamples(), std::memory_order_release);
+        if (old && std::find(pendingCrossfade_.begin(), pendingCrossfade_.end(), old) == pendingCrossfade_.end())
+            retireRenderer(old, true);
         flushPendingCleanup();
         return true;
     }
@@ -265,12 +441,24 @@ bool WasapiEngine::publish(const daw::core::Project& project, const std::string&
         std::lock_guard<std::mutex> lk(apiMutex_);
         prevApi = apiRenderer_;
         apiRenderer_ = renderer;
+        apiProject_ = project;
+        hasApiProject_ = true;
     }
-    std::vector<BlockRenderer*> retired;
-    if (prevApi && prevApi != oldActive) retired.push_back(prevApi);
-    if (oldActive && oldActive != prevApi) retired.push_back(oldActive);
-    if (retired.empty() && oldActive) retired.push_back(oldActive);
-    for (BlockRenderer* r : retired) retireRenderer(r, true);
+    lastOutputLatencySamples_.store(renderer->outputLatencySamples(), std::memory_order_release);
+    // El renderer anterior queda vivo hasta que el hilo RT completa el
+    // crossfade acotado (o lo devuelve de inmediato si no esta reproduciendo).
+    if (oldActive) {
+        if (std::find(pendingCrossfade_.begin(), pendingCrossfade_.end(), oldActive) == pendingCrossfade_.end())
+            pendingCrossfade_.push_back(oldActive);
+    }
+    if (prevApi && prevApi != oldActive) {
+        if (std::find(pendingCrossfade_.begin(), pendingCrossfade_.end(), prevApi) == pendingCrossfade_.end() &&
+            prevApi != renderer)
+            retireRenderer(prevApi, true);
+    }
+    fullPublications_.fetch_add(1, std::memory_order_release);
+    topologyTransitions_.fetch_add(1, std::memory_order_release);
+    drainCompletedFades();
     flushPendingCleanup();
     return true;
 }
@@ -317,6 +505,7 @@ bool WasapiEngine::play(std::string& error) {
 void WasapiEngine::stopPlayback() {
     playing_.store(false, std::memory_order_release);
     outputPeak_.store(0.0f, std::memory_order_relaxed);
+    resetMeters();
 }
 
 void WasapiEngine::threadMain(int deviceIndex) {
@@ -448,15 +637,37 @@ void WasapiEngine::threadMain(int deviceIndex) {
     ready_.store(true);
 
     std::vector<float> scratch(static_cast<size_t>(bufferFrames) * static_cast<size_t>(std::max(1, ch)));
+    std::vector<float> fadeScratch(static_cast<size_t>(bufferFrames) * static_cast<size_t>(std::max(1, ch)));
+    BlockRenderer* fadeRenderer = nullptr;
+    int fadePos = 0;
+    int fadeTotal = 0;
+    const int fadeLengthFrames = std::max(1, sr / 100); // 10 ms
+    callbackBudgetUs_.store(static_cast<double>(defaultDevicePeriod) / 10.0, std::memory_order_release);
     while (!stopRequested_.load(std::memory_order_acquire)) {
         DWORD wait = WaitForSingleObject(eventHandle, 100);
         (void)wait;
 
         // Adopt a new immutable snapshot at a block boundary (lock-free; no deletion here).
+        BlockRenderer* previous = renderer;
         BlockRenderer* incoming = channel_.poll(renderer);
         if (incoming) {
             renderer = incoming;
+            if (fadeRenderer) {
+                pushFadeReclaimed(fadeRenderer);
+                fadeRenderer = nullptr;
+                fadePos = 0;
+            }
             renderer->seekSample(localPos);
+            if (previous && previous != renderer) {
+                if (playing_.load(std::memory_order_acquire)) {
+                    fadeRenderer = previous;
+                    fadePos = 0;
+                    fadeTotal = fadeLengthFrames;
+                } else {
+                    pushFadeReclaimed(previous);
+                }
+            }
+            lastOutputLatencySamples_.store(renderer->outputLatencySamples(), std::memory_order_release);
         }
         // Monitor ring updates: try_lock only, never block the audio thread.
         {
@@ -471,6 +682,7 @@ void WasapiEngine::threadMain(int deviceIndex) {
             localPos = seek;
             positionSamples_.store(localPos, std::memory_order_release);
             if (renderer) renderer->seekSample(localPos);
+            if (fadeRenderer) fadeRenderer->seekSample(localPos);
         }
 
         UINT32 padding = 0;
@@ -487,6 +699,7 @@ void WasapiEngine::threadMain(int deviceIndex) {
         if (playNow && endAbs > 0 && localPos >= endAbs) {
             localPos = 0;
             if (renderer) renderer->seekSample(0);
+            if (fadeRenderer) fadeRenderer->seekSample(0);
         }
         UINT32 framesToFill = avail;
         if (playNow && endAbs > 0) {
@@ -499,10 +712,48 @@ void WasapiEngine::threadMain(int deviceIndex) {
             scratch.assign(static_cast<size_t>(bufferFrames) * static_cast<size_t>(std::max(1, ch)), 0.0f);
 
         if (playNow && renderer && framesToFill > 0) {
+            auto t0 = std::chrono::steady_clock::now();
             renderer->renderBlock(scratch.data(), static_cast<int>(framesToFill), localPos);
+            if (fadeRenderer) {
+                if (fadeScratch.size() < static_cast<size_t>(framesToFill) * static_cast<size_t>(std::max(1, ch)))
+                    fadeScratch.resize(static_cast<size_t>(framesToFill) * static_cast<size_t>(std::max(1, ch)));
+                fadeRenderer->renderBlock(fadeScratch.data(), static_cast<int>(framesToFill), localPos);
+                const int total = std::max(1, fadeTotal);
+                for (UINT32 f = 0; f < framesToFill; ++f) {
+                    double t = static_cast<double>(fadePos + static_cast<int>(f) + 1) / static_cast<double>(total);
+                    if (t > 1.0) t = 1.0;
+                    const float gn = static_cast<float>(std::sqrt(t));
+                    const float go = static_cast<float>(std::sqrt(1.0 - t));
+                    for (int c = 0; c < ch; ++c) {
+                        const size_t idx = static_cast<size_t>(f) * static_cast<size_t>(ch) + static_cast<size_t>(c);
+                        scratch[idx] = scratch[idx] * gn + fadeScratch[idx] * go;
+                    }
+                }
+                fadePos += static_cast<int>(framesToFill);
+                activeFadeFrames_.store(std::max(0, fadeTotal - fadePos), std::memory_order_relaxed);
+                if (fadePos >= fadeTotal) {
+                    pushFadeReclaimed(fadeRenderer);
+                    fadeRenderer = nullptr;
+                    fadePos = 0;
+                    activeFadeFrames_.store(0, std::memory_order_relaxed);
+                }
+            }
+            const double elapsedUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+            lastCallbackUs_.store(elapsedUs, std::memory_order_relaxed);
+            callbacks_.fetch_add(1, std::memory_order_relaxed);
+            double prevMax = maxCallbackUs_.load(std::memory_order_relaxed);
+            if (elapsedUs > prevMax) maxCallbackUs_.store(elapsedUs, std::memory_order_relaxed);
+            if (elapsedUs > callbackBudgetUs_.load(std::memory_order_relaxed))
+                callbackOverruns_.fetch_add(1, std::memory_order_relaxed);
             localPos += framesToFill;
             positionSamples_.store(localPos, std::memory_order_release);
         } else {
+            if (fadeRenderer) {
+                pushFadeReclaimed(fadeRenderer);
+                fadeRenderer = nullptr;
+                fadePos = 0;
+                activeFadeFrames_.store(0, std::memory_order_relaxed);
+            }
             std::fill(scratch.begin(), scratch.end(), 0.0f);
             framesToFill = avail;
         }
@@ -553,6 +804,11 @@ void WasapiEngine::threadMain(int deviceIndex) {
     safeRelease(renderClient); safeRelease(client); safeRelease(device); safeRelease(enumerator);
     if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
     // Hand the active renderer back for cleanup on the control thread; never delete here.
+    if (fadeRenderer) {
+        pushFadeReclaimed(fadeRenderer);
+        fadeRenderer = nullptr;
+    }
+    activeFadeFrames_.store(0, std::memory_order_relaxed);
     channel_.consumerExit(renderer);
 }
 

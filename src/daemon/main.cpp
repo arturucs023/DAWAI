@@ -143,7 +143,7 @@ json::Value errorObj(const std::string& code, const std::string& message, const 
 }
 
 json::Value errorObj(const Error& e) {
-    return daw::ipc::errorJson(e.code, e.message, e.field, e.retryable);
+    return daw::ipc::errorJson(e.code, e.message, e.field, e.retryable, e.details);
 }
 
 json::Value permissionsJson(const std::vector<std::string>& perms) {
@@ -615,9 +615,9 @@ void handleConnection(DaemonContext& ctx, std::shared_ptr<daw::ipc::IConnection>
                 sendResponse(ctx, st, id, true, result.result, json::Value::null(), result.revision,
                              result.stateVersion, result.eventSeq, result.idempotentReplay);
             } else {
-                json::Value details = json::Value::null();
+                json::Value details = result.error.details;
                 if (result.failedIndex >= 0) {
-                    details = json::Value::object();
+                    if (!details.isObject()) details = json::Value::object();
                     details.set("failedIndex", json::Value::integer(result.failedIndex));
                 }
                 json::Value ev = daw::ipc::errorJson(result.error.code, result.error.message,

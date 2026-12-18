@@ -1,0 +1,9 @@
+[dawai-core] escuchando en \\.\pipe\dawai-2b5-uibench-fca002ee (token-file: C:\Users\artur\AppData\Local\Temp\dawai-2b5-bench-rqkmell2\uibench-daemon.token)
+[dawai-core] allow-dir iniciales: 1 | idle-timeout: desactivado
+[dawai-core] sesion creada ses_1e1816f244a15871 (perfil owner)
+[dawai-core] sesion creada ses_0e88a10d09a879cd (perfil owner)
+[dawai-core] sesion cerrada ses_0e88a10d09a879cd
+[dawai-core] sesion cerrada ses_1e1816f244a15871
+[dawai-core] apagado solicitado por cliente autenticado sin sesiones
+[dawai-core] cerrando sesiones...
+[dawai-core] apagado limpio

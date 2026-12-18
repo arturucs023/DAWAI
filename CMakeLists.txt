@@ -20,7 +20,10 @@ target_include_directories(dawjson PUBLIC src)
 
 add_library(dawlib STATIC
     src/core/Project.cpp
+    src/core/RoutingGraphModel.cpp
+    src/core/RoutingGraph.cpp
     src/core/Commands.cpp
+    src/audio/RoutingPlan.cpp
     src/core/session/PathGrants.cpp
     src/core/session/ProjectFileGuard.cpp
     src/core/session/ChangeSet.cpp
@@ -54,7 +57,7 @@ add_library(dawlib STATIC
 )
 target_include_directories(dawlib PUBLIC src third_party/clap/include)
 target_include_directories(dawlib PRIVATE third_party/vst3sdk)
-target_link_libraries(dawlib PUBLIC dawjson ole32 avrt uuid mfplat mfuuid advapi32 bcrypt)
+target_link_libraries(dawlib PUBLIC dawjson dawgraph dawdsp ole32 avrt uuid mfplat mfuuid advapi32 bcrypt)
 
 # Fase 2B.4: infraestructura DSP compartida mínima y motor modular dawgraph.
 # C++20 puro, sin Qt y sin enlazar dawlib (solo dawjson/dawdsp).
@@ -67,6 +70,7 @@ add_library(dawgraph STATIC
     src/graph/GraphTypes.cpp
     src/graph/NodeRegistry.cpp
     src/graph/BuiltinNodes.cpp
+    src/graph/RoutingNodes.cpp
     src/graph/GraphValidation.cpp
     src/graph/GraphCompiler.cpp
     src/graph/GraphRuntime.cpp
@@ -165,6 +169,16 @@ add_executable(tst_graph tests/tst_graph.cpp)
 target_link_libraries(tst_graph PRIVATE dawgraph)
 add_test(NAME tst_graph COMMAND tst_graph)
 
+# Fase 2B.5: pruebas del RoutingGraph (API, audio, PDC, sidechain, v8, RT).
+add_executable(tst_routing tests/tst_routing.cpp)
+target_link_libraries(tst_routing PRIVATE dawlib)
+add_test(NAME tst_routing COMMAND tst_routing)
+
+# Fase 2B.5: prueba real WASAPI del routing (hot params, crossfade, niveles).
+add_executable(tst_routing_live tests/tst_routing_live.cpp)
+target_link_libraries(tst_routing_live PRIVATE dawlib)
+add_test(NAME tst_routing_live COMMAND tst_routing_live)
+
 add_executable(dawgraph-demo src/graph/GraphDemoMain.cpp)
 target_link_libraries(dawgraph-demo PRIVATE dawgraph dawlib)
 
@@ -179,6 +193,9 @@ if(Python3_FOUND)
                 --exe-dir $<TARGET_FILE_DIR:dawai-core>)
     add_test(NAME tst_python_live_follow
         COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_live_follow_core.py
+                --exe-dir $<TARGET_FILE_DIR:dawai-core>)
+    add_test(NAME tst_python_routing
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_routing_sdk.py
                 --exe-dir $<TARGET_FILE_DIR:dawai-core>)
 endif()
 
@@ -245,6 +262,8 @@ if(DAWAI_QT_UI_ENABLED)
     set(DAWAI_UI_QML_REL
         Main.qml
         FollowValidationSurface.qml
+        RoutingGridSurface.qml
+        components/GraphCanvas.qml
         theme/Theme.qml
         components/DButton.qml
         components/DIconButton.qml
@@ -308,6 +327,7 @@ if(DAWAI_QT_UI_ENABLED)
         src/ui/app/ProjectController.cpp
         src/ui/app/SemanticNavigation.cpp
         src/ui/app/AgentActivityController.cpp
+        src/ui/app/RoutingController.cpp
         src/ui/app/AppController.cpp
         src/ui/models/TrackListModel.cpp
         src/ui/models/ClipListModel.cpp
@@ -325,12 +345,14 @@ if(DAWAI_QT_UI_ENABLED)
             src/ui/items/SvgIconItem.cpp
             src/ui/items/MidiPreviewItem.hpp
             src/ui/items/MidiPreviewItem.cpp
+            src/ui/items/GraphCanvasItem.hpp
+            src/ui/items/GraphCanvasItem.cpp
         RESOURCES ${DAWAI_UI_ASSETS_ABS}
     )
     set_target_properties(dawai_studio_ui PROPERTIES AUTOMOC ON AUTORCC ON)
     target_include_directories(dawai_studio_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
     # El codigo generado de registro QML incluye las cabeceras de tipos por su nombre base.
-    target_include_directories(dawai_studio_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/items")
+    target_include_directories(dawai_studio_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/items" "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/app")
     target_link_libraries(dawai_studio_ui PUBLIC
         dawlib
         dawclient
@@ -429,6 +451,14 @@ if(DAWAI_QT_UI_ENABLED)
     set_target_properties(tst_live_follow_ui PROPERTIES WIN32_EXECUTABLE FALSE)
     add_test(NAME tst_live_follow_ui COMMAND tst_live_follow_ui)
 
+    qt_add_executable(tst_routing_ui tests/qt/tst_routing_ui.cpp)
+    target_link_libraries(tst_routing_ui PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+    set_target_properties(tst_routing_ui PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME tst_routing_ui COMMAND tst_routing_ui)
+
     if(Python3_FOUND)
         add_test(NAME tst_python_live_follow_studio
             COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_live_follow_studio.py
@@ -463,9 +493,9 @@ if(DAWAI_QT_UI_ENABLED)
     add_test(NAME dawai_studio_smoke COMMAND dawai-studio --smoke-test)
 
     # Los tests son aplicaciones de consola para que CTest capture la salida de Qt Test.
-    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui PROPERTIES WIN32_EXECUTABLE FALSE)
+    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui tst_routing_ui PROPERTIES WIN32_EXECUTABLE FALSE)
 
-    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui dawai_studio_smoke)
+    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui tst_routing_ui dawai_studio_smoke)
         set_tests_properties(${_t} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"

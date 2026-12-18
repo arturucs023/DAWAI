@@ -442,6 +442,9 @@ void validateDefinition(const GraphDocument& doc, const GraphDefinition& g, cons
     // Conexiones duplicadas (mismo origen y destino).
     std::set<std::string> endpoints;
     for (const auto& c : g.connections) {
+        // Varias fuentes sidechain al mismo nodo (cada una a un efecto distinto)
+        // son validas; el RoutingGraph valida el efecto destino efectivo.
+        if (c.to.portId == "sidechain") continue;
         const std::string ep = c.from.nodeId + '\x1f' + c.from.portId + '\x1e' + c.to.nodeId + '\x1f' + c.to.portId;
         if (!endpoints.insert(ep).second) {
             addError(result, "GRAPH_DUPLICATE_CONNECTION", "conexión duplicada", graphTag, c.to.nodeId, c.edgeId,

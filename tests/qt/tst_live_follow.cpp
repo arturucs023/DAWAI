@@ -321,8 +321,8 @@ void LiveFollowTest::semanticContractsCoverAllEditors() {
     QVERIFY(editorTargetAvailable(EditorTarget::Mixer));
     QVERIFY(editorTargetAvailable(EditorTarget::DeviceRack));
     QVERIFY(editorTargetAvailable(EditorTarget::Automation));
-    // Grids y AI Producer son contratos futuros, no editores disponibles en 2B.3.
-    QVERIFY(!editorTargetAvailable(EditorTarget::RoutingGrid));
+    // Routing Grid se habilita en Fase 2B.5; FX/Sound Grid y AI Producer siguen como contratos futuros.
+    QVERIFY(editorTargetAvailable(EditorTarget::RoutingGrid));
     QVERIFY(!editorTargetAvailable(EditorTarget::FxGrid));
     QVERIFY(!editorTargetAvailable(EditorTarget::SoundGrid));
     QVERIFY(!editorTargetAvailable(EditorTarget::AiProducer));

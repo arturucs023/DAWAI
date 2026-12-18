@@ -1066,6 +1066,16 @@ size_t estimateBuiltinNodeStateBytes(const std::string& typeId,
                                      int sampleRate, int maxBlockFrames, int maxEventsPerBlock) {
     (void)maxBlockFrames;
     if (sampleRate <= 0) sampleRate = 48000;
+    if (isRoutingNodeType(typeId)) {
+        int64_t latency = 0;
+        for (const auto& kv : effectiveParams) {
+            if (kv.first == "latencySamples") {
+                if (const auto* i = std::get_if<int64_t>(&kv.second)) latency = *i;
+            }
+        }
+        latency = std::clamp<int64_t>(latency, 0, 192000);
+        return static_cast<size_t>(latency) * 2u * sizeof(float) + 256u;
+    }
     if (typeId == "dsp.delay") {
         const int capacity = static_cast<int>(std::ceil(2000.0 * 0.001 * sampleRate)) + 1;
         return static_cast<size_t>(capacity) * 2u * sizeof(float) + 256u;
@@ -1101,6 +1111,7 @@ int paramIndexById(const CompiledNode& node, const std::string& paramId) {
 }
 
 std::unique_ptr<NodeRuntime> createBuiltinNodeRuntime(const std::string& typeId, std::string& error) {
+    if (isRoutingNodeType(typeId)) return createRoutingNodeRuntime(typeId, error);
     if (typeId == "io.audio_input") return std::make_unique<AudioInputStereoRuntime>();
     if (typeId == "io.audio_input_mono") return std::make_unique<AudioInputMonoRuntime>();
     if (typeId == "io.audio_output") return std::make_unique<AudioOutputRuntime>();

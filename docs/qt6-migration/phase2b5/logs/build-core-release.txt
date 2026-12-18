@@ -1,0 +1,46 @@
+$ cmake --build --preset core-release --parallel 8
+VersiÃ³n de MSBuild 17.14.60+43b635718 para .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawjson.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawjson.lib
+  daw_test_clap.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test.clap
+  daw_test_vst3.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test-vst.vst3
+  dawdsp.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawdsp.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawgraph.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawgraph.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  tst_graph.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_graph.exe
+  Commands.cpp
+  dawlib.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawlib.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawclient.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawclient.lib
+  bench_2b2.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\bench_2b2.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  daw-gui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-gui.exe
+  daw_tests.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw_tests.exe
+  dawai-core.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-core.exe
+  dawgraph-demo.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawgraph-demo.exe
+  tst_routing_live.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_routing_live.exe
+  tst_routing.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_routing.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  daw.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw.exe
+  tst_sync.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_sync.exe
+  tst_daemon.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_daemon.exe
+  dawai-client.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-client.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+
+[exit=0 wall=19.2s]

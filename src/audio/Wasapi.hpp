@@ -8,6 +8,7 @@
 #include "audio/Render.hpp"
 #include "audio/SnapshotChannel.hpp"
 #include "core/Project.hpp"
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -48,6 +49,11 @@ public:
     bool openEditorFor(int64_t trackId, int64_t effectId, void* parentHwnd, std::string& error);
     bool capturePluginStateFor(int64_t trackId, int64_t effectId, std::string& outBase64, std::string& error);
     std::vector<float> trackPeaksSnapshot();
+    // Fase 2B.5: niveles reales por nodo de routing y estado del motor.
+    std::vector<RoutingLevelSnapshot> routingLevelsSnapshot();
+    std::string routingEngineInfoJson() const;
+    std::string routingLevelsJson();
+    void resetMeters();
     // Pico REAL del stream entregado a WASAPI en el ultimo bloque; solo muestras
     // realmente renderizadas (sin cola obsoleta) y a cero en stopPlayback().
     float outputPeak() const { return outputPeak_.load(std::memory_order_relaxed); }
@@ -67,19 +73,42 @@ private:
     void retireRenderer(BlockRenderer* renderer, bool waitForRunner);
     void flushPendingCleanup();
     void cleanupAllRenderersAfterStop();
+    bool pushFadeReclaimed(BlockRenderer* renderer) noexcept;
+    BlockRenderer* popFadeReclaimed() noexcept;
+    void drainCompletedFades();
+    bool publishHotParameters(const daw::core::Project& project);
 
     mutable std::mutex mutex_;
     std::shared_ptr<SampleRing> monitorRing_;
     bool monitorDirty_ = false;
     std::string deviceName_;
     std::string lastError_;
-    std::mutex apiMutex_;
+    mutable std::mutex apiMutex_;
     std::mutex publishMutex_; // serializes publish on the control thread
     BlockRenderer* apiRenderer_ = nullptr; // latest published renderer (API/editor access)
     SnapshotChannel<BlockRenderer> channel_;
     std::mutex runnerMutex_;
     EditorTaskRunner editorRunner_;
     std::vector<BlockRenderer*> pendingCleanup_; // control thread only
+    // Fase 2B.5: transiciones de topologia con crossfade acotado y reclamacion.
+    daw::core::Project apiProject_;
+    bool hasApiProject_ = false;
+    std::vector<BlockRenderer*> pendingCrossfade_; // control: retirados esperando fin de fade
+    static constexpr uint32_t kFadeQueueCapacity = 256;
+    std::array<std::atomic<BlockRenderer*>, kFadeQueueCapacity> fadeQueue_{};
+    std::atomic<uint32_t> fadeQueueHead_{0};
+    std::atomic<uint32_t> fadeQueueTail_{0};
+    std::atomic<uint64_t> fullPublications_{0};
+    std::atomic<uint64_t> hotParameterUpdates_{0};
+    std::atomic<uint64_t> topologyTransitions_{0};
+    std::atomic<uint64_t> retiredAfterFade_{0};
+    std::atomic<uint64_t> callbacks_{0};
+    std::atomic<uint64_t> callbackOverruns_{0};
+    std::atomic<double> lastCallbackUs_{0.0};
+    std::atomic<double> maxCallbackUs_{0.0};
+    std::atomic<double> callbackBudgetUs_{0.0};
+    std::atomic<int64_t> lastOutputLatencySamples_{0};
+    std::atomic<int> activeFadeFrames_{0};
 
     std::thread thread_;
     std::atomic<bool> running_{false};

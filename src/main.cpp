@@ -242,6 +242,7 @@ std::string errorJson(const Error& e) {
     ev.set("message", json::Value::str(e.message));
     if (!e.field.empty()) ev.set("field", json::Value::str(e.field));
     ev.set("retryable", json::Value::boolean(e.retryable));
+    if (!e.details.isNull()) ev.set("details", e.details);
     return json::stringify(ev);
 }
 

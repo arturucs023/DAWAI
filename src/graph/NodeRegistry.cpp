@@ -372,7 +372,10 @@ struct NodeRegistry::Impl {
     std::vector<NodeDescriptor> descriptors;
 };
 
-NodeRegistry::NodeRegistry() : impl_(new Impl()) { registerBuiltinNodeDescriptors(*this); }
+NodeRegistry::NodeRegistry() : impl_(new Impl()) {
+    registerBuiltinNodeDescriptors(*this);
+    registerRoutingNodeDescriptors(*this);
+}
 NodeRegistry::~NodeRegistry() { delete impl_; }
 NodeRegistry::NodeRegistry(const NodeRegistry& other) : impl_(new Impl(*other.impl_)) {}
 NodeRegistry& NodeRegistry::operator=(const NodeRegistry& other) {

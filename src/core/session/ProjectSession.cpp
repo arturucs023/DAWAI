@@ -348,6 +348,14 @@ void ProjectSession::installAudioHooks() {
     };
     hooks.previewStop = []() {};
     hooks.previewIsPlaying = []() -> bool { return false; };
+    hooks.routingEngineInfo = [this]() -> std::string {
+        std::lock_guard<std::mutex> lk(engineMutex_);
+        return engine_ ? engine_->routingEngineInfoJson() : std::string();
+    };
+    hooks.routingLevels = [this]() -> std::string {
+        std::lock_guard<std::mutex> lk(engineMutex_);
+        return engine_ ? engine_->routingLevelsJson() : std::string();
+    };
 }
 
 void ProjectSession::stopAudio() {
@@ -674,6 +682,10 @@ SnapshotResult ProjectSession::handleSnapshot(const QueueTask& task) {
         json::Value projectOut = json::Value::object();
         for (const auto& kv : full.asObject()) {
             if (kv.first == "tracks") continue;
+            // La metadata canonica (incluido routing v8) viaja en la primera
+            // pagina para no invalidar el presupuesto de paginas pequenas;
+            // los clientes paginados fusionan metadata de la pagina 0.
+            if (kv.first == "routing" && offset != 0) continue;
             projectOut.set(kv.first, kv.second);
         }
         json::Value slice = json::Value::array();
@@ -701,9 +713,16 @@ SnapshotResult ProjectSession::handleSnapshot(const QueueTask& task) {
         result = makeResult(include);
     }
     if (json::stringify(result).size() > task.snapshotMaxBytes) {
-        out.error = validationError("FRAME_TOO_LARGE",
-                                    "el snapshot de una pista excede el limite de frame; use midi.get_clip/consultas selectivas");
-        return out;
+        // La metadata obligatoria (p. ej. routing v8) puede superar un
+        // presupuesto de pagina muy pequeno; se permite esa primera pagina
+        // minima (1 pista + metadata) sin perder datos.
+        const size_t metaSize = json::stringify(makeResult(0)).size();
+        const bool metadataDominates = offset == 0 && include == 1 && metaSize * 2 > task.snapshotMaxBytes;
+        if (!metadataDominates) {
+            out.error = validationError("FRAME_TOO_LARGE",
+                                        "el snapshot de una pista excede el limite de frame; use midi.get_clip/consultas selectivas");
+            return out;
+        }
     }
     out.ok = true;
     out.result = std::move(result);

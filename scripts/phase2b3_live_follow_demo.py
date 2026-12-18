@@ -140,7 +140,16 @@ class StudioHarness:
                 pass
         tmp = pathlib.Path(str(self.control) + ".tmp")
         tmp.write_text(json.dumps(body), encoding="utf-8")
-        os.replace(tmp, self.control)
+        # En Windows el reemplazo atomico puede fallar si Studio esta abriendo
+        # el fichero de control en ese instante; reintentar brevemente.
+        for attempt in range(40):
+            try:
+                os.replace(tmp, self.control)
+                break
+            except PermissionError:
+                if attempt == 39:
+                    raise
+                time.sleep(0.01)
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.proc.poll() is not None:

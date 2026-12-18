@@ -99,6 +99,11 @@ int main(int argc, char* argv[]) {
     for (int k = 1; k < argc; ++k) rawArgs.push_back(QString::fromLocal8Bit(argv[k]));
     const int rawArgc = static_cast<int>(rawArgs.size());
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    // El canvas Scene Graph de Routing Grid usa QSGGeometryNode; en Windows
+    // sin backend RHI explicito Qt puede caer a software (que no dibuja nodos
+    // personalizados). Preferir OpenGL RHI si el usuario no lo forzo.
+    if (qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND") && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
+        qputenv("QSG_RHI_BACKEND", "opengl");
     QGuiApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("DAWAI"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("dawai.local"));
@@ -273,6 +278,32 @@ int main(int argc, char* argv[]) {
     // capturas y acciones de presentaci?n equivalentes a la UI (modo, pausa
     // visual, selecci?n de cliente) para un proceso Studio real. No es un
     // canal de producto, no usa red y no expone l?gica musical nueva.
+    // Metricas de frame reales del Scene Graph para benchmarks (ventana real).
+    QElapsedTimer frameClock;
+    frameClock.start();
+    qint64 lastFrameNs = -1;
+    std::vector<double> frameIntervalsMs;
+    double perfStartNs = 0.0;
+    auto resetFramePerf = [&]() {
+        frameIntervalsMs.clear();
+        lastFrameNs = -1;
+        perfStartNs = static_cast<double>(frameClock.nsecsElapsed());
+    };
+    if (window) {
+        resetFramePerf();
+        QObject::connect(window, &QQuickWindow::frameSwapped, &app, [&]() {
+            const qint64 now = frameClock.nsecsElapsed();
+            if (lastFrameNs >= 0) {
+                const double dtMs = static_cast<double>(now - lastFrameNs) / 1e6;
+                if (dtMs > 0.0 && dtMs < 5000.0) {
+                    frameIntervalsMs.push_back(dtMs);
+                    if (frameIntervalsMs.size() > 4000)
+                        frameIntervalsMs.erase(frameIntervalsMs.begin(), frameIntervalsMs.begin() + 1000);
+                }
+            }
+            lastFrameNs = now;
+        });
+    }
     QTimer* validationTimer = nullptr;
     QString validationLastContent;
     if (!validationControlFile.isEmpty() && window) {
@@ -310,6 +341,7 @@ int main(int argc, char* argv[]) {
             };
             auto* agent = controller.agentActivity();
             auto* project = controller.project();
+            auto* routing = controller.routing();
             if (action == QStringLiteral("state")) {
                 QJsonObject a = okAck();
                 a.insert(QStringLiteral("connectedMode"), controller.connectedMode());
@@ -403,7 +435,102 @@ int main(int argc, char* argv[]) {
                     });
                 }
                 a.insert(QStringLiteral("highlights"), hlArr);
+                {
+                    a.insert(QStringLiteral("routingRevision"), routing->revision());
+                    a.insert(QStringLiteral("routingNodeCount"), routing->nodeCount());
+                    a.insert(QStringLiteral("routingConnectionCount"), routing->connectionCount());
+                    a.insert(QStringLiteral("routingValid"), routing->valid());
+                    a.insert(QStringLiteral("routingValidationText"), routing->validationText());
+                    a.insert(QStringLiteral("routingSelectedNodeId"), routing->selectedNodeId());
+                    a.insert(QStringLiteral("routingSelectedConnectionId"), routing->selectedConnectionId());
+                    a.insert(QStringLiteral("routingSelectedNodeIds"), QJsonArray::fromStringList(routing->selectedNodeIds()));
+                    a.insert(QStringLiteral("routingSelectedNode"), QJsonObject::fromVariantMap(routing->selectedNodeInfo()));
+                    a.insert(QStringLiteral("routingSelectedConnection"), QJsonObject::fromVariantMap(routing->selectedConnectionInfo()));
+                    a.insert(QStringLiteral("routingLatencySamples"), routing->outputLatencySamples());
+                    a.insert(QStringLiteral("routingLatencyMs"), routing->outputLatencyMs());
+                    a.insert(QStringLiteral("routingEngineSummary"), routing->engineSummary());
+                    a.insert(QStringLiteral("routingEngine"), QJsonObject::fromVariantMap(routing->engineInfo()));
+                    a.insert(QStringLiteral("routingLevelsRevision"), routing->levelsRevision());
+                    a.insert(QStringLiteral("routingLevelsAvailable"), routing->levelsAvailable());
+                    QJsonArray rnArr;
+                    const QVariantList rnodes = routing->nodes();
+                    for (const auto& nv : rnodes) {
+                        const QVariantMap nm = nv.toMap();
+                        const QString nid = nm.value(QStringLiteral("id")).toString();
+                        QJsonObject no{
+                            {QStringLiteral("id"), nid},
+                            {QStringLiteral("name"), nm.value(QStringLiteral("name")).toString()},
+                            {QStringLiteral("kind"), nm.value(QStringLiteral("kind")).toString()},
+                            {QStringLiteral("type"), nm.value(QStringLiteral("type")).toString()},
+                            {QStringLiteral("trackId"), static_cast<double>(nm.value(QStringLiteral("trackId")).toLongLong())},
+                            {QStringLiteral("x"), nm.value(QStringLiteral("x")).toDouble()},
+                            {QStringLiteral("y"), nm.value(QStringLiteral("y")).toDouble()},
+                            {QStringLiteral("gainDb"), nm.value(QStringLiteral("gainDb")).toDouble()},
+                            {QStringLiteral("pan"), nm.value(QStringLiteral("pan")).toDouble()},
+                            {QStringLiteral("mute"), nm.value(QStringLiteral("mute")).toBool()},
+                            {QStringLiteral("solo"), nm.value(QStringLiteral("solo")).toBool()},
+                            {QStringLiteral("chainLatencySamples"), nm.value(QStringLiteral("chainLatencySamples")).toInt()},
+                            {QStringLiteral("nodeLatencySamples"), nm.value(QStringLiteral("nodeLatencySamples")).toInt()},
+                            {QStringLiteral("highlight"), QJsonObject::fromVariantMap(routing->highlightForNode(nid))},
+                        };
+                        const QVariantMap lv = routing->levelForNode(nid);
+                        if (lv.value(QStringLiteral("available")).toBool()) {
+                            no.insert(QStringLiteral("level"), QJsonObject{
+                                {QStringLiteral("peakL"), lv.value(QStringLiteral("peakL")).toDouble()},
+                                {QStringLiteral("peakR"), lv.value(QStringLiteral("peakR")).toDouble()},
+                                {QStringLiteral("rms"), lv.value(QStringLiteral("rms")).toDouble()},
+                                {QStringLiteral("peakLDb"), lv.value(QStringLiteral("peakLDb")).toDouble()},
+                                {QStringLiteral("peakRDb"), lv.value(QStringLiteral("peakRDb")).toDouble()},
+                                {QStringLiteral("clipped"), lv.value(QStringLiteral("clipped")).toBool()},
+                            });
+                        }
+                        rnArr.append(no);
+                    }
+                    a.insert(QStringLiteral("routingNodes"), rnArr);
+                    QJsonArray rcArr;
+                    const QVariantList redges = routing->connections();
+                    for (const auto& ev : redges) {
+                        const QVariantMap em = ev.toMap();
+                        const QString eid = em.value(QStringLiteral("id")).toString();
+                        rcArr.append(QJsonObject{
+                            {QStringLiteral("id"), eid},
+                            {QStringLiteral("source"), em.value(QStringLiteral("source")).toString()},
+                            {QStringLiteral("target"), em.value(QStringLiteral("target")).toString()},
+                            {QStringLiteral("type"), em.value(QStringLiteral("type")).toString()},
+                            {QStringLiteral("gainDb"), em.value(QStringLiteral("gainDb")).toDouble()},
+                            {QStringLiteral("enabled"), em.value(QStringLiteral("enabled")).toBool()},
+                            {QStringLiteral("sendMode"), em.value(QStringLiteral("sendMode")).toString()},
+                            {QStringLiteral("targetEffectId"), static_cast<double>(em.value(QStringLiteral("targetEffectId")).toLongLong())},
+                            {QStringLiteral("delaySamples"), static_cast<double>(routing->connectionDelay(eid))},
+                            {QStringLiteral("highlight"), QJsonObject::fromVariantMap(routing->highlightForConnection(eid))},
+                        });
+                    }
+                    a.insert(QStringLiteral("routingConnections"), rcArr);
+                }
+                {
+                    const double elapsedMs = perfStartNs > 0.0
+                        ? static_cast<double>(frameClock.nsecsElapsed() - perfStartNs) / 1e6 : 0.0;
+                    std::vector<double> sortedFrames = frameIntervalsMs;
+                    std::sort(sortedFrames.begin(), sortedFrames.end());
+                    double sumMs = 0.0;
+                    for (double v : sortedFrames) sumMs += v;
+                    const double avgMs = sortedFrames.empty() ? 0.0 : sumMs / static_cast<double>(sortedFrames.size());
+                    const double p95Ms = sortedFrames.empty()
+                        ? 0.0 : sortedFrames[std::min<size_t>(sortedFrames.size() - 1,
+                            static_cast<size_t>(sortedFrames.size() * 0.95))];
+                    const double maxMs = sortedFrames.empty() ? 0.0 : sortedFrames.back();
+                    a.insert(QStringLiteral("perfElapsedMs"), elapsedMs);
+                    a.insert(QStringLiteral("frameCount"), static_cast<double>(frameIntervalsMs.size()));
+                    a.insert(QStringLiteral("fpsAvg"), elapsedMs > 0.0
+                        ? static_cast<double>(frameIntervalsMs.size()) * 1000.0 / elapsedMs : 0.0);
+                    a.insert(QStringLiteral("frameIntervalAvgMs"), avgMs);
+                    a.insert(QStringLiteral("frameIntervalP95Ms"), p95Ms);
+                    a.insert(QStringLiteral("frameIntervalMaxMs"), maxMs);
+                }
                 writeAck(a);
+            } else if (action == QStringLiteral("perf_reset")) {
+                resetFramePerf();
+                writeAck(okAck());
             } else if (action == QStringLiteral("screenshot")) {
                 const QString path = cmd.value(QStringLiteral("path")).toString();
                 const int settle = std::max(0, cmd.value(QStringLiteral("settleMs")).toInt(80));
@@ -444,6 +571,69 @@ int main(int argc, char* argv[]) {
             } else if (action == QStringLiteral("clear_highlights")) {
                 agent->clearHighlights();
                 writeAck(okAck());
+            } else if (action == QStringLiteral("resize")) {
+                const int w = std::max(640, std::min(7680, cmd.value(QStringLiteral("width")).toInt(window->width())));
+                const int h = std::max(480, std::min(4320, cmd.value(QStringLiteral("height")).toInt(window->height())));
+                window->resize(w, h);
+                QJsonObject a = okAck();
+                a.insert(QStringLiteral("width"), window->width());
+                a.insert(QStringLiteral("height"), window->height());
+                writeAck(a);
+            } else if (action == QStringLiteral("routing_select_node")) {
+                agent->notifyManualInteraction(QStringLiteral("seleccion routing"));
+                const QString nodeId = cmd.contains(QStringLiteral("nodeId")) ? cmd.value(QStringLiteral("nodeId")).toString()
+                                                                              : cmd.value(QStringLiteral("id")).toString();
+                routing->selectNode(nodeId, cmd.value(QStringLiteral("additive")).toBool(false));
+                writeAck(okAck());
+            } else if (action == QStringLiteral("routing_select_connection")) {
+                agent->notifyManualInteraction(QStringLiteral("seleccion conexion routing"));
+                const QString connId = cmd.contains(QStringLiteral("connectionId")) ? cmd.value(QStringLiteral("connectionId")).toString()
+                                                                                    : cmd.value(QStringLiteral("id")).toString();
+                routing->selectConnection(connId);
+                writeAck(okAck());
+            } else if (action == QStringLiteral("routing_select_nodes")) {
+                QStringList ids;
+                for (const auto& v : cmd.value(QStringLiteral("ids")).toArray()) ids << v.toString();
+                agent->notifyManualInteraction(QStringLiteral("seleccion multiple routing"));
+                routing->selectNodes(ids);
+                writeAck(okAck());
+            } else if (action == QStringLiteral("routing_clear_selection")) {
+                routing->clearSelection();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("routing_set_inspector")) {
+                QObject* surface = root->findChild<QObject*>(QStringLiteral("routingGridSurface"));
+                if (!surface) { failAck(QStringLiteral("superficie de routing no encontrada")); return; }
+                surface->setProperty("inspectorVisible", cmd.value(QStringLiteral("visible")).toBool(true));
+                writeAck(okAck());
+            } else if (action == QStringLiteral("routing_refresh")) {
+                routing->refresh();
+                routing->refreshLatency();
+                routing->refreshEngineInfo();
+                routing->refreshLevels();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("routing_fit") || action == QStringLiteral("routing_fit_selection") ||
+                       action == QStringLiteral("routing_zoom_in") || action == QStringLiteral("routing_zoom_out") ||
+                       action == QStringLiteral("routing_focus_entity") || action == QStringLiteral("routing_search")) {
+                QObject* graph = root->findChild<QObject*>(QStringLiteral("routingGraphCanvas"));
+                if (!graph) { failAck(QStringLiteral("canvas de routing no encontrado")); return; }
+                bool invoked = false;
+                if (action == QStringLiteral("routing_fit")) invoked = QMetaObject::invokeMethod(graph, "fitAll");
+                else if (action == QStringLiteral("routing_fit_selection")) invoked = QMetaObject::invokeMethod(graph, "fitSelection");
+                else if (action == QStringLiteral("routing_zoom_in")) invoked = QMetaObject::invokeMethod(graph, "zoomBy", Q_ARG(qreal, 1.25));
+                else if (action == QStringLiteral("routing_zoom_out")) invoked = QMetaObject::invokeMethod(graph, "zoomBy", Q_ARG(qreal, 0.8));
+                else if (action == QStringLiteral("routing_focus_entity")) {
+                    const QString et = cmd.value(QStringLiteral("entityType")).toString(QStringLiteral("routing_node"));
+                    const QString eid = cmd.contains(QStringLiteral("entityId")) ? cmd.value(QStringLiteral("entityId")).toString()
+                                                                                 : cmd.value(QStringLiteral("id")).toString();
+                    invoked = QMetaObject::invokeMethod(graph, "focusRoutingEntity", Q_ARG(QString, et), Q_ARG(QString, eid));
+                } else if (action == QStringLiteral("routing_search")) {
+                    const QString text = cmd.value(QStringLiteral("text")).toString();
+                    graph->setProperty("searchText", text);
+                    invoked = QMetaObject::invokeMethod(graph, "focusSearch", Q_ARG(QString, text));
+                }
+                QJsonObject a = okAck();
+                a.insert(QStringLiteral("invoked"), invoked);
+                writeAck(a);
             } else if (action == QStringLiteral("resync")) {
                 controller.requestResync();
                 writeAck(okAck());

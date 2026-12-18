@@ -1,0 +1,700 @@
+{
+  "device": {
+    "name": "Headphone (Realtek(R) Audio)",
+    "audioReady": true
+  },
+  "clients": {
+    "mcpActor": "client:cli_a78c28ea89db3192",
+    "sdkActor": "client:cli_76dbe2e31854dea0",
+    "sessionId": "ses_b0f69a24dc376c90"
+  },
+  "tracks": {
+    "drums": 2,
+    "bass": 5,
+    "lead": 8
+  },
+  "routing": {
+    "nodes": 7,
+    "connections": 8,
+    "latencySamples": 480,
+    "connectionsIds": [
+      "route.drums.bus",
+      "route.bass.bus",
+      "route.bus.bus",
+      "send.lead.return",
+      "sidechain.drums.lead"
+    ]
+  },
+  "visualBatch": {
+    "revisionBefore": 23,
+    "revisionAfter": 24,
+    "engineBefore": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "84311af59a2e7931",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 0,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 23,
+      "hotParameterUpdates": 1,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 0,
+      "liveParameterOpsApplied": 0,
+      "maxCallbackUs": 0,
+      "outputLatencySamples": 480,
+      "pendingRetired": 0,
+      "playing": false,
+      "retiredAfterFade": 23,
+      "sampleRate": 48000,
+      "topologyTransitions": 23,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    },
+    "engineAfter": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "84311af59a2e7931",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 0,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 23,
+      "hotParameterUpdates": 1,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 0,
+      "liveParameterOpsApplied": 0,
+      "maxCallbackUs": 0,
+      "outputLatencySamples": 480,
+      "pendingRetired": 0,
+      "playing": false,
+      "retiredAfterFade": 23,
+      "sampleRate": 48000,
+      "topologyTransitions": 23,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    }
+  },
+  "errors": {
+    "cycle": {
+      "code": "ROUTING_CYCLE_DETECTED",
+      "message": "la conexion introduciria un ciclo de audio",
+      "field": "target",
+      "retryable": false,
+      "details": {
+        "cyclePath": [
+          "bus.11",
+          "bus.12",
+          "bus.11"
+        ],
+        "sourceNodeId": "bus.12",
+        "targetNodeId": "bus.11",
+        "connectionId": "route.1",
+        "edgeId": "route.1",
+        "projectChanged": false
+      }
+    },
+    "stale": {
+      "code": "STALE_REVISION",
+      "message": "revision obsoleta: esperada 0, actual 24",
+      "field": "expectedRevision",
+      "retryable": false
+    },
+    "simulate": {
+      "schemaVersion": 1,
+      "node": {
+        "id": "track.5",
+        "type": "midi_track",
+        "kind": "track",
+        "trackId": 5,
+        "name": "Bass",
+        "trackKind": "midi",
+        "color": "",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "chainLatencySamples": 0,
+        "effectCount": 0,
+        "effects": [],
+        "compressorEffectIds": [],
+        "inputs": [
+          {
+            "id": "sidechain",
+            "signalType": "audio_stereo",
+            "semantic": "sidechain"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "signalType": "audio_stereo",
+            "channels": 2
+          }
+        ],
+        "metadata": {
+          "ui": {
+            "x": 40.0,
+            "y": 160.0,
+            "color": "#3EC4C4",
+            "group": "bass-group"
+          }
+        }
+      },
+      "visualOnly": true,
+      "simulated": true
+    },
+    "idempotentReplay": true,
+    "badBatch": {
+      "code": "ROUTING_SELF_CONNECTION",
+      "message": "conexion de un nodo consigo mismo",
+      "field": "target",
+      "retryable": false,
+      "details": {
+        "sourceNodeId": "track.2",
+        "targetNodeId": "track.2",
+        "connectionId": "route.1",
+        "edgeId": "route.1",
+        "projectChanged": false,
+        "failedIndex": 1
+      }
+    }
+  },
+  "undoRedo": {
+    "gainAfterUndo": -6.0,
+    "gainAfterRedo": -9.0
+  },
+  "playback": {
+    "device": "Headphone (Realtek(R) Audio)",
+    "positionTicks": 3360,
+    "levels": {
+      "track.2": {
+        "nodeId": "track.2",
+        "trackId": 2,
+        "isMaster": false,
+        "available": true,
+        "peakL": 0.21825659275054932,
+        "peakR": 0.21825659275054932,
+        "rms": 0.1607588678598404,
+        "peakLDb": -13.22065257884508,
+        "peakRDb": -13.22065257884508,
+        "rmsDb": -15.876501219537275,
+        "clipped": false
+      },
+      "bus.11": {
+        "nodeId": "bus.11",
+        "trackId": 11,
+        "isMaster": false,
+        "available": true,
+        "peakL": 0.15433071553707123,
+        "peakR": 0.15433071553707123,
+        "rms": 0.11367368698120117,
+        "peakLDb": -16.23095260502081,
+        "peakRDb": -16.23095260502081,
+        "rmsDb": -18.886801070605276,
+        "clipped": false
+      },
+      "track.5": {
+        "nodeId": "track.5",
+        "trackId": 5,
+        "isMaster": false,
+        "available": true,
+        "peakL": 0.1987677663564682,
+        "peakR": 0.1987677663564682,
+        "rms": 0.1303698569536209,
+        "peakLDb": -14.033080852349356,
+        "peakRDb": -14.033080852349356,
+        "rmsDb": -17.696456219932507,
+        "clipped": false
+      },
+      "bus.12": {
+        "nodeId": "bus.12",
+        "trackId": 12,
+        "isMaster": false,
+        "available": true,
+        "peakL": 0.09914036840200424,
+        "peakR": 0.09914036840200424,
+        "rms": 0.05227896198630333,
+        "peakLDb": -20.074989432107312,
+        "peakRDb": -20.074989432107312,
+        "rmsDb": -25.633460880933153,
+        "clipped": false
+      },
+      "track.8": {
+        "nodeId": "track.8",
+        "trackId": 8,
+        "isMaster": false,
+        "available": true,
+        "peakL": 0.21551576256752014,
+        "peakR": 0.21551576256752014,
+        "rms": 0.09913647919893265,
+        "peakLDb": -13.33041921115556,
+        "peakRDb": -13.33041921115556,
+        "rmsDb": -20.075330179794932,
+        "clipped": false
+      },
+      "return.13": {
+        "nodeId": "return.13",
+        "trackId": 13,
+        "isMaster": false,
+        "available": true,
+        "peakL": 0.07646787911653519,
+        "peakR": 0.07646787911653519,
+        "rms": 0.03517495095729828,
+        "peakLDb": -22.330419101349918,
+        "peakRDb": -22.330419101349918,
+        "rmsDb": -29.07532998816403,
+        "clipped": false
+      },
+      "master": {
+        "nodeId": "master",
+        "trackId": 0,
+        "isMaster": true,
+        "available": true,
+        "peakL": 0.527533233165741,
+        "peakR": 0.527533233165741,
+        "rms": 0.2019597291946411,
+        "peakLDb": -5.555003515833126,
+        "peakRDb": -5.555003515833126,
+        "rmsDb": -13.894704406327609,
+        "clipped": false
+      }
+    },
+    "engine": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "84311af59a2e7931",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 331,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 23,
+      "hotParameterUpdates": 4,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 124.7,
+      "liveParameterOpsApplied": 3,
+      "maxCallbackUs": 234.6,
+      "outputLatencySamples": 480,
+      "pendingRetired": 0,
+      "playing": true,
+      "retiredAfterFade": 23,
+      "sampleRate": 48000,
+      "topologyTransitions": 23,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    }
+  },
+  "hotParams": {
+    "before": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "84311af59a2e7931",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 331,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 23,
+      "hotParameterUpdates": 4,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 124.7,
+      "liveParameterOpsApplied": 3,
+      "maxCallbackUs": 234.6,
+      "outputLatencySamples": 480,
+      "pendingRetired": 0,
+      "playing": true,
+      "retiredAfterFade": 23,
+      "sampleRate": 48000,
+      "topologyTransitions": 23,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    },
+    "after": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "84311af59a2e7931",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 400,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 23,
+      "hotParameterUpdates": 6,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 138.4,
+      "liveParameterOpsApplied": 5,
+      "maxCallbackUs": 234.6,
+      "outputLatencySamples": 480,
+      "pendingRetired": 0,
+      "playing": true,
+      "retiredAfterFade": 23,
+      "sampleRate": 48000,
+      "topologyTransitions": 23,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    }
+  },
+  "topology": {
+    "liveBusId": 16,
+    "liveSendId": "route.1",
+    "engineBefore": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "84311af59a2e7931",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 400,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 23,
+      "hotParameterUpdates": 6,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 138.4,
+      "liveParameterOpsApplied": 5,
+      "maxCallbackUs": 234.6,
+      "outputLatencySamples": 480,
+      "pendingRetired": 0,
+      "playing": true,
+      "retiredAfterFade": 23,
+      "sampleRate": 48000,
+      "topologyTransitions": 23,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    },
+    "engineAfter": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "130bd92bf8afe60d",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 461,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 25,
+      "hotParameterUpdates": 7,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 124,
+      "liveParameterOpsApplied": 1,
+      "maxCallbackUs": 312.2,
+      "outputLatencySamples": 480,
+      "pendingRetired": 0,
+      "playing": true,
+      "retiredAfterFade": 25,
+      "sampleRate": 48000,
+      "topologyTransitions": 25,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    },
+    "nodes": 8,
+    "connections": 10
+  },
+  "pause": {
+    "navigationApplied": 24,
+    "followContext": {
+      "actor": "client:cli_a78c28ea89db3192",
+      "available": true,
+      "batch": false,
+      "clientId": "cli_a78c28ea89db3192",
+      "clipId": 0,
+      "effectId": 0,
+      "endTick": -1,
+      "eventSeq": 181,
+      "id": 0,
+      "instrumentId": "",
+      "noteId": 0,
+      "operation": "routing.connect",
+      "parameter": "",
+      "priority": 10,
+      "reason": "routing_changed",
+      "revision": 33,
+      "routingEntityType": "routing_connection",
+      "routingId": "route.1",
+      "startTick": -1,
+      "target": "routing_grid",
+      "targetLabel": "Routing Grid",
+      "trackId": 5
+    },
+    "suspended": true
+  },
+  "liveFollow": {
+    "pausedContext": {
+      "actor": "client:cli_a78c28ea89db3192",
+      "available": true,
+      "batch": false,
+      "clientId": "cli_a78c28ea89db3192",
+      "clipId": 0,
+      "effectId": 0,
+      "endTick": -1,
+      "eventSeq": 181,
+      "id": 0,
+      "instrumentId": "",
+      "noteId": 0,
+      "operation": "routing.connect",
+      "parameter": "",
+      "priority": 10,
+      "reason": "routing_changed",
+      "revision": 33,
+      "routingEntityType": "routing_connection",
+      "routingId": "route.1",
+      "startTick": -1,
+      "target": "routing_grid",
+      "targetLabel": "Routing Grid",
+      "trackId": 5
+    },
+    "followConnection": "send.lead.live",
+    "navigationApplied": 25,
+    "selectedConnection": "send.lead.live"
+  },
+  "save": {
+    "formatVersion": 8,
+    "bytes": 10850,
+    "v7Rejected": {
+      "code": "UNSUPPORTED",
+      "message": "proyecto no representable en v7 sin perdida: metadatos visuales de nodo no representables en v7",
+      "field": "formatVersion",
+      "retryable": false,
+      "revision": 36,
+      "eventSeq": 290
+    }
+  },
+  "offlineRender": {
+    "wavBytes": 384044,
+    "stats": {
+      "peak": 0.5760728716850281,
+      "rms": 0.17255699627549678,
+      "frames": 96000,
+      "durationSeconds": 2.0,
+      "sampleRate": 48000,
+      "channels": 2,
+      "silent": false
+    }
+  },
+  "reopen": {
+    "sessionId": "ses_f12b363354bbbf74",
+    "routingKeyEqual": true,
+    "tracks": 7,
+    "latencySamples": 480
+  },
+  "resyncReconnect": {
+    "resync": {
+      "resyncCount": 2,
+      "routingNodes": 8,
+      "routingConnections": 11
+    },
+    "reconnect": {
+      "state": "connected",
+      "sessionId": "ses_b0f69a24dc376c90",
+      "routingNodes": 8
+    }
+  },
+  "hidpi": {
+    "pngSize": [
+      1920,
+      1080
+    ],
+    "scaleFactor": 1.5,
+    "logicalWindow": "1280x720"
+  },
+  "finalState": {
+    "connectedMode": true,
+    "connectionState": "connected",
+    "sessionId": "ses_b0f69a24dc376c90",
+    "revision": 36,
+    "routingNodeCount": 8,
+    "routingConnectionCount": 11,
+    "routingValid": true,
+    "routingLatencySamples": 480,
+    "routingEngine": {
+      "activeFadeFrames": 0,
+      "activePlanFingerprint": "34467ad3f2d03613",
+      "audioReady": true,
+      "available": true,
+      "callbackBudgetUs": 10000,
+      "callbackOverruns": 0,
+      "callbacks": 1154,
+      "channels": 2,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "fadeMs": 10,
+      "fullPublications": 26,
+      "hotParameterUpdates": 8,
+      "hotSmoothingMs": 5,
+      "lastCallbackUs": 165.8,
+      "liveParameterOpsApplied": 0,
+      "maxCallbackUs": 312.2,
+      "outputLatencySamples": 480,
+      "pendingRetired": 1,
+      "playing": false,
+      "retiredAfterFade": 25,
+      "sampleRate": 48000,
+      "topologyTransitions": 26,
+      "transitionPolicy": "hot_params_smooth_5ms; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    },
+    "resyncCount": 3,
+    "playback": false
+  },
+  "checks": 99,
+  "failures": [],
+  "ok": true,
+  "steps": [
+    {
+      "step": 1,
+      "title": "Arrancar daemon real con WASAPI y Studio conectado con audio"
+    },
+    {
+      "step": 2,
+      "title": "Arrancar agente MCP y cliente SDK, seguir al agente MCP"
+    },
+    {
+      "step": 3,
+      "title": "Crear proyecto con pistas, clips, notas y tempo reales (MCP)"
+    },
+    {
+      "step": 4,
+      "title": "Construir RoutingGraph con buses, return, send pre-fader, sidechain y efectos"
+    },
+    {
+      "step": 5,
+      "title": "Live Follow cambio automaticamente a Routing Grid al recibir routing.*"
+    },
+    {
+      "step": 6,
+      "title": "Layout visual con batch atomico de routing.update_node_metadata (sin publicar DSP)"
+    },
+    {
+      "step": 7,
+      "title": "Capturas base 1920x1080 / 1280x720 / 2560x1440 y seleccion/inspector"
+    },
+    {
+      "step": 8,
+      "title": "Errores estructurados: ciclo, expectedRevision, simulate, opId, batch rollback"
+    },
+    {
+      "step": 9,
+      "title": "Undo/redo transactional de routing"
+    },
+    {
+      "step": 10,
+      "title": "Reproduccion WASAPI real, medidores por nodo y captura en vivo"
+    },
+    {
+      "step": 11,
+      "title": "Hot params durante reproduccion: send gain + track gain sin recomponer plan"
+    },
+    {
+      "step": 12,
+      "title": "Cambio de topologia en reproduccion (bus + send nuevos) con transicion"
+    },
+    {
+      "step": 13,
+      "title": "Live Follow: pausa manual, cambio externo sin navegar, reanudar y seguir conexion nueva"
+    },
+    {
+      "step": 14,
+      "title": "Guardar proyecto v8, rechazar downgrade v7 con perdida y render offline"
+    },
+    {
+      "step": 15,
+      "title": "Reabrir proyecto v8 en una sesion nueva (SDK) y verificar routing/efectos"
+    },
+    {
+      "step": 16,
+      "title": "Studio: resync snapshot y reconnect de sesion conservando routing"
+    },
+    {
+      "step": 17,
+      "title": "Captura adicional DPI 150% con segundo Studio real conectado"
+    },
+    {
+      "step": 18,
+      "title": "Detener reproduccion, cerrar ordenadamente y escribir evidencia"
+    }
+  ],
+  "screenshots": {
+    "routing_grid_1920x1080.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_1920x1080.png",
+      "bytes": 306380,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "routing_grid_1280x720.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_1280x720.png",
+      "bytes": 209735,
+      "size": [
+        1280,
+        720
+      ]
+    },
+    "routing_grid_2560x1440.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_2560x1440.png",
+      "bytes": 366757,
+      "size": [
+        2560,
+        1440
+      ]
+    },
+    "routing_grid_node_inspector.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_node_inspector.png",
+      "bytes": 316126,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "routing_grid_playback_meters.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_playback_meters.png",
+      "bytes": 334225,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "routing_grid_topology_live.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_topology_live.png",
+      "bytes": 336103,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "routing_grid_follow_paused.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_follow_paused.png",
+      "bytes": 311396,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "routing_grid_live_follow.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_live_follow.png",
+      "bytes": 312866,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "routing_grid_dpi150.png": {
+      "path": "docs/qt6-migration/phase2b5/routing_grid_dpi150.png",
+      "bytes": 511416,
+      "size": [
+        1920,
+        1080
+      ]
+    }
+  }
+}

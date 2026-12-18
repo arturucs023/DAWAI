@@ -326,6 +326,7 @@ private:
     std::vector<float> delayBuf_; // interleaved-delay (2ch)
     size_t delayWrite_ = 0;
     std::vector<float> sidechainBuf_;
+    size_t sidechainBufSamples_ = 0; // muestras estereo validas del bloque actual
     bool sidechainActive_ = false;
     int sampleRate_ = 48000;
 };

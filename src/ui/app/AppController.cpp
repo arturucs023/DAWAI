@@ -17,6 +17,14 @@ AppController::AppController(QObject* parent)
     m_project = new ProjectController(m_client, this);
     m_transport = new TransportController(m_client, m_meter, this);
     m_agent = new AgentActivityController(m_client, m_project, m_workspace, this);
+    m_routing = new RoutingController(m_client, m_project, m_workspace, this);
+    m_routing->setAgentActivity(m_agent);
+    connect(m_transport, &TransportController::playingChanged, m_routing, [this]() {
+        if (m_transport && m_routing) m_routing->setPlaying(m_transport->playing());
+    });
+    connect(m_transport, &TransportController::audioStatusChanged, m_routing, [this]() {
+        if (m_routing) m_routing->refreshEngineInfo();
+    });
     connect(m_client, &DispatcherClient::replyFinished, this, &AppController::onReplyFinished);
     connect(m_client, &DispatcherClient::connectionStateChanged, this, &AppController::onConnectionStateChanged);
     connect(m_client, &DispatcherClient::resyncRequired, this, &AppController::onResyncRequired);
@@ -46,6 +54,7 @@ void AppController::start(const DispatcherClient::StartOptions& options) {
     m_everConnected = false;
     m_wasReconnecting = false;
     if (m_agent) m_agent->resetForSession(QStringLiteral("standalone"));
+    if (m_routing) m_routing->reset();
     emit connectedModeChanged();
     m_client->start(options);
 }
@@ -56,6 +65,7 @@ void AppController::startConnected(const DaemonConnectionOptions& options) {
     m_everConnected = false;
     m_wasReconnecting = false;
     if (m_agent) m_agent->resetForSession(QStringLiteral("connect"));
+    if (m_routing) m_routing->reset();
     emit connectedModeChanged();
     m_client->startConnected(options);
 }
