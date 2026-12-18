@@ -44,6 +44,7 @@ jobs:
           if ($cache -notmatch 'DAWAI_BUILD_QT_UI:STRING=OFF') { Write-Error 'DAWAI_BUILD_QT_UI no es OFF'; exit 1 }
           if (Select-String -Path build/core-release/CMakeCache.txt -Pattern '^Qt6_DIR:|^Qt6Core_DIR:' -Quiet) { Write-Error 'CMakeCache contiene Qt en core-only'; exit 1 }
           if (Test-Path build/core-release/Release/dawai-studio.exe) { Write-Error 'dawai-studio.exe no debe existir en core-only'; exit 1 }
+          if (-not (Test-Path build/core-release/Release/tst_graph.exe)) { Write-Error 'tst_graph.exe no compilado en core-only'; exit 1 }
           Get-ChildItem build/core-release/Release | Select-Object Name, Length
 
       - name: Tests del nucleo (FULL, runner selectivo en paralelo)
@@ -55,7 +56,7 @@ jobs:
       - name: Tests daemon compartido (CTest)
         shell: pwsh
         run: |
-          ctest --test-dir build/core-release -C Release -R "tst_daemon|tst_sync|tst_python_sdk" --output-on-failure
+          ctest --test-dir build/core-release -C Release -R "tst_daemon|tst_sync|tst_graph|tst_python_sdk" --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Smoke daw.exe info

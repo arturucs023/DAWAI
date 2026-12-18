@@ -1,8 +1,8 @@
 # PHASE_2B_IMPLEMENTATION_PLAN — Shared Core, Live AI & Modular Architecture
 
-- **Fecha:** 2026-12-17
+- **Fecha:** 2026-12-17 (actualizado 2026-12-18 tras Fase 2B.4)
 - **Rama:** `feature/qt6-migration` · **Base:** commit `dadaad8` (Fase 2A aprobada; dirección visual A1 Modular Dark por defecto, A2/A3 seleccionables).
-- **Estado:** plan posterior a la auditoría `PHASE_2B_AUDIT.md` (2B.0). **Nada de este plan está implementado todavía.** No se inicia la Fase 2B.1 ni la Fase 3 hasta aprobación explícita del usuario.
+- **Estado:** plan posterior a la auditoría `PHASE_2B_AUDIT.md` (2B.0). **Ejecutadas y aprobadas:** 2B.0, 2B.1 (`ae68003`), 2B.2 (`9624806`) y 2B.3 (`67e5e0f`, aprobada; más el ajuste menor `20b9872` de `--window-size`). **Ejecutada y pendiente de aprobación explícita:** **2B.4 — Modular Graph Engine** (2026-12-18): `dawgraph` + `dawdsp` mínimo, validación/compilación/runtime RT-safe, serialización/presets/subgrafos, publicación con reclamación diferida, demo/benchmarks y documentos futuros. **No iniciadas:** 2B.5–2B.10 ni Fase 3. El formato de proyecto sigue siendo **v7**; los grafos usan un esquema JSON independiente `schemaVersion: 1`.
 - **Regla de ejecución:** una subfase = un commit independiente + informe (`PHASE_2Bn_REPORT.md`) + guía de aprendizaje (`LEARNING_GUIDE_PHASE_2Bn.md`) + pruebas y evidencia. No se declara una subfase completada sin compilación Release/Debug/core-only, suite del núcleo y tests nuevos en verde, y sin documentar límites reales.
 - **Criterio rector:** mantener C++20 sin Qt en el núcleo/daemon/grafos, preservar los 164 comandos y los 516 checks actuales, no duplicar lógica musical entre GUI/MCP/API/SDK, no simular capacidades, no romper la GUI Win32 (`daw-gui`) ni los modos standalone/headless.
 
@@ -37,7 +37,7 @@
 | Daemon | `src/daemon/main.cpp`, target `dawai-core` (consola, C++20, sin Qt); flags `--pipe`, `--project`, `--audio/--no-audio`, `--idle-timeout`, `--log`, `--allow-dir` inicial, `--version`, `--help` | 2B.1 |
 | Cliente C++ | `src/client/CoreClient.{hpp,cpp}` (cliente IPC síncrono/asíncrono para CLI/proxies/tests); reutilizable por `daw.exe` y tests | 2B.1/2B.2 |
 | Proxies MCP/API/CLI/SDK | `daw.exe mcp --connect <pipe>` / `--session <id>`; `daw.exe serve --connect`; `sdk/python` `DawClient(pipe=...)` o wrapper mediante `daw serve --connect`; modo embebido por defecto intacto | 2B.2 |
-| Graph engine | Librería `dawgraph` (`src/graph/`): `GraphTypes.hpp`, `Ports.hpp`, `NodeRegistry.{hpp,cpp}`, `Graph.{hpp,cpp}`, `GraphValidation.cpp`, `GraphCompiler.{hpp,cpp}`, `GraphRuntime.{hpp,cpp}`, `GraphSerializer.{hpp,cpp}`, `GraphPreset.{hpp,cpp}`, `GraphCommands.cpp` | 2B.4 |
+| Graph engine | Librería `dawgraph` (`src/graph/`): implementada en 2B.4 con `GraphTypes.{hpp,cpp}`, `NodeRegistry.{hpp,cpp}`, `BuiltinNodes.{hpp,cpp}`, `NodeRuntimeInternal.hpp`, `GraphValidation.{hpp,cpp}`, `GraphCompiler.{hpp,cpp}`, `GraphRuntime.{hpp,cpp}`, `GraphSerialization.{hpp,cpp}`, `GraphPublication.{hpp,cpp}`, `GraphApi.{hpp,cpp}`; DSP mínimo `dawdsp` en `src/dsp/DspPrimitives.{hpp,cpp}`. Sin comandos mutantes en Dispatcher todavía (contratos en `GraphApi`). | 2B.4 (ejecutada; pendiente de aprobación) |
 | DSP compartido | Librería `dawdsp` (`src/dsp/`): biquads, dinámica, delay/reverb, modulación, saturación, FFT/ventanas, loudness; adaptadores en `EffectChain` y nodos de grafo | 2B.6/2B.7 |
 | Routing/FX/Sound | `src/core/RoutingGraph.*`/integración en `Project` v8; `src/audio/GraphMixEngine.*`; nodos `src/graph/nodes/Routing*`, `Fx*`, `Sound*`; presets versionados | 2B.5–2B.7 |
 | Qt modular | `src/ui/modular/` (C++ `GraphCanvasItem`, `GraphSelectionModel`, `ModularModuleModel`, `AgentActivityController`) + QML `Dawai.Modular`; target de desarrollo/validación `dawai-modular-preview` o extensión controlada de `dawai-studio`; tokens A1 de `DESIGN_SYSTEM.md` v3 | 2B.3/2B.5–2B.7 |
@@ -172,7 +172,7 @@ Conexiones IPC (I/O threads)
 
 ## 4. Plan detallado por subfases
 
-> **2B.0 es la única subfase ejecutada** (este informe + plan + guía + roadmap). Las siguientes son propuestas pendientes de aprobación. Cada una termina con su propio commit.
+> **Estado tras 2B.4:** 2B.0, 2B.1, 2B.2 y 2B.3 están ejecutadas y aprobadas; **2B.4 — Modular Graph Engine está ejecutada (2026-12-18) y pendiente de aprobación explícita** (ver `PHASE_2B4_REPORT.md` y `phase2b4/`). Las secciones de 2B.5 a 2B.10 y Fase 3 que siguen conservan su carácter de propuesta pendiente de aprobación; no se ha iniciado ninguna. Cada subfase termina con su propio commit. Roadmap futuro actualizado en `MIGRATION_PLAN.md` (Fases 3–8 interfaz/herramientas, Fase 9 Musical/Sound & Vocal Intelligence, Fase 10 Native Plugin Suite y procesamiento vocal, Fase 11 extensibilidad/SDK, Fase 12 optimización/estabilidad/distribución; ampliaciones futuras registradas: Vocal Pitch Editor, Vocal Alignment, restauración espectral avanzada, comping avanzado, exportación de dispositivos personalizados como plugins).
 
 ### 2B.0 — Auditoría técnica (EJECUTADA — pendiente de aprobación)
 
@@ -224,8 +224,9 @@ Conexiones IPC (I/O threads)
   - **Honestidad de alcance:** las vistas definitivas (Arrangement/Piano Roll/Channel Rack/Device Rack/Mixer con edición completa) llegan en Fases 3–8; 2B.3 entrega la infraestructura y una superficie de validación claramente identificada, sin declarar implementados los editores finales. Se integra después en ellos.
   - Tests: un cliente agente real conectado al daemon ejecuta lotes (crear pistas/clips/notas, cambiar parámetros, volumen/envíos, nodos futuros); verificar agrupación, selección/highlight por ids, no saltar por cada comando, suspensión por interacción manual, restauración de vista, modos, progreso real de jobs, cierre/desconexión del agente y ausencia de warnings QML.
 
-### 2B.4 — Modular Graph Engine
+### 2B.4 — Modular Graph Engine (EJECUTADA 2026-12-18; pendiente de aprobación)
 
+- **Estado real:** implementada en `src/graph/` (`dawgraph`) y `src/dsp/` (`dawdsp` mínimo), C++20 sin Qt, con `tests/tst_graph.cpp` (309 checks), `dawgraph-demo` y evidencia en `docs/qt6-migration/phase2b4/`. Diferencias respecto al borrador: no se publican comandos `graph.*` mutantes en el Dispatcher (solo contratos/API de lectura real y mutantes preparadas no expuestas); no se integra aún en `Project` v8, `BlockRenderer`/WASAPI ni MCP/API; el feedback soportado es solo audio con retardo de bloque; no hay crossfade ni transferencia automática de estado entre planes; los 18 efectos internos no se migraron a `dawdsp` (2B.6/Fase 10). Detalle en `PHASE_2B4_REPORT.md`, `MODULAR_GRAPH_ARCHITECTURE.md`, `GRAPH_RUNTIME_AND_LATENCY.md` y `MODULAR_DSP_ARCHITECTURE.md`.
 - **Objetivo:** librería `dawgraph` reutilizable, independiente de Qt/QML/GUI, para computación musical/audio modular; base de Routing/FX/Sound Grids y de la API de grafos.
 - **Dependencias:** puede comenzar tras 2B.2 (o en paralelo a 2B.3); para persistencia/integración en `Project` coordinarse con 2B.5.
 - **Entregables:** `MODULAR_GRAPH_ARCHITECTURE.md`, `MODULAR_DSP_ARCHITECTURE.md`, librería `dawgraph` + tests headless, serialización/presets, comandos base `graph.*` (o preparación de specs para 2B.8), `PHASE_2B4_REPORT.md`, `LEARNING_GUIDE_PHASE_2B4.md`.

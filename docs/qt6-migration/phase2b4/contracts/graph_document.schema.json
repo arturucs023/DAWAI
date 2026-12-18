@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dawai.local/schemas/graph-document-v1.json",
+  "title": "DAWAI GraphDocument (schemaVersion 1)",
+  "description": "Formato independiente de grafo modular de dawgraph (Fase 2B.4). No es el formato de proyecto .daw.json v7.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "graphId", "nodes", "connections"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "graphId": {"$ref": "#/$defs/id"},
+    "name": {"type": "string", "maxLength": 256},
+    "graphVersion": {"type": "integer", "minimum": 1, "default": 1},
+    "domain": {"enum": ["generic", "routing", "fx", "sound"], "default": "generic"},
+    "processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pdcEnabled": {"type": "boolean", "default": true},
+        "maxBlockFrames": {"type": "integer", "minimum": 1, "maximum": 8192, "default": 512},
+        "maxEventsPerBlock": {"type": "integer", "minimum": 1, "maximum": 65536, "default": 256}
+      }
+    },
+    "nodes": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/node"}},
+    "connections": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/connection"}},
+    "automation": {"type": "array", "items": {"$ref": "#/$defs/automationLane"}},
+    "subgraphs": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/subgraph"}},
+    "resources": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["resourceId", "kind", "uri", "authorized"],
+        "properties": {
+          "resourceId": {"$ref": "#/$defs/id"},
+          "kind": {"type": "string"},
+          "uri": {"type": "string"},
+          "authorized": {"type": "boolean"}
+        }
+      }
+    },
+    "metadata": {"type": "object", "description": "Metadatos visuales/no acústicos; profundidad <=16, tamaño <=64 KiB"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,79}$"},
+    "typeId": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$"},
+    "metadata": {"type": "object"},
+    "paramValue": {"type": ["number", "integer", "boolean", "string"]},
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodeId", "typeId"],
+      "properties": {
+        "nodeId": {"$ref": "#/$defs/id"},
+        "typeId": {"$ref": "#/$defs/typeId"},
+        "typeVersion": {"type": "integer", "minimum": 1, "default": 1},
+        "name": {"type": "string", "maxLength": 256},
+        "bypass": {"type": "boolean", "default": false},
+        "parameters": {"type": "object", "additionalProperties": {"$ref": "#/$defs/paramValue"}},
+        "state": {"$ref": "#/$defs/metadata"},
+        "metadata": {"$ref": "#/$defs/metadata"}
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodeId", "portId"],
+      "properties": {"nodeId": {"$ref": "#/$defs/id"}, "portId": {"$ref": "#/$defs/id"}}
+    },
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["edgeId", "from", "to"],
+      "properties": {
+        "edgeId": {"$ref": "#/$defs/id"},
+        "from": {"$ref": "#/$defs/endpoint"},
+        "to": {"$ref": "#/$defs/endpoint"},
+        "feedback": {"type": "boolean", "default": false},
+        "feedbackGain": {"type": "number", "minimum": -1, "maximum": 1, "default": 1.0},
+        "metadata": {"$ref": "#/$defs/metadata"}
+      }
+    },
+    "automationPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timeMs", "value"],
+      "properties": {
+        "timeMs": {"type": "number", "minimum": 0},
+        "value": {"type": "number"},
+        "curve": {"enum": ["linear", "step"], "default": "linear"}
+      }
+    },
+    "automationLane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["laneId", "nodeId", "paramId", "points"],
+      "properties": {
+        "laneId": {"$ref": "#/$defs/id"},
+        "nodeId": {"$ref": "#/$defs/id"},
+        "paramId": {"$ref": "#/$defs/id"},
+        "points": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/automationPoint"}}
+      }
+    },
+    "publicPort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["portId", "innerNodeId", "innerPortId"],
+      "properties": {
+        "portId": {"$ref": "#/$defs/id"},
+        "name": {"type": "string", "maxLength": 256},
+        "innerNodeId": {"$ref": "#/$defs/id"},
+        "innerPortId": {"$ref": "#/$defs/id"}
+      }
+    },
+    "exposedParameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paramId", "innerNodeId", "innerParameterId"],
+      "properties": {
+        "paramId": {"$ref": "#/$defs/id"},
+        "name": {"type": "string", "maxLength": 256},
+        "innerNodeId": {"$ref": "#/$defs/id"},
+        "innerParameterId": {"$ref": "#/$defs/id"}
+      }
+    },
+    "graphDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes", "connections"],
+      "properties": {
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+        "connections": {"type": "array", "items": {"$ref": "#/$defs/connection"}},
+        "automation": {"type": "array", "items": {"$ref": "#/$defs/automationLane"}}
+      }
+    },
+    "subgraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subgraphId", "subgraphVersion", "graph"],
+      "properties": {
+        "subgraphId": {"$ref": "#/$defs/id"},
+        "subgraphVersion": {"type": "integer", "minimum": 1},
+        "name": {"type": "string", "maxLength": 256},
+        "description": {"type": "string", "maxLength": 2048},
+        "metadata": {"$ref": "#/$defs/metadata"},
+        "graph": {"$ref": "#/$defs/graphDefinition"},
+        "publicInputs": {"type": "array", "items": {"$ref": "#/$defs/publicPort"}},
+        "publicOutputs": {"type": "array", "items": {"$ref": "#/$defs/publicPort"}},
+        "exposedParameters": {"type": "array", "items": {"$ref": "#/$defs/exposedParameter"}}
+      }
+    }
+  }
+}

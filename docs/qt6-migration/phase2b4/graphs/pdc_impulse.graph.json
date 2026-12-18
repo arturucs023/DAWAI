@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "graphId": "demo.pdc",
+  "name": "PDC impulse alignment",
+  "graphVersion": 1,
+  "domain": "fx",
+  "processing": {
+    "pdcEnabled": true,
+    "maxBlockFrames": 512,
+    "maxEventsPerBlock": 256
+  },
+  "nodes": [
+    {
+      "nodeId": "in",
+      "typeId": "io.audio_input",
+      "typeVersion": 1,
+      "name": "Audio Input",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "split",
+      "typeId": "dsp.splitter",
+      "typeVersion": 1,
+      "name": "Splitter",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "gainShort",
+      "typeId": "dsp.gain",
+      "typeVersion": 1,
+      "name": "Short Branch Gain",
+      "bypass": false,
+      "parameters": {
+        "gainDb": -6.0205999132796242
+      },
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "lookahead",
+      "typeId": "dsp.lookahead_gain",
+      "typeVersion": 1,
+      "name": "Long Branch Lookahead",
+      "bypass": false,
+      "parameters": {
+        "gainDb": 0.0,
+        "latencySamples": 16
+      },
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "mix",
+      "typeId": "dsp.mixer",
+      "typeVersion": 1,
+      "name": "Mixer",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "out",
+      "typeId": "io.audio_output",
+      "typeVersion": 1,
+      "name": "Output",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    }
+  ],
+  "connections": [
+    {
+      "edgeId": "e1",
+      "from": {
+        "nodeId": "in",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "split",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "e2",
+      "from": {
+        "nodeId": "split",
+        "portId": "a"
+      },
+      "to": {
+        "nodeId": "gainShort",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "e3",
+      "from": {
+        "nodeId": "split",
+        "portId": "b"
+      },
+      "to": {
+        "nodeId": "lookahead",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "e4",
+      "from": {
+        "nodeId": "gainShort",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "mix",
+        "portId": "in1"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "e5",
+      "from": {
+        "nodeId": "lookahead",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "mix",
+        "portId": "in2"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "e6",
+      "from": {
+        "nodeId": "mix",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "out",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    }
+  ],
+  "automation": [],
+  "subgraphs": [],
+  "resources": [],
+  "metadata": {}
+}

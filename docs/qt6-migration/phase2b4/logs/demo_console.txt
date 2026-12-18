@@ -1,0 +1,2 @@
+[2B.4] Inicio demo headless dawgraph/dawdsp
+DEMO RESULT: OK checks=69 failures=0 out=C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b4

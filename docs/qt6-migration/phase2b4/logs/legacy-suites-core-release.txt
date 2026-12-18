@@ -1,0 +1,23 @@
+=== build\core-release\Release\tst_daemon.exe exit=0 ===
+[2b1] WASAPI real device='Altavoces (Artur)' sr=48000 ch=2 peak=0.194869 pos=8640
+  [2b1] standalone daw serve: permisos solo reducibles y actor de servidor
+  [2b1] flujo funcional con daemon real
+  [2b1] estado job al cerrar sesion: running
+  [2b1] clientes concurrentes y conflictos de revision
+  [2b1] caida abrupta del daemon, liberacion de lock y reinicio
+RESULTADO 2B1: 251 ok, 0 fallos
+
+=== build\core-release\Release\tst_sync.exe exit=0 ===
+[2b2] pruebas de sincronizacion compartida
+[2b2] journal ok
+[2b2] change sets ok
+[2b2] idempotencia ok
+[2b2] daemon compartido ok
+[2b2] gap/slow ok
+RESULTADO 2B2 sync: 145 ok, 0 fallos
+
+=== tests\python\test_shared_session.py exit=0 ===
+RESULTADO 2B2 python-sdk: 34 ok, 0 fallos
+
+=== tests\python\test_live_follow_core.py exit=0 ===
+FASE 2B.3 CORE OK=29 FAIL=0

@@ -1,0 +1,39 @@
+flowchart TB
+    subgraph MODEL["Modelo editable (datos puros)"]
+        GD["GraphDocument<br/>schemaVersion=1, graphId, domain<br/>nodes, connections, automation, subgraphs, resources, metadata"]
+    end
+    subgraph REG["Node Registry (C++ / JSON versionado)"]
+        ND["NodeDescriptor + PortDescriptor + ParamDescriptor"]
+        NODES["23 tipos nativos con runtime C++ real"]
+        ND --> NODES
+    end
+    subgraph COMP["Validación y compilación (fuera de RT)"]
+        V1["validateGraphDocument"]
+        EXP["Expansión de subgrafos + overrides"]
+        V2["Validación del grafo plano"]
+        TOPO["Orden topológico determinista"]
+        PDC["Latency/PDC Planner"]
+        BUF["Buffer Planner (liveness, 64B)"]
+        V1 --> EXP --> V2 --> TOPO --> PDC --> BUF
+    end
+    subgraph PLAN["Plan compilado inmutable"]
+        CG["CompiledGraph<br/>nodos topo, bindings, slots, delays, automation, diagnostics"]
+    end
+    subgraph RT["Runtime mutable (callback RT/simulado)"]
+        GR["GraphRuntime<br/>prepare/process/reset<br/>buffers preasignados + SPSC params + telemetry"]
+        NR["NodeRuntime nativos (dawdsp)"]
+        GR --> NR
+    end
+    subgraph PUB["Publicación en caliente"]
+        PM["GraphPublicationManager (control)"]
+        SC["SnapshotChannel&lt;PublishedGraph&gt; SPSC lock-free"]
+        RP["GraphRenderPort (RT)<br/>poll() frontera de bloque"]
+        PM --> SC --> RP
+    end
+    SER["GraphSerialization (JSON/presets)"]
+    API["GraphApi (validate/describe/compile/inspect/contracts)"]
+    GD --> V1
+    REG --> V1
+    GD --> SER
+    GD --> API
+    BUF --> CG --> GR --> PM

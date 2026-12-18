@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "description": "Valores esperados calculados independientemente para la demo 2B.4; comparados por dawgraph-demo y tst_graph.",
+  "pdcImpulse": {
+    "sampleRate": 48000,
+    "inputImpulseSample": 0,
+    "shortBranchGain": 0.5,
+    "longBranchGain": 1.0,
+    "longBranchLatencySamples": 16,
+    "expectedOutputLatencySamples": 16,
+    "expectedCompensationDelaySamples": 16,
+    "expectedOutputSample0": 0.0,
+    "expectedOutputSample16": 1.5,
+    "tolerance": 1e-5
+  },
+  "creativeDelay": {
+    "delayMs": 1.0,
+    "sampleRate": 48000,
+    "delaySamples": 48,
+    "declaredLatencySamples": 0,
+    "expectedFirstWetEchoSample": 48,
+    "expectedMix1DrySample0": 0.0
+  },
+  "feedbackBlockDelay": {
+    "blockFrames": 4,
+    "inputConstant": 1.0,
+    "inputGain": 0.25,
+    "feedbackGain": 0.5,
+    "expectedBlockOutputsFirstSample": [0.25, 0.375, 0.4375, 0.46875],
+    "tolerance": 1e-5
+  },
+  "automation": {
+    "sampleRate": 8000,
+    "laneGainDbLinearFrom0ToMinus6_0206Over10ms": true,
+    "sample0LinearGain": 1.0,
+    "sample40LinearGain": 0.7079457843841379,
+    "sample80LinearGain": 0.5,
+    "sample119LinearGain": 0.5,
+    "tolerance": 1e-4
+  },
+  "eventPatternMainDemo": {
+    "totalFrames": 24000,
+    "intervalSamples": 4800,
+    "gateSamples": 480,
+    "note": 60,
+    "velocity": 100,
+    "channel": 0,
+    "expectedNoteOnSamples": [0, 4800, 9600, 14400, 19200],
+    "expectedNoteOffSamples": [480, 5280, 10080, 14880, 19680]
+  },
+  "mainDemoAnalytical": {
+    "sourceFrequencyHz": 220.0,
+    "sourceAmplitude": 0.4,
+    "dominantFrequencyExpectedHz": 220.0,
+    "dominantFrequencyToleranceHz": 1.0,
+    "parameterChangeAtSample": 12000,
+    "gainDbBefore": -6.0,
+    "gainDbAfter": -3.0,
+    "expectedRmsAfterGreaterThanRmsBefore": true
+  },
+  "publication": {
+    "expectedOutputInitialTopology": 0.5,
+    "expectedOutputAfterTwoGainsTopology": 0.25,
+    "rapidPublishes": 40,
+    "lastConstantValue": 0.49,
+    "expectedRtAllocations": 0,
+    "expectedRtDeallocations": 0,
+    "expectedDestructionOnControlThread": true
+  },
+  "rtLimits": {
+    "parameterQueueCapacity": 256,
+    "eventOverflowPolicy": "drop_newest_plus_deferred_note_off_recovery",
+    "expectedStuckNotesAfterRecovery": false
+  }
+}

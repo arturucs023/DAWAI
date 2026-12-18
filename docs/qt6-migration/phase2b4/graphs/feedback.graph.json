@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "graphId": "demo.feedback",
+  "name": "Block-delay feedback",
+  "graphVersion": 1,
+  "domain": "fx",
+  "processing": {
+    "pdcEnabled": true,
+    "maxBlockFrames": 512,
+    "maxEventsPerBlock": 256
+  },
+  "nodes": [
+    {
+      "nodeId": "c",
+      "typeId": "signal.constant",
+      "typeVersion": 1,
+      "name": "Constant",
+      "bypass": false,
+      "parameters": {
+        "value": 1.0
+      },
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "gin",
+      "typeId": "dsp.lookahead_gain",
+      "typeVersion": 1,
+      "name": "Input Gain",
+      "bypass": false,
+      "parameters": {
+        "gainDb": -12.041199826559248,
+        "latencySamples": 0
+      },
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "mix",
+      "typeId": "dsp.mixer",
+      "typeVersion": 1,
+      "name": "Feedback Mixer",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "out",
+      "typeId": "io.audio_output",
+      "typeVersion": 1,
+      "name": "Output",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    }
+  ],
+  "connections": [
+    {
+      "edgeId": "e1",
+      "from": {
+        "nodeId": "c",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "gin",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "e2",
+      "from": {
+        "nodeId": "gin",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "mix",
+        "portId": "in1"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "efb",
+      "from": {
+        "nodeId": "mix",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "mix",
+        "portId": "in2"
+      },
+      "feedback": true,
+      "feedbackGain": 0.5,
+      "metadata": {}
+    },
+    {
+      "edgeId": "e3",
+      "from": {
+        "nodeId": "mix",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "out",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    }
+  ],
+  "automation": [],
+  "subgraphs": [],
+  "resources": [],
+  "metadata": {}
+}

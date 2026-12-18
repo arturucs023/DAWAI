@@ -1,0 +1,17 @@
+Test project C:/Users/artur/Documents/projects/DAW/build/core-debug
+    Start 1: daw_tests
+1/6 Test #1: daw_tests ........................   Passed   35.53 sec
+    Start 2: tst_daemon
+2/6 Test #2: tst_daemon .......................   Passed   10.25 sec
+    Start 3: tst_sync
+3/6 Test #3: tst_sync .........................   Passed    3.81 sec
+    Start 4: tst_graph
+4/6 Test #4: tst_graph ........................   Passed    0.20 sec
+    Start 5: tst_python_sdk
+5/6 Test #5: tst_python_sdk ...................   Passed    0.24 sec
+    Start 6: tst_python_live_follow
+6/6 Test #6: tst_python_live_follow ...........   Passed    0.27 sec
+
+100% tests passed out of 6
+
+Total Test time (real) =  50.30 sec

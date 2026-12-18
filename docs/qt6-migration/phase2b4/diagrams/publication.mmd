@@ -1,0 +1,21 @@
+sequenceDiagram
+    participant C as Control: GraphPublicationManager
+    participant SC as SnapshotChannel (SPSC)
+    participant R as RT: GraphRenderPort
+    C->>C: editar GraphDocument + validar + compilar
+    C->>C: preparePublishedGraph(next) [alloc fuera RT]
+    C->>SC: publish(next, timeout): offer = next
+    loop cada bloque del callback
+        R->>SC: poll(): offer.exchange(nullptr)
+        alt oferta presente
+            SC-->>R: PublishedGraph* next
+            R->>SC: returned = old; adopted++
+        end
+        R->>R: processBlock(active) [sin allocs/locks]
+    end
+    SC-->>C: publish devuelve old (retiredOut)
+    C->>C: destruir old en hilo control
+    Note over R: cierre: port.exit() -> consumerExit(active)
+    C->>SC: reclaimAfterConsumerExit()
+    SC-->>C: handles pendientes (activo/offer/returned)
+    C->>C: destruir handles en control

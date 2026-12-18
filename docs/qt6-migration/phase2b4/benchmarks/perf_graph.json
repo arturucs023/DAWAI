@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 1,
+  "note": "Benchmarks offline con callback simulado; no garantía RT universal",
+  "graphSizes": [
+    {
+      "nodesRequested": 16,
+      "expandedNodes": 16,
+      "sampleRate": 48000,
+      "blockFrames": 512,
+      "blocksMeasured": 200,
+      "compileMs": 0.15400000009685755,
+      "prepareMs": 0.062400000169873238,
+      "process": {
+        "count": 200,
+        "meanUs": 50.036500010490414,
+        "p95Us": 73.710000705718997,
+        "p99Us": 76.307000188827502,
+        "maxUs": 80.199999809265137
+      },
+      "blockBudgetUs": 10666.666666666666,
+      "p99BudgetRatio": 0.0071537812677025785,
+      "memoryEstimateBytes": 12288,
+      "bufferSlots": 2,
+      "buffersReusedCount": 13,
+      "outputLatencySamples": 0,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "telemetry": {
+        "processCalls": 200,
+        "framesProcessed": 102400,
+        "nodesProcessed": 3200,
+        "eventOverflows": 0,
+        "droppedEvents": 0,
+        "nonFiniteSamplesSanitized": 0,
+        "denormalFlushes": 0,
+        "parameterChangesApplied": 0,
+        "parameterQueueOverflows": 0,
+        "blockSizeViolations": 0,
+        "bufferGrowthEvents": 0,
+        "feedbackCopies": 0,
+        "timingEnabled": false,
+        "totalProcessNs": 0,
+        "lastProcessNs": 0,
+        "maxProcessNs": 0
+      },
+      "ok": true
+    },
+    {
+      "nodesRequested": 64,
+      "expandedNodes": 64,
+      "sampleRate": 48000,
+      "blockFrames": 512,
+      "blocksMeasured": 100,
+      "compileMs": 0.62600000016391277,
+      "prepareMs": 0.066600000485777855,
+      "process": {
+        "count": 100,
+        "meanUs": 174.15300004005431,
+        "p95Us": 209.03999981880187,
+        "p99Us": 239.57400000572207,
+        "maxUs": 246.90000057220459
+      },
+      "blockBudgetUs": 10666.666666666666,
+      "p99BudgetRatio": 0.022460062500536445,
+      "memoryEstimateBytes": 24576,
+      "bufferSlots": 2,
+      "buffersReusedCount": 61,
+      "outputLatencySamples": 0,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "telemetry": {
+        "processCalls": 100,
+        "framesProcessed": 51200,
+        "nodesProcessed": 6400,
+        "eventOverflows": 0,
+        "droppedEvents": 0,
+        "nonFiniteSamplesSanitized": 0,
+        "denormalFlushes": 0,
+        "parameterChangesApplied": 0,
+        "parameterQueueOverflows": 0,
+        "blockSizeViolations": 0,
+        "bufferGrowthEvents": 0,
+        "feedbackCopies": 0,
+        "timingEnabled": false,
+        "totalProcessNs": 0,
+        "lastProcessNs": 0,
+        "maxProcessNs": 0
+      },
+      "ok": true
+    },
+    {
+      "nodesRequested": 256,
+      "expandedNodes": 256,
+      "sampleRate": 48000,
+      "blockFrames": 512,
+      "blocksMeasured": 50,
+      "compileMs": 2.9338000006973743,
+      "prepareMs": 0.12490000016987324,
+      "process": {
+        "count": 50,
+        "meanUs": 638.47999998092655,
+        "p95Us": 673.86000008583062,
+        "p99Us": 792.95900001525877,
+        "maxUs": 803.20000076293945
+      },
+      "blockBudgetUs": 10666.666666666666,
+      "p99BudgetRatio": 0.074339906251430513,
+      "memoryEstimateBytes": 73728,
+      "bufferSlots": 2,
+      "buffersReusedCount": 253,
+      "outputLatencySamples": 0,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "telemetry": {
+        "processCalls": 50,
+        "framesProcessed": 25600,
+        "nodesProcessed": 12800,
+        "eventOverflows": 0,
+        "droppedEvents": 0,
+        "nonFiniteSamplesSanitized": 0,
+        "denormalFlushes": 0,
+        "parameterChangesApplied": 0,
+        "parameterQueueOverflows": 0,
+        "blockSizeViolations": 0,
+        "bufferGrowthEvents": 0,
+        "feedbackCopies": 0,
+        "timingEnabled": false,
+        "totalProcessNs": 0,
+        "lastProcessNs": 0,
+        "maxProcessNs": 0
+      },
+      "ok": true
+    },
+    {
+      "nodesRequested": 1024,
+      "expandedNodes": 1024,
+      "sampleRate": 48000,
+      "blockFrames": 512,
+      "blocksMeasured": 20,
+      "compileMs": 18.165700000710785,
+      "prepareMs": 0.44730000011622906,
+      "process": {
+        "count": 20,
+        "meanUs": 2849.039999961853,
+        "p95Us": 3279.4099999904633,
+        "p99Us": 3300.8419998455047,
+        "maxUs": 3306.1999998092651
+      },
+      "blockBudgetUs": 10666.666666666666,
+      "p99BudgetRatio": 0.30945393748551608,
+      "memoryEstimateBytes": 270336,
+      "bufferSlots": 2,
+      "buffersReusedCount": 1021,
+      "outputLatencySamples": 0,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "telemetry": {
+        "processCalls": 20,
+        "framesProcessed": 10240,
+        "nodesProcessed": 20480,
+        "eventOverflows": 0,
+        "droppedEvents": 0,
+        "nonFiniteSamplesSanitized": 0,
+        "denormalFlushes": 0,
+        "parameterChangesApplied": 0,
+        "parameterQueueOverflows": 0,
+        "blockSizeViolations": 0,
+        "bufferGrowthEvents": 0,
+        "feedbackCopies": 0,
+        "timingEnabled": false,
+        "totalProcessNs": 0,
+        "lastProcessNs": 0,
+        "maxProcessNs": 0
+      },
+      "ok": true
+    }
+  ],
+  "sampleRateBlockMatrix": [
+    {
+      "nodes": 64,
+      "sampleRate": 44100,
+      "blockFrames": 32,
+      "process": {
+        "count": 40,
+        "meanUs": 11.985000014305115,
+        "p95Us": 12.264999818801876,
+        "p99Us": 14.963999767303466,
+        "maxUs": 15.899999618530273
+      },
+      "blockBudgetUs": 725.62358276643988,
+      "p99BudgetRatio": 0.020622262179315089,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "ok": true
+    },
+    {
+      "nodes": 64,
+      "sampleRate": 44100,
+      "blockFrames": 128,
+      "process": {
+        "count": 40,
+        "meanUs": 41.182500028610228,
+        "p95Us": 43.259999799728391,
+        "p99Us": 45.863999385833736,
+        "maxUs": 46.799999237060547
+      },
+      "blockBudgetUs": 2902.4943310657595,
+      "p99BudgetRatio": 0.015801581038400531,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "ok": true
+    },
+    {
+      "nodes": 64,
+      "sampleRate": 48000,
+      "blockFrames": 64,
+      "process": {
+        "count": 40,
+        "meanUs": 21.775000047683715,
+        "p95Us": 21.714999818801878,
+        "p99Us": 26.208999767303464,
+        "maxUs": 28.899999618530273
+      },
+      "blockBudgetUs": 1333.3333333333333,
+      "p99BudgetRatio": 0.019656749825477601,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "ok": true
+    },
+    {
+      "nodes": 64,
+      "sampleRate": 48000,
+      "blockFrames": 512,
+      "process": {
+        "count": 40,
+        "meanUs": 159.73499994277955,
+        "p95Us": 167.59000000953674,
+        "p99Us": 201.02000019073483,
+        "maxUs": 221.30000019073486
+      },
+      "blockBudgetUs": 10666.666666666666,
+      "p99BudgetRatio": 0.018845625017881392,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "ok": true
+    },
+    {
+      "nodes": 64,
+      "sampleRate": 96000,
+      "blockFrames": 256,
+      "process": {
+        "count": 40,
+        "meanUs": 83.614999938011167,
+        "p95Us": 87.50499997138968,
+        "p99Us": 124.15199989318847,
+        "maxUs": 129.30000019073486
+      },
+      "blockBudgetUs": 2666.6666666666665,
+      "p99BudgetRatio": 0.04655699995994568,
+      "allocationsDuringProcess": 0,
+      "deallocationsDuringProcess": 0,
+      "ok": true
+    }
+  ],
+  "publication": {
+    "initialOutput": 0.5,
+    "topologyChangedOutput": 0.25,
+    "lastOutput": 0.49000000953674316,
+    "rapidPublishes": 40,
+    "rapidPublishesOk": 40,
+    "rejectedAfterClose": true,
+    "reclaimedHandles": 1,
+    "destructionOnControlThread": true,
+    "destroyedTotal": 43,
+    "rtAllocations": 0,
+    "rtDeallocations": 0,
+    "stats": {
+      "attempted": 43,
+      "succeeded": 42,
+      "rejected": 1,
+      "timeouts": 0,
+      "retiredDelivered": 41,
+      "consecutiveAdoptions": 42
+    },
+    "publishLatency": {
+      "count": 40,
+      "meanUs": 1.6049999475479126,
+      "p95Us": 2.90500054359436,
+      "p99Us": 3.0610002326965331,
+      "maxUs": 3.1000003814697266
+    }
+  }
+}

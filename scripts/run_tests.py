@@ -40,6 +40,8 @@ MODULE_RULES = [
     ("src/ipc/", {"commands", "core"}),
     ("src/daemon/", {"commands", "core"}),
     ("src/client/", {"commands", "core"}),
+    ("src/graph/", set()),                 # suite CTest propia: tst_graph
+    ("src/dsp/", set()),                   # cubierto por tst_graph (CTest)
     ("src/audio/Effects.", {"audio-effects"}),
     ("src/audio/Pdc.", {"audio-pdc"}),
     ("src/audio/Loudness.", {"audio-loudness", "analysis"}),

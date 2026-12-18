@@ -1,0 +1,9 @@
+flowchart LR
+    IN["io.audio_input<br/>impulso en muestra 0<br/>latencia 0"] --> SP["dsp.splitter"]
+    SP -->|"a: arrival 0"| GA["dsp.gain 0.5<br/>latencia 0"]
+    SP -->|"b: arrival 0"| LK["dsp.lookahead_gain<br/>latencySamples=16<br/>ganancia 1.0<br/>arrival 16"]
+    GA -->|"delay compensación = 16 - 0 = 16"| MIX["dsp.mixer<br/>inputArrival=16"]
+    LK -->|"delay compensación = 16 - 16 = 0"| MIX
+    MIX --> OUT["io.audio_output<br/>outputLatencySamples=16"]
+    NOTE["Resultado con impulso [1,0,0...]:<br/>salida[0] = 0.0<br/>salida[16] = 1.5 (0.5 + 1.0 alineados)<br/>dsp.delay creativo NO se compensa (latencia 0, vía seca)"]
+    OUT --- NOTE

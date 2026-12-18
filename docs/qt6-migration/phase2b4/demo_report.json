@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "phase": "2B.4",
+  "component": "dawgraph + dawdsp",
+  "demo": "Demonstración headless reproducible obligatoria",
+  "publication": {
+    "initialOutput": 0.5,
+    "topologyChangedOutput": 0.25,
+    "lastOutput": 0.49000000953674316,
+    "rapidPublishes": 40,
+    "rapidPublishesOk": 40,
+    "rejectedAfterClose": true,
+    "reclaimedHandles": 1,
+    "destructionOnControlThread": true,
+    "destroyedTotal": 43,
+    "rtAllocations": 0,
+    "rtDeallocations": 0,
+    "stats": {
+      "attempted": 43,
+      "succeeded": 42,
+      "rejected": 1,
+      "timeouts": 0,
+      "retiredDelivered": 41,
+      "consecutiveAdoptions": 42
+    },
+    "publishLatency": {
+      "count": 40,
+      "meanUs": 1.6049999475479126,
+      "p95Us": 2.90500054359436,
+      "p99Us": 3.0610002326965331,
+      "maxUs": 3.1000003814697266
+    }
+  },
+  "checks": [
+    {
+      "name": "01_crear_grafo",
+      "ok": true
+    },
+    {
+      "name": "02_validar_grafo",
+      "ok": true
+    },
+    {
+      "name": "03_compilar_grafo",
+      "ok": true
+    },
+    {
+      "name": "04_procesar_audio",
+      "ok": true,
+      "detail": "24000 frames / 256 block / 48 kHz"
+    },
+    {
+      "name": "05_modificar_parametros",
+      "ok": true,
+      "detail": "gainA.gainDb -6 -> -3 dB en muestra 12000"
+    },
+    {
+      "name": "06_ramas_paralelas",
+      "ok": true,
+      "detail": "splitter + mixer + analyzer"
+    },
+    {
+      "name": "08_eventos",
+      "ok": true,
+      "detail": "10 eventos"
+    },
+    {
+      "name": "09_serializacion",
+      "ok": true,
+      "detail": "graphs/demo_main.graph.json"
+    },
+    {
+      "name": "10_recarga",
+      "ok": true
+    },
+    {
+      "name": "11_reproduccion_equivalente",
+      "ok": true,
+      "detail": "maxAbsDiff=0.000000"
+    },
+    {
+      "name": "preset_roundtrip",
+      "ok": true,
+      "detail": "preset.demo_main"
+    },
+    {
+      "name": "07_compensacion_latencia_pdc",
+      "ok": true,
+      "detail": "latencia=16, impulso alineado=1.5"
+    },
+    {
+      "name": "feedback_bloque",
+      "ok": true,
+      "detail": "0.25 -> 0.375 -> 0.4375"
+    },
+    {
+      "name": "subgrafos",
+      "ok": true,
+      "detail": "stage/g + parámetro expuesto level"
+    },
+    {
+      "name": "12_rechazo_grafo_invalido",
+      "ok": true,
+      "detail": "GRAPH_CYCLE_NOT_ALLOWED"
+    },
+    {
+      "name": "13_conservacion_grafo_activo",
+      "ok": true,
+      "detail": "plan activo sigue produciendo 0.5"
+    },
+    {
+      "name": "14_cambio_topologia_en_reproduccion",
+      "ok": true,
+      "detail": "publicaciones=42"
+    },
+    {
+      "name": "15_reclamacion_diferida",
+      "ok": true,
+      "detail": "destrucción fuera del hilo RT"
+    },
+    {
+      "name": "16_exportacion_wav",
+      "ok": true,
+      "detail": "wav/demo_main.wav"
+    },
+    {
+      "name": "17_informe_json",
+      "ok": true,
+      "detail": "analysis/report.json con métricas realmente calculadas"
+    }
+  ],
+  "checksTotal": 69,
+  "checksFailed": 0,
+  "ok": true,
+  "analysisReport": "analysis/report.json",
+  "benchReport": "benchmarks/perf_graph.json",
+  "rtInstrumentation": "benchmarks/rt_instrumentation.json",
+  "artifacts": [
+    "graphs/demo_main.graph.json",
+    "graphs/pdc_impulse.graph.json",
+    "graphs/feedback.graph.json",
+    "graphs/subgraph_demo.graph.json",
+    "graphs/invalid_cycle.graph.json",
+    "presets/demo_bright_preset.json",
+    "wav/demo_main.wav",
+    "wav/pdc_impulse.wav",
+    "analysis/report.json",
+    "contracts/graph_tool_contracts.json",
+    "contracts/node_descriptors.json"
+  ]
+}

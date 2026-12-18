@@ -1,0 +1,49 @@
+CMake is re-running because C:/Users/artur/Documents/projects/DAW/build/core-release/CMakeFiles/generate.stamp is out-of-date.
+  the file 'C:/Users/artur/Documents/projects/DAW/CMakeLists.txt'
+  is newer than 'C:/Users/artur/Documents/projects/DAW/build/core-release/CMakeFiles/generate.stamp.depend'
+  result='-1'
+-- Selecting Windows SDK version 10.0.26100.0 to target Windows 10.0.26300.
+-- Configuring done (0.3s)
+-- Generating done (0.4s)
+-- Build files have been written to: C:/Users/artur/Documents/projects/DAW/build/core-release
+VersiÃ³n de MSBuild 17.14.60+43b635718 para .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawdsp.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawdsp.lib
+  daw_test_vst3.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test-vst.vst3
+  dawjson.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawjson.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawlib.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawlib.lib
+  GraphCompiler.cpp
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawai-core.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-core.exe
+  daw-gui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-gui.exe
+  bench_2b2.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\bench_2b2.exe
+  daw_test_clap.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw-test.clap
+  daw_tests.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw_tests.exe
+  dawclient.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawclient.lib
+  GraphTypes.cpp
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawai-client.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawai-client.exe
+  tst_sync.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_sync.exe
+  daw.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\daw.exe
+  tst_daemon.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_daemon.exe
+  Generando cÃ³digo...
+  dawgraph.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawgraph.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  tst_graph.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_graph.exe
+  dawgraph-demo.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-release\Release\dawgraph-demo.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt

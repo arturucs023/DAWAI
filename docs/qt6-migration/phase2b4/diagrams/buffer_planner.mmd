@@ -1,0 +1,15 @@
+flowchart LR
+    subgraph ORDER["Orden topológico (ejemplo cadena de ganancias)"]
+        direction TB
+        N0["0: signal.constant"] --> N1["1: gain 1"] --> N2["2: gain 2"] --> N3["3: gain 3"] --> N4["4: io.audio_output"]
+    end
+    subgraph SLOTS["Slots float 64B alineados (maxBlockFrames * maxChannels)"]
+        A["Slot 0<br/>asignado a c.out (lastUse=1)<br/>luego reutilizado por g2.out (lastUse=3)<br/>luego reutilizado por out? no"]
+        B["Slot 1<br/>asignado a g1.out (lastUse=2)<br/>reutilizado por g3.out (lastUse=4)"]
+    end
+    NOTE["Liveness: un slot se reutiliza cuando lastUseOrder < ordenActual<br/>Lectura compartida read-only por consumidores<br/>Sin in-place ni aliasing entrada/salida<br/>Feedback: doble buffer current/next<br/>Compensación: histórico + scratch<br/>Eventos: EventList por puerto de salida"]
+    SLOTS --- NOTE
+    N0 -. "salida -> Slot 0" .-> A
+    N1 -. "salida -> Slot 1" .-> B
+    N2 -. "salida -> Slot 0" .-> A
+    N3 -. "salida -> Slot 1" .-> B

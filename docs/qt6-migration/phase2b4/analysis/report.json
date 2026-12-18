@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "note": "Métricas reales del analyzer passthrough y del WAV exportado; NO constituye el Musical Intelligence Engine completo.",
+  "graphId": "demo.main",
+  "sampleRate": 48000,
+  "frames": 24000,
+  "blockFrames": 256,
+  "runtimeAnalyzer": {
+    "nodeId": "analyzer",
+    "peak": 0.66082513332366943,
+    "rms": 0.358012768118049,
+    "samples": 48000
+  },
+  "events": {
+    "count": 10,
+    "events": [
+      {
+        "sampleOffset": 0,
+        "kind": "note_on",
+        "channel": 0,
+        "data1": 60,
+        "data2": 100
+      },
+      {
+        "sampleOffset": 480,
+        "kind": "note_off",
+        "channel": 0,
+        "data1": 60,
+        "data2": 0
+      },
+      {
+        "sampleOffset": 4800,
+        "kind": "note_on",
+        "channel": 0,
+        "data1": 60,
+        "data2": 100
+      },
+      {
+        "sampleOffset": 5280,
+        "kind": "note_off",
+        "channel": 0,
+        "data1": 60,
+        "data2": 0
+      },
+      {
+        "sampleOffset": 9600,
+        "kind": "note_on",
+        "channel": 0,
+        "data1": 60,
+        "data2": 100
+      },
+      {
+        "sampleOffset": 10080,
+        "kind": "note_off",
+        "channel": 0,
+        "data1": 60,
+        "data2": 0
+      },
+      {
+        "sampleOffset": 14400,
+        "kind": "note_on",
+        "channel": 0,
+        "data1": 60,
+        "data2": 100
+      },
+      {
+        "sampleOffset": 14880,
+        "kind": "note_off",
+        "channel": 0,
+        "data1": 60,
+        "data2": 0
+      },
+      {
+        "sampleOffset": 19200,
+        "kind": "note_on",
+        "channel": 0,
+        "data1": 60,
+        "data2": 100
+      },
+      {
+        "sampleOffset": 19680,
+        "kind": "note_off",
+        "channel": 0,
+        "data1": 60,
+        "data2": 0
+      }
+    ]
+  },
+  "wav": {
+    "label": "demo_main",
+    "path": "demo_main.wav",
+    "format": "WAV IEEE float32, 2 canales",
+    "written": true,
+    "analysisOk": true,
+    "sampleRate": 48000,
+    "channels": 2,
+    "frames": 24000,
+    "durationSeconds": 0.5,
+    "peak": 0.66082513332366943,
+    "peakDbfs": -3.5982689549094333,
+    "rms": 0.3580127681180551,
+    "rmsDbfs": -8.9220296892267488,
+    "loudnessIntegratedLufs": -6.8540351791985232,
+    "truePeakDbTp": -3.5982321373295791,
+    "dominantFrequencyHz": 219.7265625,
+    "clippedSamples": 0
+  },
+  "modulation": {
+    "source": "lfo (control.lfo)",
+    "target": "gainA.gainMod",
+    "rateHz": 0.5,
+    "depth": 0.5,
+    "observedGainDbModulationRange": "+/- 6 dB sobre base (modulationDepth=12 dB)"
+  },
+  "parameterChange": {
+    "nodeId": "gainA",
+    "paramId": "gainDb",
+    "fromDb": -6.0,
+    "toDb": -3.0,
+    "appliedAtSample": 12000,
+    "rmsBefore": 0.25284978641272604,
+    "rmsAfter": 0.43864936997804693,
+    "telemetryApplied": true
+  },
+  "reproduction": {
+    "reloadedFromFile": true,
+    "maxAbsDiff": 0.0,
+    "tolerance": 9.9999999999999995e-07,
+    "fingerprintEqual": true
+  },
+  "pdc": {
+    "outputLatencySamples": 16,
+    "compensationDelaySamples": 16,
+    "impulseSample0": 0.0,
+    "impulseSample16": 1.5,
+    "expectedAlignedSum": 1.5,
+    "wav": {
+      "label": "pdc_impulse",
+      "path": "pdc_impulse.wav",
+      "format": "WAV IEEE float32, 2 canales",
+      "written": true,
+      "analysisOk": true,
+      "sampleRate": 48000,
+      "channels": 2,
+      "frames": 128,
+      "durationSeconds": 0.0026666666666666666,
+      "peak": 1.5,
+      "peakDbfs": 3.5218251811136247,
+      "rms": 0.13258252147247765,
+      "rmsDbfs": -17.550274515365057,
+      "loudnessIntegratedLufs": -11.403568899753084,
+      "truePeakDbTp": 3.5218251811136247,
+      "dominantFrequencyHz": 1406.25,
+      "clippedSamples": 2
+    }
+  }
+}

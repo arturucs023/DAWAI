@@ -247,3 +247,11 @@ El prototipo `dawai-design-preview` (secciones anteriores) conserva su persisten
 
 - `AgentActivityController` lee estas claves al construirse y en `resetForSession`, y las escribe al cambiar modo/superficie/animaciones/cliente/editor. No persiste actividad, highlights ni seleccion de entidades (son estado de presentacion en memoria; la seleccion se revalida por ids tras snapshot).
 - El layout de producto (paneles acoplables/workspaces de Fase 3) sigue siendo futuro; 2B.3 solo usa las preferencias de seguimiento y mantiene la distribucion de shell de validacion (pistas / Live Follow / actividad+diagnostico) sin introducir un sistema de docking definitivo. La arquitectura de paneles contextuales simultaneos (panel principal + panel contextual + highlights + actividad) queda preparada via `followSurface` y el contrato `followContext`.
+
+---
+
+## Actualizacion 2B.4 - Registro de workspace futuro `Vocal Production`
+
+- **2B.4 no modifica la UI, `WorkspaceState` ni el prototipo `dawai-design-preview`.** No existe todavía un editor de grafos ni nuevos workspaces implementados.
+- Se registra como **workspace de producto futuro (NO implementado)** `Vocal Production`, descrito en `VOCAL_PRODUCTION_ARCHITECTURE.md`: pista vocal/tomas, editor de comping/alineacion, cadena vocal (EQ/dinamica/de-esser/saturacion/reverb/delay), panel de Vocal Intelligence, mezcla/masterizacion y exportacion. Requiere aprobacion y fases futuras (UI definitiva Fase 3-8, Vocal Intelligence Fase 9, Vocal Tune/Native Plugin Suite Fase 10). No se anaden claves `QSettings`, controles ni captures de este workspace en 2B.4.
+- La base futura de workspaces sigue siendo la de paneles acoplables con divisores/pestanas descrita en este documento; los editores modulares de grafos (Routing/FX/Sound Grid) se incorporaran en 2B.5-2B.7/Fase 3, no en 2B.4.

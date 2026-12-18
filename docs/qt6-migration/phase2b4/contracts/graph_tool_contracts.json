@@ -1,0 +1,627 @@
+{
+  "contractVersion": 1,
+  "note": "2B.4 expone realmente las operaciones de lectura sobre la librería dawgraph; las mutantes sobre un grafo autoritativo de proyecto NO se registran hasta 2B.5/2B.8.",
+  "tools": [
+    {
+      "name": "graph.list_types",
+      "category": "introspection",
+      "status": "available_library",
+      "exposed": true,
+      "mutating": false,
+      "requiredPermission": "read",
+      "description": "Lista descriptores de tipos de nodo con paginación offset/limit.",
+      "requiresGraphDocument": false,
+      "supportsPagination": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          }
+        }
+      },
+      "resultFormat": "json",
+      "units": "SI + unidades musicales declaradas por parámetro (Hz, dB, ms, samples, normalized)",
+      "errors": [
+        "GRAPH_UNKNOWN_NODE_TYPE",
+        "GRAPH_PARSE_ERROR",
+        "GRAPH_UNSUPPORTED_SCHEMA",
+        "GRAPH_INCOMPATIBLE_PORTS",
+        "GRAPH_LIMIT_EXCEEDED",
+        "GRAPH_MEMORY_LIMIT_EXCEEDED"
+      ]
+    },
+    {
+      "name": "graph.describe_type",
+      "category": "introspection",
+      "status": "available_library",
+      "exposed": true,
+      "mutating": false,
+      "requiredPermission": "read",
+      "description": "Describe un tipo de nodo y sus capacidades reales.",
+      "requiresGraphDocument": false,
+      "supportsPagination": false,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "typeId",
+          "typeVersion"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "typeId": {
+            "type": "string"
+          },
+          "typeVersion": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "resultFormat": "json",
+      "units": "SI + unidades musicales declaradas por parámetro (Hz, dB, ms, samples, normalized)",
+      "errors": [
+        "GRAPH_UNKNOWN_NODE_TYPE",
+        "GRAPH_PARSE_ERROR",
+        "GRAPH_UNSUPPORTED_SCHEMA",
+        "GRAPH_INCOMPATIBLE_PORTS",
+        "GRAPH_LIMIT_EXCEEDED",
+        "GRAPH_MEMORY_LIMIT_EXCEEDED"
+      ]
+    },
+    {
+      "name": "graph.describe",
+      "category": "introspection",
+      "status": "available_library",
+      "exposed": true,
+      "mutating": false,
+      "requiredPermission": "read",
+      "description": "Devuelve el documento de grafo, recuentos y validación estructurada.",
+      "requiresGraphDocument": true,
+      "supportsPagination": false,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "graph": {
+            "type": "object"
+          }
+        }
+      },
+      "resultFormat": "json",
+      "units": "SI + unidades musicales declaradas por parámetro (Hz, dB, ms, samples, normalized)",
+      "errors": [
+        "GRAPH_UNKNOWN_NODE_TYPE",
+        "GRAPH_PARSE_ERROR",
+        "GRAPH_UNSUPPORTED_SCHEMA",
+        "GRAPH_INCOMPATIBLE_PORTS",
+        "GRAPH_LIMIT_EXCEEDED",
+        "GRAPH_MEMORY_LIMIT_EXCEEDED"
+      ]
+    },
+    {
+      "name": "graph.validate",
+      "category": "introspection",
+      "status": "available_library",
+      "exposed": true,
+      "mutating": false,
+      "requiredPermission": "read",
+      "description": "Valida estructura, puertos, parámetros, límites, recursos, subgrafos y ciclos.",
+      "requiresGraphDocument": true,
+      "supportsPagination": false,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "graph": {
+            "type": "object"
+          },
+          "options": {
+            "type": "object"
+          }
+        }
+      },
+      "resultFormat": "json",
+      "units": "SI + unidades musicales declaradas por parámetro (Hz, dB, ms, samples, normalized)",
+      "errors": [
+        "GRAPH_UNKNOWN_NODE_TYPE",
+        "GRAPH_PARSE_ERROR",
+        "GRAPH_UNSUPPORTED_SCHEMA",
+        "GRAPH_INCOMPATIBLE_PORTS",
+        "GRAPH_LIMIT_EXCEEDED",
+        "GRAPH_MEMORY_LIMIT_EXCEEDED"
+      ]
+    },
+    {
+      "name": "graph.compile",
+      "category": "introspection",
+      "status": "available_library",
+      "exposed": true,
+      "mutating": false,
+      "requiredPermission": "read",
+      "description": "Compila fuera de RT y devuelve el plan/diagnóstico de buffers y latencia.",
+      "requiresGraphDocument": true,
+      "supportsPagination": false,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "graph": {
+            "type": "object"
+          },
+          "sampleRate": {
+            "type": "integer"
+          },
+          "maxBlockFrames": {
+            "type": "integer"
+          },
+          "maxMemoryBytes": {
+            "type": "integer"
+          },
+          "applyPdc": {
+            "type": "boolean"
+          }
+        }
+      },
+      "resultFormat": "json",
+      "units": "SI + unidades musicales declaradas por parámetro (Hz, dB, ms, samples, normalized)",
+      "errors": [
+        "GRAPH_UNKNOWN_NODE_TYPE",
+        "GRAPH_PARSE_ERROR",
+        "GRAPH_UNSUPPORTED_SCHEMA",
+        "GRAPH_INCOMPATIBLE_PORTS",
+        "GRAPH_LIMIT_EXCEEDED",
+        "GRAPH_MEMORY_LIMIT_EXCEEDED"
+      ]
+    },
+    {
+      "name": "graph.inspect",
+      "category": "introspection",
+      "status": "available_library",
+      "exposed": true,
+      "mutating": false,
+      "requiredPermission": "read",
+      "description": "Inspecciona un plan compilado: orden, buffers, PDC, memoria y fingerprint.",
+      "requiresGraphDocument": true,
+      "supportsPagination": false,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "graph": {
+            "type": "object"
+          },
+          "sampleRate": {
+            "type": "integer"
+          },
+          "maxBlockFrames": {
+            "type": "integer"
+          }
+        }
+      },
+      "resultFormat": "json",
+      "units": "SI + unidades musicales declaradas por parámetro (Hz, dB, ms, samples, normalized)",
+      "errors": [
+        "GRAPH_UNKNOWN_NODE_TYPE",
+        "GRAPH_PARSE_ERROR",
+        "GRAPH_UNSUPPORTED_SCHEMA",
+        "GRAPH_INCOMPATIBLE_PORTS",
+        "GRAPH_LIMIT_EXCEEDED",
+        "GRAPH_MEMORY_LIMIT_EXCEEDED"
+      ]
+    },
+    {
+      "name": "graph.create",
+      "category": "mutation",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": true,
+      "requiredPermission": "edit",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": true,
+      "supportsSimulation": true,
+      "supportsOpId": true,
+      "changeSetTopics": [
+        "graph.<graphId>"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "domain"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "domain": {
+            "enum": [
+              "generic",
+              "routing",
+              "fx",
+              "sound"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.add_node",
+      "category": "mutation",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": true,
+      "requiredPermission": "edit",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": true,
+      "supportsSimulation": true,
+      "supportsOpId": true,
+      "changeSetTopics": [
+        "graph.<graphId>"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "nodeId",
+          "typeId",
+          "typeVersion"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "typeId": {
+            "type": "string"
+          },
+          "typeVersion": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.remove_node",
+      "category": "mutation",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": true,
+      "requiredPermission": "delete",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": true,
+      "supportsSimulation": true,
+      "supportsOpId": true,
+      "changeSetTopics": [
+        "graph.<graphId>"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "nodeId"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.connect",
+      "category": "mutation",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": true,
+      "requiredPermission": "edit",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": true,
+      "supportsSimulation": true,
+      "supportsOpId": true,
+      "changeSetTopics": [
+        "graph.<graphId>"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "edgeId",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "edgeId": {
+            "type": "string"
+          },
+          "from": {
+            "type": "object"
+          },
+          "to": {
+            "type": "object"
+          },
+          "feedback": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.disconnect",
+      "category": "mutation",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": true,
+      "requiredPermission": "edit",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": true,
+      "supportsSimulation": true,
+      "supportsOpId": true,
+      "changeSetTopics": [
+        "graph.<graphId>"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "edgeId"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "edgeId": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.set_parameter",
+      "category": "mutation",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": true,
+      "requiredPermission": "edit",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": true,
+      "supportsSimulation": true,
+      "supportsOpId": true,
+      "changeSetTopics": [
+        "graph.<graphId>"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "nodeId",
+          "paramId",
+          "value"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "paramId": {
+            "type": "string"
+          },
+          "value": {},
+          "expectedRevision": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.get_parameter",
+      "category": "query",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": false,
+      "requiredPermission": "read",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": false,
+      "supportsSimulation": false,
+      "supportsOpId": false,
+      "changeSetTopics": [],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "nodeId",
+          "paramId"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "paramId": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.expose_parameter",
+      "category": "mutation",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": true,
+      "requiredPermission": "edit",
+      "blockedUntil": "2B.5+ (grafo autoritativo en Project) / 2B.8 (exposición MCP/API/CLI/SDK)",
+      "supportsExpectedRevision": true,
+      "supportsSimulation": true,
+      "supportsOpId": true,
+      "changeSetTopics": [
+        "graph.<graphId>"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId",
+          "subgraphId",
+          "paramId",
+          "innerNodeId",
+          "innerParameterId"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "subgraphId": {
+            "type": "string"
+          },
+          "paramId": {
+            "type": "string"
+          },
+          "innerNodeId": {
+            "type": "string"
+          },
+          "innerParameterId": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.save_preset",
+      "category": "preset",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": false,
+      "requiredPermission": "read",
+      "blockedUntil": "2B.8 (presets de archivo ya operan en la librería; falta transporte MCP/API y autorización de rutas)",
+      "supportsExpectedRevision": false,
+      "supportsSimulation": false,
+      "supportsOpId": false,
+      "changeSetTopics": [],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "presetId",
+          "name",
+          "graph"
+        ],
+        "properties": {
+          "presetId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "graph": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.load_preset",
+      "category": "preset",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": false,
+      "requiredPermission": "read",
+      "blockedUntil": "2B.8 (requiere grants de ruta y exposición MCP/API)",
+      "supportsExpectedRevision": false,
+      "supportsSimulation": false,
+      "supportsOpId": false,
+      "changeSetTopics": [],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "graph.analyze",
+      "category": "analysis",
+      "status": "prepared_future",
+      "exposed": false,
+      "mutating": false,
+      "requiredPermission": "read",
+      "blockedUntil": "2B.8 (solo métricas Peak/RMS ligeras del analyzer passthrough en 2B.4; no es análisis musical completo)",
+      "supportsExpectedRevision": false,
+      "supportsSimulation": true,
+      "supportsOpId": false,
+      "changeSetTopics": [],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "graphId"
+        ],
+        "properties": {
+          "graphId": {
+            "type": "string"
+          },
+          "graph": {
+            "type": "object"
+          },
+          "sampleRate": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  ],
+  "transactionContract": {
+    "expectedRevision": "obligatorio opcional en mutaciones futuras; rechazo STALE_REVISION sin efectos",
+    "opId": "idempotencia futura por sesion/cliente hasta 2B.8",
+    "changeSets": "una revision/ChangeSet por operacion confirmada; simulate no muta ni emite ChangeSet",
+    "permissions": "derivados por servidor en daemon; nunca declarados por el cliente",
+    "authoritativeGraph": "no existe aun grafo autoritativo de proyecto en v7; no se exponen mutantes"
+  }
+}

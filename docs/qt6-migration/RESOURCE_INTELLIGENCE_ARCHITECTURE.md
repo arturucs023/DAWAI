@@ -1,6 +1,6 @@
 # RESOURCE_INTELLIGENCE_ARCHITECTURE — Descubrimiento e indexación local de recursos
 
-- **Estado:** diseño futuro (no implementado en Fase 2 ni 2B.1–2B.9). Complementa `PRODUCT_ARCHITECTURE_PRINCIPLES.md` (Resource-Aware / Local-First / Model-Agnostic) y `GENRE_AGNOSTIC_EVOLUTION.md`. La auditoría/plan 2B.0 (`PHASE_2B_AUDIT.md`, `PHASE_2B_IMPLEMENTATION_PLAN.md`) confirma el punto de partida real y programa la ampliación acústica (Sound Intelligence), presets on-demand y compatibilidad sonora como documentos futuros en 2B.10/Fase 9, sin implementarlos ahora.
+- **Estado:** diseño futuro (no implementado en Fase 2 ni 2B.1–2B.4). Complementa `PRODUCT_ARCHITECTURE_PRINCIPLES.md` (Resource-Aware / Local-First / Model-Agnostic) y `GENRE_AGNOSTIC_EVOLUTION.md`. La auditoría/plan 2B.0 (`PHASE_2B_AUDIT.md`, `PHASE_2B_IMPLEMENTATION_PLAN.md`) confirma el punto de partida real y programa la ampliación acústica (Sound Intelligence), presets on-demand y compatibilidad sonora como documentos futuros en 2B.10/Fase 9, sin implementarlos ahora. La Fase 2B.4 añade contratos base reutilizables (`GraphDocument::resources` con autorización explícita, presets de grafo versionados, descriptores de nodos para agentes y `GraphApi` de lectura) pero **no** indexa recursos ni implementa Resource/Sound/Vocal Intelligence; ver actualización al final.
 - **Objetivo:** que una IA (o la UI) pueda descubrir, entender y seleccionar recursos locales —samples y loops, instrumentos nativos, plugins VST3/CLAP, presets, efectos, recursos MIDI, características acústicas y capacidades reales del motor— mediante **filtros, rasgos medidos, similitud y búsquedas selectivas**, sin enviar bibliotecas completas al contexto del LLM y con operaciones por lotes/herramientas de alto nivel que reduzcan el consumo de tokens.
 
 ---
@@ -173,3 +173,14 @@ Reglas de diseño:
 - Evaluar herramientas para: compatibilidad tonal, solapamiento espectral, enmascaramiento, transitorios, envolventes, densidad del arreglo, espacio estéreo, dinámica, función musical y contraste tímbrico.
 - No asumir que todo solapamiento de frecuencias es negativo; permitir que agentes comparen alternativas con renders reales y métricas acústicas; separar evaluación técnica de valoración artística; no presentar una puntuación heurística como garantía de calidad musical.
 - Reutilizar el índice de Sound Intelligence y las métricas reales de análisis; los resultados deben llevar método/versión/confianza y ser explicables.
+
+---
+
+## 8. Actualización Fase 2B.4 — recursos, presets de grafo y puentes futuros (no implementado)
+
+La Fase 2B.4 no implementa Resource Intelligence ni Sound/Vocal Intelligence, pero deja bases reutilizables para las fases futuras:
+
+- **Grafos y presets como recursos estructurados:** `GraphDocument` (`schemaVersion: 1`), `SubgraphDefinition` y `GraphPreset` tienen identidad/versión/metadatos y referencias declarativas `resources` con autorización explícita (`ValidationOptions.authorizedResourceIds`); un recurso no autorizado se rechaza con `GRAPH_RESOURCE_NOT_AUTHORIZED`. No hay carga automática de archivos/plugins desde presets.
+- **Descriptores para agentes:** `NodeRegistry` expone `NodeDescriptor`/`PortDescriptor`/`ParamDescriptor` versionados con unidades, rangos, capacidades, automatización/modulación y latencia; `GraphApi` ofrece `graph.list_types` paginado, `graph.describe_type`, `graph.validate/compile/inspect` y contratos JSON de herramientas futuras. Esto servirá de base para `resource.*`, Sound Grid, dispositivos personalizados y presets on-demand, sin confundirlo con un índice acústico ya implementado.
+- **Especificaciones futuras creadas:** `MUSICAL_INTELLIGENCE_ARCHITECTURE.md`, `VOCAL_PRODUCTION_ARCHITECTURE.md`, `VOCAL_INTELLIGENCE_ARCHITECTURE.md` y `NATIVE_PLUGIN_SUITE_FUTURE.md` amplían el roadmap de Fase 9/10 (análisis musical/vocal, descriptors de recursos/presets, Vocal Tune, suite nativa). No se implementan en 2B.4 ni se registran herramientas `analysis.*`.
+- **Privacidad y licencias:** se mantienen Local-First, permisos explícitos y revisión de licencias; no se eluden protecciones/licencias de formatos propietarios y no se envían recursos/audios a servicios externos por defecto.

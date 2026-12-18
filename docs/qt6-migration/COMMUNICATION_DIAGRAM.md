@@ -1,6 +1,6 @@
 # COMMUNICATION_DIAGRAM — Comunicación GUI, MCP, API y motor; evaluación del proyecto compartido
 
-- **Estado (actualizado tras 2B.3, 2026-12-17):** el proyecto compartido en vivo existe y **Live Agent Follow esta implementado en la capa de presentacion** (Fase 2B.3, pendiente de aprobacion): **2B.1 aprobada** (`ae68003`), **2B.2 aprobada** (`9624806`) y **2B.3 ejecutada**. `dawai-core` es la sesion autoritativa compartida por DAWAI Studio, `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y SDK Python; Studio consume ChangeSets/eventos reales, presencia `session.clients` (`clients.v1`), agrupa actividad, genera highlights y navegacion semantica, con modos Live Follow/Overview/Free Navigation, pausa visual y prioridad humana, **sin mutar el proyecto ni controlar/detener agentes**. La seccion 1 y la respuesta historica de la seccion 2 describen la Fase 2 previa y se conservan como contexto; **2B.4-2B.8 (grafos/DSP modular), 2B.9 (aprobaciones/control compartido) y Fase 3 no estan implementadas**. Evidencia 2B.3 en `PHASE_2B3_REPORT.md`, `AGENT_LIVE_FOLLOW_ARCHITECTURE.md`, `AGENT_ACTIVITY_MODEL.md`, `SEMANTIC_NAVIGATION_CONTRACT.md` y `phase2b3/`.
+- **Estado (actualizado tras 2B.4, 2026-12-18):** el proyecto compartido en vivo existe y **Live Agent Follow esta implementado en la capa de presentacion** (Fase 2B.3, aprobada, commit `67e5e0f`): **2B.1 aprobada** (`ae68003`), **2B.2 aprobada** (`9624806`) y **2B.3 aprobada**. `dawai-core` es la sesion autoritativa compartida por DAWAI Studio, `daw.exe mcp --connect`, `daw.exe serve --connect`, `dawai-client` y SDK Python; Studio consume ChangeSets/eventos reales, presencia `session.clients` (`clients.v1`), agrupa actividad, genera highlights y navegacion semantica, con modos Live Follow/Overview/Free Navigation, pausa visual y prioridad humana, **sin mutar el proyecto ni controlar/detener agentes**. **Fase 2B.4 (Modular Graph Engine) ejecutada el 2026-12-18 y pendiente de aprobacion**: `dawgraph`/`dawdsp` (C++20 sin Qt) implementan motor modular real, validacion/compilacion/runtime RT-safe, serializacion/presets/subgrafos y publicacion con reclamacion diferida como base aislada, **aun sin integrar en `dawai-core`, `Project` v8, WASAPI/BlockRenderer ni MCP/API** (seccion 4D). La seccion 1 y la respuesta historica de la seccion 2 describen la Fase 2 previa y se conservan como contexto; **2B.5-2B.8 (Routing/FX/Sound Grids y MCP/API modular), 2B.9 (aprobaciones/control compartido), 2B.10 y Fase 3 no estan implementadas**. Evidencia 2B.3 en `PHASE_2B3_REPORT.md`, `AGENT_LIVE_FOLLOW_ARCHITECTURE.md`, `AGENT_ACTIVITY_MODEL.md`, `SEMANTIC_NAVIGATION_CONTRACT.md` y `phase2b3/`; evidencia 2B.4 en `PHASE_2B4_REPORT.md`, `MODULAR_GRAPH_ARCHITECTURE.md`, `GRAPH_RUNTIME_AND_LATENCY.md` y `phase2b4/`.
 - **Regla:** un solo núcleo musical (`dawlib`), un solo `Dispatcher` como única vía de mutación por proyecto, ningún segundo motor ni lógica musical en QML.
 
 ---
@@ -282,3 +282,26 @@ Hechos clave:
 - Los lotes (`batch`) son una transaccion de actividad; rafagas de actualizaciones de nota se fusionan en el ultimo grupo por ventana configurable (800 ms por defecto) y actualizan un highlight agregado sin animar por nota.
 - Modos: Live Follow (navega en transiciones de dominio/seleccion), Overview (vista general sin conmutar editor/seleccion), Free Navigation (modelos si, contexto del usuario intacto). Pausa visual temporal por interaccion o manual persistente; **no existe boton/metodo de detener agente** (2B.9).
 - La superficie QML de validacion no es UI final y no reutiliza datos DEMO de `PreviewController`.
+
+---
+
+## 4D. Modular Graph Engine `dawgraph` (Fase 2B.4, aislado y sin integración aún)
+
+```mermaid
+flowchart LR
+    GD["GraphDocument (modelo editable)<br/>schemaVersion=1 independiente de v7"] --> VAL["GraphValidation"]
+    REG["NodeRegistry (23 tipos nativos)<br/>descriptores JSON versionados"] --> VAL
+    VAL --> CMP["GraphCompiler<br/>subgrafos, topo, PDC, buffers, eventos"]
+    CMP --> CG["CompiledGraph inmutable"]
+    CG --> GPM["GraphPublicationManager (control)<br/>prepare fuera de RT"]
+    SC["SnapshotChannel&lt;PublishedGraph&gt; SPSC"] --> GRP["GraphRenderPort (callback RT simulado)<br/>poll + processBlock"]
+    GPM --> SC
+    GD <--> SER["GraphSerialization / presets / ficheros estrictos"]
+    GD --> API["GraphApi: validate/describe/compile/inspect/contracts<br/>(solo lectura real; mutantes NO expuestas)"]
+    AG["Agentes externos / futuro MCP-API 2B.8"] -. "contratos preparados, no registrados" .-> API
+```
+
+- **No es todavía el motor del proyecto:** `dawai-core`, `Project` v7, `Dispatcher`, `WasapiEngine`/`BlockRenderer`, el render offline y los clientes MCP/API/SDK/CLI/Qt **no** usan `dawgraph` como fuente de verdad. No hay comandos `graph.*` nuevos en el Dispatcher ni herramientas MCP/API mutantes. El modo standalone/headless y las sesiones compartidas 2B.1–2B.3 se conservan sin cambios.
+- **Base real reutilizable:** C++20 sin Qt (`dawgraph` enlaza `dawjson` y `dawdsp`, no `dawlib`), 23 nodos nativos con DSP real, validación con errores estructurados, compilación con subgrafos/PDC/plan de buffers, runtime RT-safe sin allocations medidas, serialización/presets independientes y publicación sobre `SnapshotChannel`.
+- **Contratos futuros:** el grafo autoritativo en `Project` v8, la integración en el motor/daemon, los editores Routing/FX/Sound Grid y la exposición MCP/API/CLI/SDK corresponden a 2B.5–2B.8; las especificaciones futuras de Musical/Vocal Intelligence y Native Plugin Suite están en documentos separados y no implementadas.
+- **Evidencia:** `phase2b4/` (grafo demo, WAV, `analysis/report.json`, benchmarks, instrumentación RT, contratos, diagramas) y `PHASE_2B4_REPORT.md`.

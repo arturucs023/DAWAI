@@ -1,0 +1,9 @@
+flowchart LR
+    C["signal.constant = 1"] --> G["dsp.lookahead_gain<br/>-12.0412 dB = 0.25<br/>latency 0"]
+    G -->|"in1"| M["dsp.mixer"]
+    M -->|"in2 (feedback=true, gain=0.5)"| FB["FeedbackRuntime<br/>current (bloque anterior) / next"]
+    FB -. "lectura durante el bloque" .-> M
+    M --> OUT["io.audio_output"]
+    M -. "tras procesar fuente: next = out * 0.5" .-> FB
+    NOTE["Bloques de 4 muestras:<br/>b0=0.25, b1=0.375, b2=0.4375, b3=0.46875<br/>Retardo = 1 bloque (NO sample-accurate)<br/>Solo audio; feedback de modulación rechazado en 2B.4"]
+    OUT --- NOTE

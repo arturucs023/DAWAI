@@ -151,3 +151,14 @@ Se evalua en este orden en `AgentActivityController::applyNavigation`:
 - **AI Producer:** destino `AiProducer` reservado para Fase 3; cuando exista, podra recibir contexto de actividad/cliente/highlights con el mismo contrato, sin que el controlador de Live Follow ejecute comandos.
 - **Parametros/rango:** `parameter`, `startTick`, `endTick`, `noteId` ya estan en el struct para que Piano Roll/Device Rack/Automation puedan resaltar un parametro o rango concreto cuando esos editores de producto existan.
 - **Vista/zoom/scroll:** el contrato no ordena posiciones de pixeles; los editores futuros decidiran como desplazar su viewport para mostrar la entidad senalada, respetando Free Navigation y la prioridad humana.
+
+---
+
+## 7. Preparación 2B.4 para grafos (contrato de IDs, sin editores todavía)
+
+La Fase 2B.4 implementa el motor modular `dawgraph` y prepara identificadores estables que los futuros editores/contratos de navegación podrán usar de forma aditiva:
+
+- `graphId`, `nodeId`, `portId`, `paramId`, `edgeId`, `laneId` y `subgraphId` son strings validados y estables en `GraphDocument`/`CompiledGraph` (no índices de array ni coordenadas).
+- Los eventos/actividades futuros de creación/eliminación de nodos, conexión/desconexión, cambio de parámetro, carga de preset, agrupación o subgrafo podrán referenciar esos IDs estables y, si aplica, `expectedRevision`/`opId`/ChangeSet de servidor.
+- **Nada de esto activa Routing Grid, FX Grid ni Sound Grid**: `EditorTarget::RoutingGrid/FxGrid/SoundGrid` siguen `editorTargetAvailable=false`; no hay UI de nodos, ni comandos mutantes `graph.*` en el Dispatcher, ni actividad ficticia generada por 2B.4.
+- La información de grafos compilados/diagnóstico puede consultarse fuera de la UI mediante `GraphApi` (validar/describir/compilar/inspeccionar/contratos); no se integra aún en Live Follow ni en el seguimiento visual. Cualquier navegación futura hacia nodos/puertos seguirá siendo una solicitud de presentación emitida tras aplicar el estado autoritativo, nunca manipulación de ratón/teclado.

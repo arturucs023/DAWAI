@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "graphId": "demo.invalid_cycle",
+  "name": "Grafo inválido (ciclo)",
+  "graphVersion": 1,
+  "domain": "fx",
+  "processing": {
+    "pdcEnabled": true,
+    "maxBlockFrames": 512,
+    "maxEventsPerBlock": 256
+  },
+  "nodes": [
+    {
+      "nodeId": "g1",
+      "typeId": "dsp.gain",
+      "typeVersion": 1,
+      "name": "g1",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    },
+    {
+      "nodeId": "g2",
+      "typeId": "dsp.gain",
+      "typeVersion": 1,
+      "name": "g2",
+      "bypass": false,
+      "parameters": {},
+      "state": {},
+      "metadata": {}
+    }
+  ],
+  "connections": [
+    {
+      "edgeId": "c1",
+      "from": {
+        "nodeId": "g1",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "g2",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    },
+    {
+      "edgeId": "c2",
+      "from": {
+        "nodeId": "g2",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "g1",
+        "portId": "in"
+      },
+      "feedback": false,
+      "feedbackGain": 1.0,
+      "metadata": {}
+    }
+  ],
+  "automation": [],
+  "subgraphs": [],
+  "resources": [],
+  "metadata": {}
+}

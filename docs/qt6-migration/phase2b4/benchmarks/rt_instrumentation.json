@@ -1,0 +1,76 @@
+{
+  "callbackKind": "hilo de callback simulado en proceso (no WASAPI)",
+  "allocationDetector": "global operator new/delete por hilo con t_track=true durante poll/process",
+  "mainProcess": {
+    "processCalls": 94,
+    "framesProcessed": 24000,
+    "nodesProcessed": 1034,
+    "eventOverflows": 0,
+    "droppedEvents": 0,
+    "nonFiniteSamplesSanitized": 0,
+    "denormalFlushes": 0,
+    "parameterChangesApplied": 1,
+    "parameterQueueOverflows": 0,
+    "blockSizeViolations": 0,
+    "bufferGrowthEvents": 0,
+    "feedbackCopies": 0,
+    "timingEnabled": true,
+    "totalProcessNs": 5195800,
+    "lastProcessNs": 35900,
+    "maxProcessNs": 111000
+  },
+  "mainProcessAllocations": 0,
+  "mainProcessDeallocations": 0,
+  "buffersPreallocated": true,
+  "eventOverflowScenario": {
+    "delivered": 16,
+    "stuckNotes": false,
+    "telemetry": {
+      "processCalls": 4,
+      "framesProcessed": 32,
+      "nodesProcessed": 8,
+      "eventOverflows": 16,
+      "droppedEvents": 16,
+      "nonFiniteSamplesSanitized": 0,
+      "denormalFlushes": 0,
+      "parameterChangesApplied": 0,
+      "parameterQueueOverflows": 0,
+      "blockSizeViolations": 0,
+      "bufferGrowthEvents": 0,
+      "feedbackCopies": 0,
+      "timingEnabled": true,
+      "totalProcessNs": 18600,
+      "lastProcessNs": 4500,
+      "maxProcessNs": 5200
+    },
+    "policy": "drop-newest + NoteOff diferido para recuperación"
+  },
+  "parameterQueueScenario": {
+    "queueCapacity": 256,
+    "accepted": 256,
+    "rejected": 8,
+    "telemetry": {
+      "processCalls": 1,
+      "framesProcessed": 64,
+      "nodesProcessed": 3,
+      "eventOverflows": 0,
+      "droppedEvents": 0,
+      "nonFiniteSamplesSanitized": 0,
+      "denormalFlushes": 0,
+      "parameterChangesApplied": 256,
+      "parameterQueueOverflows": 8,
+      "blockSizeViolations": 0,
+      "bufferGrowthEvents": 0,
+      "feedbackCopies": 0,
+      "timingEnabled": false,
+      "totalProcessNs": 0,
+      "lastProcessNs": 0,
+      "maxProcessNs": 0
+    }
+  },
+  "limitations": [
+    "No se usó WASAPI real en 2B.4: callback simulado en hilo del demo/tests",
+    "Sin garantía RT universal bajo plugins externos; los nodos nativos usan buffers preasignados",
+    "Publicación bloquea en frontera de bloque; no hay crossfade en 2B.4"
+  ]
+}

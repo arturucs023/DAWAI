@@ -1,0 +1,298 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.demo_main",
+  "name": "Demo Main Preset",
+  "description": "Preset de la demo 2B.4",
+  "metadata": {},
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "demo.main",
+    "name": "Demo modular principal",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "src",
+        "typeId": "signal.sine",
+        "typeVersion": 1,
+        "name": "Signal Source",
+        "bypass": false,
+        "parameters": {
+          "frequencyHz": 220.0,
+          "amplitude": 0.40000000000000002
+        },
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "split",
+        "typeId": "dsp.splitter",
+        "typeVersion": 1,
+        "name": "Splitter",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "gainA",
+        "typeId": "dsp.gain",
+        "typeVersion": 1,
+        "name": "Branch A Gain",
+        "bypass": false,
+        "parameters": {
+          "gainDb": -6.0
+        },
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "lfo",
+        "typeId": "control.lfo",
+        "typeVersion": 1,
+        "name": "Gain LFO",
+        "bypass": false,
+        "parameters": {
+          "rateHz": 0.5,
+          "depth": 0.5
+        },
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "delayB",
+        "typeId": "dsp.delay",
+        "typeVersion": 1,
+        "name": "Branch B Delay",
+        "bypass": false,
+        "parameters": {
+          "delayMs": 5.0,
+          "feedback": 0.25,
+          "mix": 0.34999999999999998
+        },
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "gainB",
+        "typeId": "dsp.gain",
+        "typeVersion": 1,
+        "name": "Branch B Gain",
+        "bypass": false,
+        "parameters": {
+          "gainDb": -12.0
+        },
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "mix",
+        "typeId": "dsp.mixer",
+        "typeVersion": 1,
+        "name": "Output Mixer",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "analyzer",
+        "typeId": "analysis.passthrough",
+        "typeVersion": 1,
+        "name": "Analyzer Passthrough",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "io.audio_output",
+        "typeVersion": 1,
+        "name": "Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "evsrc",
+        "typeId": "event.midi_source",
+        "typeVersion": 1,
+        "name": "Event Source",
+        "bypass": false,
+        "parameters": {
+          "intervalSamples": 4800,
+          "gateSamples": 480,
+          "note": 60,
+          "velocity": 100
+        },
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "evsink",
+        "typeId": "event.midi_sink",
+        "typeVersion": 1,
+        "name": "Event Sink",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e_src_split",
+        "from": {
+          "nodeId": "src",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "split",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_split_a",
+        "from": {
+          "nodeId": "split",
+          "portId": "a"
+        },
+        "to": {
+          "nodeId": "gainA",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_lfo_a",
+        "from": {
+          "nodeId": "lfo",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "gainA",
+          "portId": "gainMod"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_split_b",
+        "from": {
+          "nodeId": "split",
+          "portId": "b"
+        },
+        "to": {
+          "nodeId": "delayB",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_delay_b",
+        "from": {
+          "nodeId": "delayB",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "gainB",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_a_mix",
+        "from": {
+          "nodeId": "gainA",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "mix",
+          "portId": "in1"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_b_mix",
+        "from": {
+          "nodeId": "gainB",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "mix",
+          "portId": "in2"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_mix_an",
+        "from": {
+          "nodeId": "mix",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "analyzer",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_an_out",
+        "from": {
+          "nodeId": "analyzer",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e_ev",
+        "from": {
+          "nodeId": "evsrc",
+          "portId": "midi"
+        },
+        "to": {
+          "nodeId": "evsink",
+          "portId": "midi"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {
+      "description": "Signal Source -> Splitter; A: Gain(modulado) -> Mixer; B: Delay -> Gain -> Mixer; Mixer -> Analyzer -> Output + Event Source/Sink"
+    }
+  }
+}

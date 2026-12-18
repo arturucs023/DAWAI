@@ -11,8 +11,14 @@ endif()
 # ---------------------------------------------------------------------------
 # Nucleo C++20 (sin dependencias de Qt; identico en ambos modos de compilacion)
 # ---------------------------------------------------------------------------
-add_library(dawlib STATIC
+# JSON mínimo compartido (sin Qt ni dependencias externas). dawgraph lo usa sin
+# enlazar dawlib, manteniendo independencia del motor legacy.
+add_library(dawjson STATIC
     src/json/Json.cpp
+)
+target_include_directories(dawjson PUBLIC src)
+
+add_library(dawlib STATIC
     src/core/Project.cpp
     src/core/Commands.cpp
     src/core/session/PathGrants.cpp
@@ -48,7 +54,28 @@ add_library(dawlib STATIC
 )
 target_include_directories(dawlib PUBLIC src third_party/clap/include)
 target_include_directories(dawlib PRIVATE third_party/vst3sdk)
-target_link_libraries(dawlib PUBLIC ole32 avrt uuid mfplat mfuuid advapi32 bcrypt)
+target_link_libraries(dawlib PUBLIC dawjson ole32 avrt uuid mfplat mfuuid advapi32 bcrypt)
+
+# Fase 2B.4: infraestructura DSP compartida mínima y motor modular dawgraph.
+# C++20 puro, sin Qt y sin enlazar dawlib (solo dawjson/dawdsp).
+add_library(dawdsp STATIC
+    src/dsp/DspPrimitives.cpp
+)
+target_include_directories(dawdsp PUBLIC src)
+
+add_library(dawgraph STATIC
+    src/graph/GraphTypes.cpp
+    src/graph/NodeRegistry.cpp
+    src/graph/BuiltinNodes.cpp
+    src/graph/GraphValidation.cpp
+    src/graph/GraphCompiler.cpp
+    src/graph/GraphRuntime.cpp
+    src/graph/GraphSerialization.cpp
+    src/graph/GraphPublication.cpp
+    src/graph/GraphApi.cpp
+)
+target_include_directories(dawgraph PUBLIC src)
+target_link_libraries(dawgraph PUBLIC dawjson dawdsp)
 
 add_executable(daw src/main.cpp)
 target_link_libraries(daw PRIVATE dawclient dawlib)
@@ -132,6 +159,14 @@ add_test(NAME tst_daemon COMMAND tst_daemon)
 add_executable(tst_sync tests/tst_sync.cpp)
 target_link_libraries(tst_sync PRIVATE dawclient)
 add_test(NAME tst_sync COMMAND tst_sync)
+
+# Fase 2B.4: pruebas headless del motor modular dawgraph.
+add_executable(tst_graph tests/tst_graph.cpp)
+target_link_libraries(tst_graph PRIVATE dawgraph)
+add_test(NAME tst_graph COMMAND tst_graph)
+
+add_executable(dawgraph-demo src/graph/GraphDemoMain.cpp)
+target_link_libraries(dawgraph-demo PRIVATE dawgraph dawlib)
 
 # Benchmark manual C++ (sin Qt): render peak float vs PCM y BlockRenderer init.
 add_executable(bench_2b2 tests/bench_2b2.cpp)
