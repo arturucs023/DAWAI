@@ -75,6 +75,7 @@ struct LiveParamOp {
         EdgeGainDb,
         EdgeEnabled,
         EdgeSendMode, // value: 0 post_fader, 1 pre_fader
+        FxGridParam,  // index = indice de binding FX Grid (findFxGridParamBinding)
     };
     int kind = 0;
     int index = 0;
@@ -149,8 +150,9 @@ struct BlockRenderer {
     std::vector<int> busOrdinalByTrack;
     std::vector<int> busTrackIdxs;
     std::vector<std::vector<std::pair<int, double>>> sendsByTrack;
-    // Cadenas de efectos y buffers internos por pista
+    // Cadenas de efectos y buffers internos por pista (y cadena Master)
     std::vector<EffectChain> trackChains;
+    EffectChain masterChain_;
     std::vector<std::vector<float>> trackScratch;      // fuente/entrada -> post-fader
     std::vector<std::vector<float>> preFaderScratch_;  // post-FX pre-fader
     std::vector<std::vector<float>> sidechainCache_;   // compatibilidad (post-FX)
@@ -276,11 +278,25 @@ struct BlockRenderer {
     size_t levelCount_ = 0;
     void resetMeters();
     std::vector<RoutingLevelSnapshot> routingLevels() const;
+    // Telemetria real de todos los dispositivos/nodos FX Grid del renderer
+    // activo (llamada en hilo control; los datos se leen de atomos RT).
+    std::string fxGridLevelsJson() const;
+    std::string fxGridEngineJson() const;
     const daw::graph::CompiledGraph* routingPlan() const { return routingPlan_.get(); }
     int64_t outputLatencySamples() const { return outputLatencySamples_; }
     uint64_t liveParameterOpsApplied() const { return liveOpsApplied_.load(std::memory_order_acquire); }
     int findTrackIndexById(int64_t trackId) const;
     int findRoutingEdgeIndex(const std::string& edgeId) const;
+    struct FxGridHotBinding {
+        int trackIdx = -1;      // -1 = cadena master
+        int entryIdx = -1;
+        int nodeIndex = -1;
+        int paramIndex = -1;
+    };
+    std::vector<FxGridHotBinding> fxGridHotBindings_;
+    std::unordered_map<std::string, int> fxGridBindingByKey_;
+    int findFxGridParamBinding(int64_t trackId, int64_t effectId, const std::string& nodeId,
+                               const std::string& paramId) const;
     bool stageLiveOps(const std::vector<LiveParamOp>& ops); // control: encola hacia RT
     const daw::core::Project& lastKnownProject() const { return project; }
 

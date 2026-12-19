@@ -1,5 +1,7 @@
 # GRAPH_RUNTIME_AND_LATENCY — Runtime RT, buffers, latencia y publicación (Fase 2B.4)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fecha:** 2026-12-18
 - **Estado:** implementado en `src/graph/GraphRuntime.{hpp,cpp}`, `GraphCompiler.cpp`, `GraphPublication.{hpp,cpp}` y `src/dsp/DspPrimitives.{hpp,cpp}`.
 - **Alcance:** runtime propio de `dawgraph` validado con callback simulado (hilo de test/demo), no integrado aún en `WasapiEngine`/`BlockRenderer` ni en el proyecto v7. No se ha usado WASAPI real en 2B.4.
@@ -186,3 +188,11 @@ sequenceDiagram
 `GraphRuntime::analyzerMetrics(nodeIndex)` devuelve Peak, RMS (sobre todas las muestras de ambos canales acumuladas) y número de muestras del último `reset()`; se actualiza por bloque en átomos desde `analysis.passthrough` (sin FFT, LUFS ni análisis espectral en RT). `copyCapturedEvents(nodeIndex)` y `sinkDroppedEvents(nodeIndex)` se usan tras procesar (en offline o con el consumidor detenido).
 
 La demo exporta además el WAV a Float32 y lo analiza con `daw::audio::analyzeWav` (pico, RMS, LUFS integrado, true peak, frecuencia dominante, clipping) como **análisis real de archivo fuera de RT**; el informe no se presenta como Musical Intelligence Engine completo.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+FX Grid anade latencias por parametro/fijas y PDC interno por aristas, sidechain externo via `RuntimeBlockContext::sidechainStereo`, telemetria por nodo (peakL/R, RMS, clipping, GR, waveform 256 en osciloscopio) y `takeAnalyzerMetrics` de ventana.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

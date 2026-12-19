@@ -1,5 +1,7 @@
 # SEMANTIC_NAVIGATION_CONTRACT - Navegacion semantica para Live Follow (Fase 2B.3)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Estado:** contrato e implementacion base en Fase 2B.3. Independiente de QML, de widgets concretos y de coordenadas de pantalla.
 - **Codigo:** `src/ui/app/SemanticNavigation.{hpp,cpp}`, consumo en `src/ui/app/AgentActivityController.cpp` y `src/ui/qml/FollowValidationSurface.qml`.
 - **Regla:** la navegacion automatica es una **solicitud de presentacion** que se aplica **despues** de que los modelos Qt hayan aplicado el ChangeSet. Nunca muta el proyecto, nunca simula raton/teclado, nunca usa `QCursor::setPos`, accesos directos sinteticos ni automatizacion de widgets.
@@ -19,12 +21,12 @@
 | `Mixer` | `mixer` | Mixer | Si | Ganancia/pan/mute/solo/sends/master |
 | `DeviceRack` | `device_rack` | Device Rack | Si | Instrumento, parametros, cadena de efectos |
 | `Automation` | `automation` | Automatizacion | Si | Lanes/puntos de automatizacion (contexto y contrato en 2B.3) |
-| `RoutingGrid` | `routing_grid` | Routing Grid | **No (contrato futuro)** | Grafo de enrutamiento modular (2B.5+) |
-| `FxGrid` | `fx_grid` | FX Grid | **No (contrato futuro)** | Grafo de efectos modular (2B.6+) |
+| `RoutingGrid` | `routing_grid` | Routing Grid | **Si (2B.5)** | Grafo de enrutamiento modular |
+| `FxGrid` | `fx_grid` | FX Grid | **Si (2B.6)** | Grafo de efectos modular |
 | `SoundGrid` | `sound_grid` | Sound Grid | **No (contrato futuro)** | Grafo de sintesis/sound design modular (2B.7+) |
 | `AiProducer` | `ai_producer` | AI Producer | **No (contrato futuro)** | Consola AI Producer de producto (Fase 3) |
 
-`editorTargetAvailable(EditorTarget)` devuelve `false` para los cuatro destinos futuros. Un `SemanticNavigationRequest` a un destino no disponible se emite como solicitud y se suprime con razon `EDITOR_NOT_AVAILABLE`; nunca se cambia el editor activo a un destino futuro.
+`editorTargetAvailable(EditorTarget)` devuelve `true` para Routing Grid (2B.5) y FX Grid (2B.6), y `false` para los dos destinos futuros restantes (Sound Grid y AI Producer). Un `SemanticNavigationRequest` a un destino no disponible se emite como solicitud y se suprime con razon `EDITOR_NOT_AVAILABLE`; nunca se cambia el editor activo a un destino futuro.
 
 ### 1.2 `FollowMode`
 
@@ -171,3 +173,11 @@ La Fase 2B.4 implementa el motor modular `dawgraph` y prepara identificadores es
 - Un ChangeSet con cambios de topic `routing` (`routing_node`/`routing_connection`) agrega la actividad (`Routing: N creados, M actualizados, K eliminados`), crea highlights reales (`Nodo creado/actualizado/eliminado`, `Conexion creada/actualizada/eliminada`) con hash estable de `routingId` y emite navegacion a `RoutingGrid` con el primer cambio. Los comandos `routing.*` tienen prioridad de dominio Routing Grid aunque toquen proyecciones legacy (sends/sidechain/alta de pista Bus).
 - La superficie `RoutingGridSurface` consume `followContext`: espera a que el nodo/cable exista en `RoutingController` (reintento), selecciona y centra (`focusRoutingEntity`), muestra `Live Follow: nodo/conexion ...`; pausa manual (`suspended`) conserva contexto y modelo converge sin navegar; reanudar aplica la siguiente navegacion; resync/reconnect limpian highlights/contexto desde snapshot sin inventar operaciones.
 - La navegacion sigue siendo presentacion pura: no muta el proyecto, no simula raton/teclado y se aplica despues de que los modelos Qt procesan modelos/ChangeSet. Verificado en `tst_routing_ui`, `tst_live_follow` (28 passed) y demo real (`routing_grid_live_follow.png`, `routing_grid_follow_paused.png`).
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+`EditorTarget::FxGrid` (`fx_grid`) ahora disponible. `SemanticNavigationRequest` anade campos aditivos `fxGridId` y `fxGridEntityType`; Sound Grid y AI Producer siguen como contratos futuros.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

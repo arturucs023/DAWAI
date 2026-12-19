@@ -204,6 +204,146 @@ public:
 
 } // namespace
 
+// Proxy generico sobre RoutingController o FxGridController (misma API
+// Q_INVOKABLE/propiedades). Permite reutilizar el canvas Scene Graph sin
+// duplicar logica de dominio.
+class GraphControllerProxy {
+public:
+    explicit GraphControllerProxy(QObject* target) : m_target(target) {}
+
+    bool isFx() const { return m_target && m_target->property("isFxGridController").toBool(); }
+    QVariantList nodes() const { return m_target ? m_target->property("nodes").toList() : QVariantList{}; }
+    QVariantList connections() const { return m_target ? m_target->property("connections").toList() : QVariantList{}; }
+    QString selectedNodeId() const { return m_target ? m_target->property("selectedNodeId").toString() : QString(); }
+    QString selectedConnectionId() const { return m_target ? m_target->property("selectedConnectionId").toString() : QString(); }
+    QStringList selectedNodeIds() const { return m_target ? m_target->property("selectedNodeIds").toStringList() : QStringList{}; }
+
+    QVariantMap nodeInfo(const QString& id) const { return callMap1("nodeInfo", id); }
+    QVariantMap connectionInfo(const QString& id) const { return callMap1("connectionInfo", id); }
+    QVariantMap levelForNode(const QString& id) const { return callMap1("levelForNode", id); }
+    QVariantMap highlightForNode(const QString& id) const { return callMap1("highlightForNode", id); }
+    QVariantMap highlightForConnection(const QString& id) const { return callMap1("highlightForConnection", id); }
+
+    QString connectionSummary(const QString& id) const {
+        QString out;
+        if (m_target)
+            QMetaObject::invokeMethod(m_target, "connectionSummary", Qt::DirectConnection,
+                                      Q_RETURN_ARG(QString, out), Q_ARG(QString, id));
+        return out;
+    }
+    QVariantMap compatibility(const QString& source, const QString& targetNode, const QString& kind) const {
+        QVariantMap out;
+        if (m_target)
+            QMetaObject::invokeMethod(m_target, "compatibility", Qt::DirectConnection,
+                                      Q_RETURN_ARG(QVariantMap, out), Q_ARG(QString, source),
+                                      Q_ARG(QString, targetNode), Q_ARG(QString, kind));
+        return out;
+    }
+    void selectNode(const QString& id, bool additive = false) {
+        if (m_target)
+            QMetaObject::invokeMethod(m_target, "selectNode", Qt::DirectConnection,
+                                      Q_ARG(QString, id), Q_ARG(bool, additive));
+    }
+    void selectConnection(const QString& id) {
+        if (m_target) QMetaObject::invokeMethod(m_target, "selectConnection", Qt::DirectConnection, Q_ARG(QString, id));
+    }
+    void clearSelection() {
+        if (m_target) QMetaObject::invokeMethod(m_target, "clearSelection", Qt::DirectConnection);
+    }
+    void selectNodes(const QStringList& ids) {
+        if (m_target) QMetaObject::invokeMethod(m_target, "selectNodes", Qt::DirectConnection, Q_ARG(QStringList, ids));
+    }
+    void notifyInteraction(const QString& kind) {
+        if (m_target) QMetaObject::invokeMethod(m_target, "notifyInteraction", Qt::DirectConnection, Q_ARG(QString, kind));
+    }
+    void disconnectConnection(const QString& id) {
+        if (m_target) QMetaObject::invokeMethod(m_target, "disconnectConnection", Qt::DirectConnection, Q_ARG(QString, id));
+    }
+    void removeSelected() {
+        if (m_target) QMetaObject::invokeMethod(m_target, "removeSelected", Qt::DirectConnection);
+    }
+    void moveNode(const QString& id, double x, double y) {
+        if (m_target)
+            QMetaObject::invokeMethod(m_target, "moveNode", Qt::DirectConnection,
+                                      Q_ARG(QString, id), Q_ARG(double, x), Q_ARG(double, y));
+    }
+    QString portFor(const QString& nodeId, bool output) const {
+        const QVariantMap info = nodeInfo(nodeId);
+        const QVariantList ports = info.value(output ? QStringLiteral("outputs") : QStringLiteral("inputs")).toList();
+        const QString preferred = output ? QStringLiteral("out") : QStringLiteral("in");
+        for (const auto& pv : ports)
+            if (pv.toMap().value(QStringLiteral("portId")).toString() == preferred) return preferred;
+        for (const auto& pv : ports) {
+            const QVariantMap pm = pv.toMap();
+            if (pm.value(QStringLiteral("signalType")).toString().startsWith(QStringLiteral("audio")))
+                return pm.value(QStringLiteral("portId")).toString();
+        }
+        if (!ports.isEmpty()) return ports.first().toMap().value(QStringLiteral("portId")).toString();
+        return preferred;
+    }
+    QString freeInputPort(const QString& nodeId, const QStringList& edges) const {
+        const QVariantMap info = nodeInfo(nodeId);
+        const QVariantList ports = info.value(QStringLiteral("inputs")).toList();
+        QSet<QString> used;
+        const QVariantList conns = connections();
+        for (const auto& cv : conns) {
+            const QVariantMap cm = cv.toMap();
+            if (cm.value(QStringLiteral("target")).toString() == nodeId)
+                used.insert(cm.value(QStringLiteral("toPort")).toString());
+        }
+        auto isAudio = [&](const QVariantMap& pm) {
+            return pm.value(QStringLiteral("signalType")).toString().startsWith(QStringLiteral("audio"));
+        };
+        // Preferir "in" si esta libre.
+        for (const auto& pv : ports) {
+            const QVariantMap pm = pv.toMap();
+            if (pm.value(QStringLiteral("portId")).toString() == QStringLiteral("in") &&
+                isAudio(pm) && !used.contains(QStringLiteral("in")))
+                return QStringLiteral("in");
+        }
+        for (const auto& pv : ports) {
+            const QVariantMap pm = pv.toMap();
+            const QString pid = pm.value(QStringLiteral("portId")).toString();
+            if (isAudio(pm) && !used.contains(pid)) return pid;
+        }
+        for (const auto& pv : ports) {
+            const QVariantMap pm = pv.toMap();
+            if (!used.contains(pm.value(QStringLiteral("portId")).toString()))
+                return pm.value(QStringLiteral("portId")).toString();
+        }
+        (void)edges;
+        return ports.isEmpty() ? QStringLiteral("in") : ports.first().toMap().value(QStringLiteral("portId")).toString();
+    }
+    void connectNodes(const QString& sourceNodeId, const QString& targetNodeId, const QString& kind,
+                      const QString& sendMode, double gainDb, qint64 targetEffectId, bool replaceDirect,
+                      const QString& connectionId) {
+        if (!m_target) return;
+        if (isFx()) {
+            const QString fromPort = portFor(sourceNodeId, true);
+            const QString toPort = freeInputPort(targetNodeId, {});
+            QMetaObject::invokeMethod(m_target, "connectPorts", Qt::DirectConnection,
+                                      Q_ARG(QString, sourceNodeId), Q_ARG(QString, fromPort),
+                                      Q_ARG(QString, targetNodeId), Q_ARG(QString, toPort),
+                                      Q_ARG(QString, connectionId));
+            return;
+        }
+        QMetaObject::invokeMethod(m_target, "connectNodes", Qt::DirectConnection,
+                                  Q_ARG(QString, sourceNodeId), Q_ARG(QString, targetNodeId),
+                                  Q_ARG(QString, kind), Q_ARG(QString, sendMode),
+                                  Q_ARG(double, gainDb), Q_ARG(qint64, targetEffectId),
+                                  Q_ARG(bool, replaceDirect), Q_ARG(QString, connectionId));
+    }
+private:
+    QVariantMap callMap1(const char* method, const QString& arg) const {
+        QVariantMap out;
+        if (!m_target) return out;
+        QMetaObject::invokeMethod(m_target, method, Qt::DirectConnection,
+                                  Q_RETURN_ARG(QVariantMap, out), Q_ARG(QString, arg));
+        return out;
+    }
+    QObject* m_target = nullptr;
+};
+
 GraphCanvasItem::GraphCanvasItem(QQuickItem* parent) : QQuickItem(parent) {
     setFlag(ItemHasContents, true);
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
@@ -221,23 +361,19 @@ GraphCanvasItem::GraphCanvasItem(QQuickItem* parent) : QQuickItem(parent) {
 
 GraphCanvasItem::~GraphCanvasItem() = default;
 
-void GraphCanvasItem::setController(RoutingController* c) {
+void GraphCanvasItem::setController(QObject* c) {
     if (m_controller == c) return;
     if (m_controller) disconnect(m_controller, nullptr, this, nullptr);
     m_controller = c;
+    m_proxy = m_controller ? std::make_unique<GraphControllerProxy>(m_controller) : nullptr;
     if (m_controller) {
-        connect(m_controller, &RoutingController::routingChanged, this, &GraphCanvasItem::onRoutingChanged);
-        connect(m_controller, &RoutingController::selectionChanged, this, &GraphCanvasItem::onSelectionChanged);
-        connect(m_controller, &RoutingController::levelsChanged, this, &GraphCanvasItem::onLevelsChanged);
-        connect(m_controller, &RoutingController::highlightsChanged, this, &GraphCanvasItem::onHighlightsChanged);
-        connect(m_controller, &RoutingController::latencyChanged, this, [this]() { update(); });
-        connect(m_controller, &RoutingController::actionFinished, this, [this](bool ok, const QString& code, const QString& msg) {
-            if (!ok) {
-                clearOverrides();
-                emitPreview(QStringLiteral("Error [%1]: %2").arg(code, msg));
-                update();
-            }
-        });
+        connect(m_controller, SIGNAL(routingChanged()), this, SLOT(onRoutingChanged()));
+        connect(m_controller, SIGNAL(selectionChanged()), this, SLOT(onSelectionChanged()));
+        connect(m_controller, SIGNAL(levelsChanged()), this, SLOT(onLevelsChanged()));
+        connect(m_controller, SIGNAL(highlightsChanged()), this, SLOT(onHighlightsChanged()));
+        connect(m_controller, SIGNAL(latencyChanged()), this, SLOT(update()));
+        connect(m_controller, SIGNAL(actionFinished(bool,QString,QString)), this,
+                SLOT(onActionFinished(bool,QString,QString)));
     }
     syncFromController();
     emit controllerChanged();
@@ -245,16 +381,24 @@ void GraphCanvasItem::setController(RoutingController* c) {
     fitAll();
 }
 
-QString GraphCanvasItem::selectedNodeId() const { return m_controller ? m_controller->selectedNodeId() : QString(); }
-QString GraphCanvasItem::selectedConnectionId() const { return m_controller ? m_controller->selectedConnectionId() : QString(); }
+void GraphCanvasItem::onActionFinished(bool ok, const QString& code, const QString& msg) {
+    if (!ok) {
+        clearOverrides();
+        emitPreview(QStringLiteral("Error [%1]: %2").arg(code, msg));
+        update();
+    }
+}
+
+QString GraphCanvasItem::selectedNodeId() const { return m_proxy ? m_proxy->selectedNodeId() : QString(); }
+QString GraphCanvasItem::selectedConnectionId() const { return m_proxy ? m_proxy->selectedConnectionId() : QString(); }
 
 void GraphCanvasItem::syncFromController() {
     m_nodes.clear();
     m_edges.clear();
     m_nodeIndex.clear();
     m_edgeIndex.clear();
-    if (m_controller) {
-        const QVariantList nodes = m_controller->nodes();
+    if (m_proxy) {
+        const QVariantList nodes = m_proxy->nodes();
         for (const auto& nv : nodes) {
             const QVariantMap m = nv.toMap();
             Node n;
@@ -269,6 +413,30 @@ void GraphCanvasItem::syncFromController() {
             n.y = m.value(QStringLiteral("y")).toDouble();
             n.w = m.value(QStringLiteral("width"), 190.0).toDouble();
             n.h = m.value(QStringLiteral("height"), 80.0).toDouble();
+            // Puertos (RoutingController y FxGridController exponen inputs/outputs).
+            const QVariantList inputs = m.value(QStringLiteral("inputs")).toList();
+            const QVariantList outputs = m.value(QStringLiteral("outputs")).toList();
+            if (m.contains(QStringLiteral("inputs")) || m.contains(QStringLiteral("outputs"))) {
+                n.hasInput = !inputs.isEmpty();
+                n.hasOutput = !outputs.isEmpty();
+                auto pickPort = [](const QVariantList& ports, const QString& preferred) -> QString {
+                    for (const auto& pv : ports)
+                        if (pv.toMap().value(QStringLiteral("portId")).toString() == preferred) return preferred;
+                    for (const auto& pv : ports) {
+                        const QVariantMap pm = pv.toMap();
+                        if (pm.value(QStringLiteral("signalType")).toString().startsWith(QStringLiteral("audio")))
+                            return pm.value(QStringLiteral("portId")).toString();
+                    }
+                    return preferred;
+                };
+                n.inputPortId = pickPort(inputs, QStringLiteral("in"));
+                n.outputPortId = pickPort(outputs, QStringLiteral("out"));
+            } else {
+                n.hasInput = m.value(QStringLiteral("kind")).toString() != QStringLiteral("track") &&
+                             !n.type.endsWith(QStringLiteral("_track"));
+                n.hasOutput = m.value(QStringLiteral("kind")).toString() != QStringLiteral("master");
+            }
+            if (n.kind == QStringLiteral("master")) { n.hasInput = true; n.hasOutput = false; }
             n.gainDb = m.value(QStringLiteral("gainDb")).toDouble();
             n.pan = m.value(QStringLiteral("pan")).toDouble();
             n.mute = m.value(QStringLiteral("mute")).toBool();
@@ -297,7 +465,7 @@ void GraphCanvasItem::syncFromController() {
                 m_nodes.append(std::move(n));
             }
         }
-        const QVariantList edges = m_controller->connections();
+        const QVariantList edges = m_proxy->connections();
         for (const auto& ev : edges) {
             const QVariantMap m = ev.toMap();
             Edge e;
@@ -445,7 +613,7 @@ bool GraphCanvasItem::focusSearch(const QString& text) {
     for (const auto& n : m_nodes) {
         if (isSearchMatch(n.id)) {
             centerOnNode(n.id);
-            if (m_controller) m_controller->selectNode(n.id);
+            if (m_controller) m_proxy->selectNode(n.id);
             emitPreview(QStringLiteral("%1 coincidencia(s) · centrado en %2").arg(m_searchMatchCount).arg(n.name));
             return true;
         }
@@ -521,10 +689,10 @@ void GraphCanvasItem::fitSelection() {
         const QRectF r = nodeWorldRect(idx);
         bb = bb.isNull() ? r : bb.united(r);
     };
-    if (!m_controller->selectedNodeId().isEmpty()) addNode(m_controller->selectedNodeId());
-    for (const auto& id : m_controller->selectedNodeIds()) addNode(id);
-    if (!m_controller->selectedConnectionId().isEmpty()) {
-        const auto c = m_controller->connectionInfo(m_controller->selectedConnectionId());
+    if (!m_proxy->selectedNodeId().isEmpty()) addNode(m_proxy->selectedNodeId());
+    for (const auto& id : m_proxy->selectedNodeIds()) addNode(id);
+    if (!m_proxy->selectedConnectionId().isEmpty()) {
+        const auto c = m_proxy->connectionInfo(m_proxy->selectedConnectionId());
         addNode(c.value(QStringLiteral("source")).toString());
         addNode(c.value(QStringLiteral("target")).toString());
     }
@@ -552,7 +720,7 @@ void GraphCanvasItem::centerOnNode(const QString& nodeId) {
 
 void GraphCanvasItem::focusRoutingEntity(const QString& entityType, const QString& id) {
     if (entityType == QStringLiteral("routing_connection")) {
-        const auto c = m_controller ? m_controller->connectionInfo(id) : QVariantMap();
+        const auto c = m_controller ? m_proxy->connectionInfo(id) : QVariantMap();
         if (c.isEmpty()) return;
         const int s = nodeIndexById(c.value(QStringLiteral("source")).toString());
         const int t = nodeIndexById(c.value(QStringLiteral("target")).toString());
@@ -589,11 +757,11 @@ GraphCanvasItem::PortHit GraphCanvasItem::hitTestPort(const QPointF& screenPos) 
     for (int i = m_nodes.size() - 1; i >= 0; --i) {
         const Node& n = m_nodes.at(i);
         if (isDimmedBySearch(n)) continue;
-        if (n.kind != QStringLiteral("master")) {
+        if (n.hasOutput) {
             const QPointF p = portScreen(i, PortHit::Output);
             if (std::hypot(p.x() - screenPos.x(), p.y() - screenPos.y()) <= tol) return {PortHit::Output, i};
         }
-        if (n.kind != QStringLiteral("track") && !n.type.endsWith(QStringLiteral("_track"))) {
+        if (n.hasInput) {
             const QPointF p = portScreen(i, PortHit::Input);
             if (std::hypot(p.x() - screenPos.x(), p.y() - screenPos.y()) <= tol) return {PortHit::Input, i};
         }
@@ -705,7 +873,26 @@ void GraphCanvasItem::updateConnectionPreview(const QPointF& pos, Qt::KeyboardMo
         const bool nearSidechain = !dst.compressorEffectIds.isEmpty() &&
                                    (std::hypot(scPort.x() - pos.x(), scPort.y() - pos.y()) < 28.0 ||
                                     pos.y() > nodeScreenRect(ti).bottom() - 10.0);
-        if (nearSidechain) {
+        if (m_proxy && m_proxy->isFx()) {
+            // FX Grid: conexion directa entre puertos (la compatibilidad real la valida el core).
+            port = m_proxy->freeInputPort(dst.id, {});
+            if (!dst.hasInput) {
+                msg = QStringLiteral("El nodo no tiene puertos de entrada");
+            } else {
+                kind = QStringLiteral("audio_stereo");
+                const QVariantMap compat = m_proxy->compatibility(sid, dst.id, kind);
+                m_connCompatible = compat.value(QStringLiteral("ok")).toBool();
+                m_connTarget = dst.id;
+                m_connKind = kind;
+                m_connTargetPort = port;
+                m_connTargetEffectId = 0;
+                if (!m_connCompatible) msg = compat.value(QStringLiteral("reason")).toString();
+                else {
+                    const QString srcName = nodeIndexById(sid) >= 0 ? m_nodes.at(si).name : sid;
+                    msg = QStringLiteral("Conexion FX: %1 -> %2 (%3)").arg(srcName, dst.name, port);
+                }
+            }
+        } else if (nearSidechain) {
             port = QStringLiteral("sidechain");
             kind = QStringLiteral("sidechain");
             effectId = dst.compressorEffectIds.first();
@@ -720,7 +907,7 @@ void GraphCanvasItem::updateConnectionPreview(const QPointF& pos, Qt::KeyboardMo
             kind = (mods & Qt::ShiftModifier) ? QStringLiteral("send") : QStringLiteral("direct");
         }
         if (!kind.isEmpty() && m_controller) {
-            const QVariantMap compat = m_controller->compatibility(sid, dst.id, kind);
+            const QVariantMap compat = m_proxy->compatibility(sid, dst.id, kind);
             m_connCompatible = compat.value(QStringLiteral("ok")).toBool();
             m_connTarget = dst.id;
             m_connKind = kind;
@@ -764,7 +951,7 @@ void GraphCanvasItem::commitConnection() {
     if (m_controller && !m_connSource.isEmpty() && !m_connTarget.isEmpty() && m_connCompatible && !m_connKind.isEmpty()) {
         const bool replaceDirect = m_connKind == QStringLiteral("direct");
         const double gain = 0.0;
-        m_controller->connectNodes(m_connSource, m_connTarget, m_connKind,
+        m_proxy->connectNodes(m_connSource, m_connTarget, m_connKind,
                                    m_connKind == QStringLiteral("send") ? QStringLiteral("post_fader")
                                                                          : QStringLiteral("post_fader"),
                                    gain, m_connTargetEffectId, replaceDirect, QString());
@@ -801,16 +988,16 @@ void GraphCanvasItem::mousePressEvent(QMouseEvent* event) {
     m_lastScreen = event->position();
     m_dragMoved = false;
     const Qt::KeyboardModifiers mods = event->modifiers();
-    if (m_controller) m_controller->notifyInteraction(QStringLiteral("routing grid"));
+    if (m_controller) m_proxy->notifyInteraction(QStringLiteral("routing grid"));
 
     if (event->button() == Qt::RightButton) {
         const int ei = hitTestEdge(event->position());
         const int ni = hitTestNode(event->position());
         if (ei >= 0 && m_controller) {
-            m_controller->selectConnection(m_edges.at(ei).id);
+            m_proxy->selectConnection(m_edges.at(ei).id);
             emit contextRequested(event->position().x(), event->position().y(), QStringLiteral("edge"), m_edges.at(ei).id);
         } else if (ni >= 0 && m_controller) {
-            if (!m_controller->selectedNodeIds().contains(m_nodes.at(ni).id)) m_controller->selectNode(m_nodes.at(ni).id);
+            if (!m_proxy->selectedNodeIds().contains(m_nodes.at(ni).id)) m_proxy->selectNode(m_nodes.at(ni).id);
             emit contextRequested(event->position().x(), event->position().y(), QStringLiteral("node"), m_nodes.at(ni).id);
         } else {
             emit contextRequested(event->position().x(), event->position().y(), QStringLiteral("canvas"), QString());
@@ -836,7 +1023,7 @@ void GraphCanvasItem::mousePressEvent(QMouseEvent* event) {
         m_connScreen = event->position();
         m_connTarget.clear();
         m_connCompatible = false;
-        m_controller->selectNode(m_connSource);
+        m_proxy->selectNode(m_connSource);
         emitPreview(QStringLiteral("Arrastra desde %1 a un destino valido").arg(m_nodes.at(ph.nodeIndex).name));
         updateCursor();
         update();
@@ -848,13 +1035,13 @@ void GraphCanvasItem::mousePressEvent(QMouseEvent* event) {
     if (ni >= 0 && m_controller) {
         const QString id = m_nodes.at(ni).id;
         const bool additive = (mods & (Qt::ControlModifier | Qt::ShiftModifier));
-        if (additive) m_controller->selectNode(id, true);
-        else if (!m_controller->selectedNodeIds().contains(id)) m_controller->selectNode(id, false);
-        if (m_controller->selectedNodeIds().contains(id)) {
+        if (additive) m_proxy->selectNode(id, true);
+        else if (!m_proxy->selectedNodeIds().contains(id)) m_proxy->selectNode(id, false);
+        if (m_proxy->selectedNodeIds().contains(id)) {
             m_drag = DragMode::PendingNode;
             m_dragNodeId = id;
             m_dragAdditive = additive;
-            m_dragMovedIds = m_controller->selectedNodeIds();
+            m_dragMovedIds = m_proxy->selectedNodeIds();
             if (m_dragMovedIds.isEmpty()) m_dragMovedIds = {id};
             for (const auto& nid : m_dragMovedIds) {
                 const int idx = nodeIndexById(nid);
@@ -866,13 +1053,13 @@ void GraphCanvasItem::mousePressEvent(QMouseEvent* event) {
     }
     const int ei = hitTestEdge(event->position());
     if (ei >= 0 && m_controller) {
-        m_controller->selectConnection(m_edges.at(ei).id);
-        emitPreview(m_controller->connectionSummary(m_edges.at(ei).id));
+        m_proxy->selectConnection(m_edges.at(ei).id);
+        emitPreview(m_proxy->connectionSummary(m_edges.at(ei).id));
         event->accept();
         return;
     }
     // Fondo: marquee de seleccion.
-    if (m_controller && !(mods & Qt::ControlModifier)) m_controller->clearSelection();
+    if (m_controller && !(mods & Qt::ControlModifier)) m_proxy->clearSelection();
     m_drag = DragMode::Marquee;
     m_marquee = QRectF(event->position(), QSizeF(0, 0));
     m_dragAdditive = (mods & Qt::ControlModifier);
@@ -932,7 +1119,7 @@ void GraphCanvasItem::mouseReleaseEvent(QMouseEvent* event) {
         if (moved && m_controller) {
             for (const auto& id : movedIds) {
                 const QPointF p = finalPos.value(id);
-                m_controller->moveNode(id, p.x(), p.y());
+                m_proxy->moveNode(id, p.x(), p.y());
             }
             emitPreview(QStringLiteral("Posicion visual actualizada (sin recompilar DSP)"));
             // Los overrides se conservan hasta que llegue el ChangeSet/refresh.
@@ -954,13 +1141,13 @@ void GraphCanvasItem::mouseReleaseEvent(QMouseEvent* event) {
         const QRectF r = m_marquee;
         QStringList selected;
         if (m_controller) {
-            if (m_dragAdditive) selected = m_controller->selectedNodeIds();
+            if (m_dragAdditive) selected = m_proxy->selectedNodeIds();
             for (int i = 0; i < m_nodes.size(); ++i) {
                 if (!nodeScreenRect(i).intersects(r)) continue;
                 const QString id = m_nodes.at(i).id;
                 if (!selected.contains(id)) selected << id;
             }
-            if (!selected.isEmpty()) m_controller->selectNodes(selected);
+            if (!selected.isEmpty()) m_proxy->selectNodes(selected);
         }
         m_drag = DragMode::None;
         m_marquee = QRectF();
@@ -984,7 +1171,7 @@ void GraphCanvasItem::mouseDoubleClickEvent(QMouseEvent* event) {
     const int ni = hitTestNode(event->position());
     if (ni >= 0) {
         centerOnNode(m_nodes.at(ni).id);
-        if (m_controller) m_controller->notifyInteraction(QStringLiteral("routing grid"));
+        if (m_controller) m_proxy->notifyInteraction(QStringLiteral("routing grid"));
     } else {
         fitAll();
     }
@@ -1000,7 +1187,7 @@ void GraphCanvasItem::wheelEvent(QWheelEvent* event) {
         m_zoom = next;
         m_pan = cursor - world * m_zoom;
         ++m_viewRevision;
-        if (m_controller) m_controller->notifyInteraction(QStringLiteral("zoom routing grid"));
+        if (m_controller) m_proxy->notifyInteraction(QStringLiteral("zoom routing grid"));
         emit viewChanged();
         update();
     }
@@ -1012,17 +1199,18 @@ void GraphCanvasItem::keyPressEvent(QKeyEvent* event) {
     if (key == Qt::Key_Space) { m_spaceHeld = true; updateCursor(); event->accept(); return; }
     if (key == Qt::Key_Escape) {
         if (m_drag != DragMode::None) cancelDrag();
-        else if (m_controller) m_controller->clearSelection();
+        else if (m_controller) m_proxy->clearSelection();
         event->accept();
         return;
     }
     if (key == Qt::Key_Delete || key == Qt::Key_Backspace) {
         if (m_controller) {
-            m_controller->notifyInteraction(QStringLiteral("eliminar conexion routing"));
-            if (!m_controller->selectedConnectionId().isEmpty()) {
-                m_controller->disconnectConnection(m_controller->selectedConnectionId());
-            } else if (!m_controller->selectedNodeIds().isEmpty()) {
-                emitPreview(QStringLiteral("El nodo representa una pista/recurso musical: no se elimina desde Routing Grid"));
+            m_proxy->notifyInteraction(QStringLiteral("eliminar conexion routing"));
+            if (!m_proxy->selectedConnectionId().isEmpty()) {
+                m_proxy->disconnectConnection(m_proxy->selectedConnectionId());
+            } else if (!m_proxy->selectedNodeIds().isEmpty()) {
+                if (m_proxy->isFx()) m_proxy->removeSelected();
+                else emitPreview(QStringLiteral("El nodo representa una pista/recurso musical: no se elimina desde Routing Grid"));
             }
         }
         event->accept();
@@ -1048,14 +1236,14 @@ void GraphCanvasItem::keyPressEvent(QKeyEvent* event) {
     if (key == Qt::Key_A && (event->modifiers() & Qt::ControlModifier) && m_controller) {
         QStringList ids;
         for (const auto& n : m_nodes) ids << n.id;
-        m_controller->selectNodes(ids);
+        m_proxy->selectNodes(ids);
         event->accept();
         return;
     }
     if (key == Qt::Key_Tab && m_controller && !m_nodes.isEmpty()) {
-        int cur = nodeIndexById(m_controller->selectedNodeId());
+        int cur = nodeIndexById(m_proxy->selectedNodeId());
         int next = (cur + ((event->modifiers() & Qt::ShiftModifier) ? -1 : 1) + m_nodes.size()) % m_nodes.size();
-        m_controller->selectNode(m_nodes.at(next).id);
+        m_proxy->selectNode(m_nodes.at(next).id);
         centerOnNode(m_nodes.at(next).id);
         event->accept();
         return;
@@ -1164,11 +1352,11 @@ QSGNode* GraphCanvasItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
         const QRectF bb = QRectF(p0, p3).normalized().adjusted(-50, -50, 50, 50);
         if (!bb.intersects(cull)) continue;
         const auto pts = bezierPoints(p0, p3);
-        const bool selected = m_controller && m_controller->selectedConnectionId() == e.id;
+        const bool selected = m_controller && m_proxy->selectedConnectionId() == e.id;
         const bool hovered = m_hoverEdge == e.id;
-        const QVariantMap hl = m_controller ? m_controller->highlightForConnection(e.id) : QVariantMap();
+        const QVariantMap hl = m_controller ? m_proxy->highlightForConnection(e.id) : QVariantMap();
         const QColor hlCol = highlightColor(hl);
-        const QVariantMap srcLevel = m_controller ? m_controller->levelForNode(e.source) : QVariantMap();
+        const QVariantMap srcLevel = m_controller ? m_proxy->levelForNode(e.source) : QVariantMap();
         const double rms = srcLevel.value(QStringLiteral("available")).toBool()
                                ? srcLevel.value(QStringLiteral("rms")).toDouble() : 0.0;
         const double activity = std::max(0.0, std::min(1.0, rms * 3.5));
@@ -1219,9 +1407,9 @@ QSGNode* GraphCanvasItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
         if (!sr.intersects(cull)) continue;
         ++m_visibleNodeCount;
         const bool dimmed = isDimmedBySearch(n);
-        const bool selected = m_controller && m_controller->selectedNodeIds().contains(n.id);
+        const bool selected = m_controller && m_proxy->selectedNodeIds().contains(n.id);
         const bool hovered = m_hoverNode == n.id;
-        const QVariantMap hl = m_controller ? m_controller->highlightForNode(n.id) : QVariantMap();
+        const QVariantMap hl = m_controller ? m_proxy->highlightForNode(n.id) : QVariantMap();
         const QColor hlCol = highlightColor(hl);
         QColor card = m_panel;
         QColor border = selected ? m_accent : (hovered ? QColor(0x73, 0x7A, 0x90) : m_line);
@@ -1248,8 +1436,8 @@ QSGNode* GraphCanvasItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
         const QPointF outP = portScreen(i, PortHit::Output);
         const QPointF inP = portScreen(i, PortHit::Input);
         const QPointF scP = portScreen(i, PortHit::Sidechain);
-        const bool hasOut = n.kind != QStringLiteral("master");
-        const bool hasIn = n.kind != QStringLiteral("track") && !n.type.endsWith(QStringLiteral("_track"));
+        const bool hasOut = n.hasOutput;
+        const bool hasIn = n.hasInput;
         const bool hasSc = n.kind != QStringLiteral("master") && !n.compressorEffectIds.isEmpty();
         const qreal pr = std::max<qreal>(3.5, 5.0 * std::min<qreal>(1.2, m_zoom));
         if (hasIn) {
@@ -1265,7 +1453,7 @@ QSGNode* GraphCanvasItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
             tb.ring(scP, pr + 0.5, 2.0, dimmed ? dimColor(m_yellow, m_bg, 0.6) : m_yellow, 4);
         }
         // Medidores reales L/R (si hay telemetria; si no, pozos vacios).
-        const QVariantMap lvl = m_controller ? m_controller->levelForNode(n.id) : QVariantMap();
+        const QVariantMap lvl = m_controller ? m_proxy->levelForNode(n.id) : QVariantMap();
         const bool lvlAvail = lvl.value(QStringLiteral("available")).toBool();
         const double peakL = lvlAvail ? lvl.value(QStringLiteral("peakL")).toDouble() : 0.0;
         const double peakR = lvlAvail ? lvl.value(QStringLiteral("peakR")).toDouble() : 0.0;

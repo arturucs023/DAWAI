@@ -1,0 +1,65 @@
+$ cmake --build --preset core-debug --parallel 8
+VersiÃ³n de MSBuild 17.14.60+43b635718 para .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawjson.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawjson.lib
+  daw_test_clap.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw-test.clap
+  daw_test_vst3.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw-test-vst.vst3
+  dawdsp.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawdsp.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawgraph.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawgraph.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawlib.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawlib.lib
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  tst_graph.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_graph.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawclient.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawclient.lib
+  dawai-core.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawai-core.exe
+  gui_studio_main.cpp
+  tst_fxgrid.cpp
+  tst_routing_live.cpp
+  bench_2b2.cpp
+  tst_routing.cpp
+  tests.cpp
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawgraph-demo.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawgraph-demo.exe
+  main.cpp
+  tst_daemon.cpp
+  tst_sync.cpp
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+  dawai-client.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\dawai-client.exe
+C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(263,45): warning C4477: 'snprintf' : la cadena de formato '%s' requiere un argumento de tipo 'char *', pero el argumento variÃ¡dico 2 tiene el tipo 'std::string' [C:\Users\artur\Documents\projects\DAW\build\core-debug\daw-gui.vcxproj]
+C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35): warning C4477: 'snprintf' : la cadena de formato '%d' requiere un argumento de tipo 'int', pero el argumento variÃ¡dico 1 tiene el tipo 'int64_t' [C:\Users\artur\Documents\projects\DAW\build\core-debug\daw-gui.vcxproj]
+      C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35):
+      considere el uso de ' %lld' en la cadena de formato
+      C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35):
+      considere el uso de ' %Id' en la cadena de formato
+      C:\Users\artur\Documents\projects\DAW\src\gui_studio_main.cpp(1022,35):
+      considere el uso de ' %I64d' en la cadena de formato
+  
+  tst_routing_live.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_routing_live.exe
+  bench_2b2.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\bench_2b2.exe
+  daw.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw.exe
+  daw-gui.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw-gui.exe
+  tst_sync.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_sync.exe
+  tst_daemon.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_daemon.exe
+  tst_fxgrid.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_fxgrid.exe
+  tst_routing.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\tst_routing.exe
+  daw_tests.vcxproj -> C:\Users\artur\Documents\projects\DAW\build\core-debug\Debug\daw_tests.exe
+  Building Custom Rule C:/Users/artur/Documents/projects/DAW/CMakeLists.txt
+
+[exit=0 wall=10.6s]

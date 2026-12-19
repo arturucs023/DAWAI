@@ -151,6 +151,7 @@ public slots:
     Q_INVOKABLE void setActivityFilters(const QString& client, const QString& operation, const QString& result);
     Q_INVOKABLE QVariantMap highlightFor(const QString& entityType, qint64 entityId) const;
     Q_INVOKABLE QVariantMap highlightForRouting(const QString& entityType, const QString& routingId) const;
+    Q_INVOKABLE QVariantMap highlightForFxGrid(const QString& entityType, const QString& fxGridId) const;
     Q_INVOKABLE bool isClientLocal(const QString& actor) const;
 
     void setLocalIdentity(const QString& actor, const QString& clientId = QString(),

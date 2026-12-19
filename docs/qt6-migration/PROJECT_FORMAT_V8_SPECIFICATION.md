@@ -1,5 +1,7 @@
 # Especificación del formato de proyecto v8 (Routing Graph)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fase:** 2B.5 Routing Grid
 - **Constante:** `kFormatVersion = 8` (`src/core/Project.hpp`)
 - **Formato legacy conservado:** `kLegacyFormatVersion = 7`
@@ -175,3 +177,11 @@ Los archivos v8 no se abren con builds v7 (el lector antiguo rechaza `formatVers
 - `Project` en memoria siempre contiene un `RoutingGraph` normalizado (master + un nodo por pista); `normalizeRoutingGraph` preserva nodos Return, kinds, metadata y remapea IDs inválidos sin descartar el grafo.
 - `Dispatcher` valida el invariante de routing tras cada mutación (incluidos subcomandos de `system.batch`) y hace rollback con error estructurado si se viola.
 - El formato v8 no contiene estado editable duplicado de routing: una sola fuente (`routing`).
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+v8 admite opcionalmente `project.fxGrids[]` (schemaVersion 1 propio) y `project.masterEffects[]`; `EffectDef kind="fxgrid"` usa `fxGridId` unico. El escritor solo emite esas claves si no estan vacias para preservar compatibilidad byte a byte de proyectos simples.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

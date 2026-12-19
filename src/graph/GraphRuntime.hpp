@@ -33,6 +33,7 @@ struct RuntimeBlockContext {
     int64_t startSample = 0; // posición absoluta en muestras, >= 0
     const float* inputStereo = nullptr; // interleaved 2 canales, opcional
     const float* inputMono = nullptr;   // 1 canal, opcional
+    const float* sidechainStereo = nullptr; // sidechain externo FX Grid
     float* outputStereo = nullptr;      // interleaved 2 canales, obligatorio
 };
 
@@ -86,9 +87,22 @@ public:
     // bloque. Parámetros requiresRecompile se rechazan: requieren nuevo plan.
     bool stageParameterChange(const std::string& nodeId, const std::string& paramId, const ParamValue& value,
                               GraphError& error);
+    // Camino r��pido control->RT sin b��squeda de strings: el llamador ya
+    // resolvi�� nodeIndex/paramIndex y valid�� el valor real en control.
+    bool stageParameterRealByNodeIndex(int nodeIndex, int paramIndex, double realValue);
+    // Uso exclusivo del hilo de audio cuando es due��o ��nico del runtime
+    // (automatizaci��n/macros aplicados antes de process()); sin locks/allocs.
+    bool setParameterRealImmediateByNodeIndex(int nodeIndex, int paramIndex, double realValue);
 
     RuntimeTelemetry telemetry() const;
     AnalyzerMetrics analyzerMetrics(int nodeIndex) const;
+    // Lectura destructiva de la ventana de telemetria (para medidores en vivo:
+    // cada lectura devuelve la actividad acumulada desde la lectura anterior).
+    AnalyzerMetrics takeAnalyzerMetrics(int nodeIndex);
+    double analyzerGainReductionDb(int nodeIndex) const;
+    // Copia el waveform circular de telemetr��a (fuera de RT); devuelve muestras
+    // en orden cronol��gico, como m��ximo maxSamples.
+    std::vector<float> analyzerWaveform(int nodeIndex, int maxSamples = 256) const;
     // Copia fuera de RT; el llamador debe sincronizar si el runtime está
     // procesando en otro hilo (uso típico: offline o tras detener el consumo).
     std::vector<MidiEvent> copyCapturedEvents(int nodeIndex) const;

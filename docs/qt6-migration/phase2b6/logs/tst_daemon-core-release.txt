@@ -1,0 +1,10 @@
+$ C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_daemon.exe
+  [2b1] WASAPI real device='Headphone (Realtek(R) Audio)' sr=48000 ch=2 peak=0.194872 pos=9120
+  [2b1] standalone daw serve: permisos solo reducibles y actor de servidor
+  [2b1] flujo funcional con daemon real
+  [2b1] estado job al cerrar sesion: running
+  [2b1] clientes concurrentes y conflictos de revision
+  [2b1] caida abrupta del daemon, liberacion de lock y reinicio
+RESULTADO 2B1: 251 ok, 0 fallos
+
+[exit=0 wall=4.5s]

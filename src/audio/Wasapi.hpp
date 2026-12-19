@@ -53,6 +53,9 @@ public:
     std::vector<RoutingLevelSnapshot> routingLevelsSnapshot();
     std::string routingEngineInfoJson() const;
     std::string routingLevelsJson();
+    // Fase 2B.6: telemetria real de FX Grid.
+    std::string fxGridEngineInfoJson() const;
+    std::string fxGridLevelsJson();
     void resetMeters();
     // Pico REAL del stream entregado a WASAPI en el ultimo bloque; solo muestras
     // realmente renderizadas (sin cola obsoleta) y a cero en stopPlayback().

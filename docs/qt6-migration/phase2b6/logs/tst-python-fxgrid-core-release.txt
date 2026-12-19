@@ -1,0 +1,5 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe tests/python/test_fxgrid_sdk.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\core-release\Release
+FASE 2B.6 PYTHON FXGRID OK=70 FAIL=0
+[daw-serve] API local JSONL lista en stdin/stdout.
+
+[exit=0 wall=0.5s]

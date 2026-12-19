@@ -1,4 +1,4 @@
-// DAWAI Studio - Shell de validacion (Fase 2B.5: Routing Grid + Live Agent Follow).
+// DAWAI Studio - Shell de validacion (Fase 2B.6: FX Grid + Routing Grid + Live Agent Follow).
 // NO es una vista definitiva de producto: Arrangement, Piano Roll, Mixer,
 // Channel Rack, Device Rack y AI Producer se disenan en Fase 2A/3. Todos los
 // datos y acciones de esta pantalla son reales y pasan por DispatcherClient.
@@ -105,7 +105,7 @@ ApplicationWindow {
                     border.width: 1
                     implicitWidth: phaseBadge.implicitWidth + 12
                     implicitHeight: 20
-                    Text { id: phaseBadge; anchors.centerIn: parent; text: "FASE 2B.5 · ROUTING GRID"; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.6 }
+                    Text { id: phaseBadge; anchors.centerIn: parent; text: "FASE 2B.6 - FX GRID"; color: Theme.accent; font.family: Theme.fontFamily; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.6 }
                 }
             }
 
@@ -783,7 +783,7 @@ ApplicationWindow {
                  + "  ·  " + app.agentActivity.followModeLabel
                  + (app.agentActivity.suspended ? " (pausa visual)" : "")
                  + "  ·  " + (app.transport.playing ? "REPRODUCIENDO" : "DETENIDO") + " " + app.transport.positionTicks + " ticks"
-        rightText: "Fase 2B.5 · Routing Grid + Live Follow · shell de validacion (no UI final)"
+        rightText: "Fase 2B.6 - FX Grid + Routing Grid + Live Follow - shell de validacion (no UI final)"
     }
 
     DToastLayer {

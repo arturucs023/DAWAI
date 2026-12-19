@@ -1,5 +1,7 @@
 # AI_PRODUCER_UX — Centro de control de producción IA (Fase 2A)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fecha:** 2026-12-17
 - **Alcance:** diseño de experiencia del **AI Producer** como centro de control de producción IA (no un chatbot), prototipado en `src/design_preview/qml/AiProducerView.qml` + `AiSummaryPanel.qml` + `ActivityPanel.qml` + `JobsPanel.qml` + `HistoryPanel.qml` + `MasteringPanel.qml`. Incluye la UX prevista para la futura Fase 2B (núcleo compartido / daemon local headless) sin implementar nada de esa fase.
 - **Estado tras aprobación de Fase 2A, 2B.2 y ejecución de 2B.3:** la dirección visual A1 Modular Dark quedó aprobada como tema por defecto (A2/A3 seleccionables), sin nuevo rediseño; el **prototipo `dawai-design-preview` sigue siendo DEMO aislado** y no se reutiliza como datos reales. La Fase 2B.3 (Live Agent Follow) se implementó en la superficie de validación de Studio: actividad real, clientes seleccionables, highlights, modos Live Follow/Overview/Free Navigation, pausa visual y estados honestos. Las secciones siguientes describen el prototipo visual y la UX futura; los modos compartidos Manual/Copilot/Autopilot, aprobaciones, Take Control/Resume, control/stop de agentes, undo atribuido y replay pertenecen a 2B.9/Fase 3 y no están implementados. La auditoría 2B.0 (`PHASE_2B_AUDIT.md`) y el plan (`PHASE_2B_IMPLEMENTATION_PLAN.md`) siguen siendo la referencia de alcance.
@@ -218,3 +220,11 @@ La Fase 2 documentó que **hoy la GUI y los clientes MCP/API externos no compart
 - La brecha historica de esta seccion (GUI y agentes sin proyecto vivo compartido) quedo resuelta en 2B.1/2B.2 y se amplia en 2B.5: `dawai-core` mantiene la sesion/proyecto autoritativo, `Project.routing` es la fuente unica de enrutamiento y hay 180 comandos (`164` + `16 routing.*`) accesibles por MCP/API/CLI/SDK y UI.
 - La actividad real de agentes incluye ahora `ActivityKind::Routing` con descripciones agregadas (`Routing: N creados, M actualizados, K eliminados`) y Live Follow navega a `RoutingGrid` con highlights/foco reales, pausa/reanudar, resync/reconnect. Los medidores/niveles de la UI son telemetria real (`routing.get_levels`); sin motor en vivo se reporta `available:false` (no se simulan medidores). Los datos del prototipo de AI Producer (`src/design_preview/qml`) siguen siendo DEMO aislados y no se reutilizan.
 - Los modos compartidos Manual/Copilot/Autopilot, aprobaciones, Take Control/Resume, control/stop de agentes, undo atribuido y replay siguen siendo alcance de 2B.9/Fase 3 y **no** estan implementados. El tutor sigue siendo motor de reglas local (no LLM).
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+FX Grid deja de ser contrato futuro: pestana `FX Grid`, Live Follow `fx_grid` y estado de dispositivo en Device Rack estan disponibles; Sound Grid/AI Producer siguen pendientes.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

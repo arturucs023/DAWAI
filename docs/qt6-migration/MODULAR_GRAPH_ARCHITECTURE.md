@@ -1,5 +1,7 @@
 # MODULAR_GRAPH_ARCHITECTURE — Motor modular `dawgraph` (Fase 2B.4)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fecha:** 2026-12-18
 - **Rama:** `feature/qt6-migration`
 - **Estado:** **Fase 2B.4 ejecutada, pendiente de aprobación explícita.** Entrega la librería C++20 `dawgraph` y la base mínima `dawdsp`, independientes de Qt, QML, LLM y dispositivos de audio concretos. **No** implementa 2B.5 Routing Grid, 2B.6 FX Grid, 2B.7 Sound Grid, 2B.8 MCP/API modular, 2B.9 control humano/agente, 2B.10 validación global ni Fase 3.
@@ -281,3 +283,11 @@ Contratos semánticos preparados para Live Follow/futuras operaciones (sin emiti
 4. Control humano/agente, aprobaciones, undo atribuido: 2B.9.
 5. Validación global/cierre: 2B.10; Fase 3 no autorizada.
 6. Musical Intelligence / Vocal Production / Vocal Intelligence / Native Plugin Suite: solo especificación preliminar en esta fase.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+El catalogo real de nodos FX (80 tipos con runtime) se registra en `NodeRegistry`; `GraphCompiler` reconoce `fx.audio_output` y latencias declaradas; `GraphRuntime` anade sidechain externo y telemetria stereo/GR/waveform para nodos `fx.*`.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

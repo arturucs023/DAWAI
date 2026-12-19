@@ -1,5 +1,7 @@
 # GRAPH_SERIALIZATION_SPECIFICATION — Formato JSON de grafos y presets (Fase 2B.4)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fecha:** 2026-12-18
 - **Estado:** implementado en `src/graph/GraphSerialization.{hpp,cpp}`.
 - **Independencia:** este formato es **independiente del proyecto `.daw.json` v7**. No modifica `kFormatVersion = 7`, no se incrusta en campos v7 y no introduce el formato v8. La integración persistente de grafos en el proyecto corresponde a 2B.5+.
@@ -149,3 +151,11 @@ Errores estructurados: mismos códigos de `GRAPH_NODE_DESCRIPTOR_SPECIFICATION.m
 - `docs/qt6-migration/phase2b4/contracts/graph_tool_contracts.json`
 
 Round-trip, rechazo de campos desconocidos/versión futura, archivo grande, preset inválido y reproducción equivalente están cubiertos por `tests/tst_graph.cpp` (`serialization/presets`, `subgraphs/expansion`) y por la demo (`09_serializacion`..`11_reproduccion_equivalente`).
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+`GraphDocument` dominio Fx se persiste dentro de `FxGridInstance` (v8) con `schemaVersion` propio 1; los presets FX usan un documento versionado independiente con `dependencies`/`compatibility`.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

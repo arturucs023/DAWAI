@@ -64,8 +64,11 @@ struct MidiEvent {
 
 struct AnalyzerMetrics {
     double peak = 0.0;
+    double peakL = 0.0;
+    double peakR = 0.0;
     double rms = 0.0;
     uint64_t samples = 0;
+    bool clipped = false;
 };
 
 struct NodeInstance {

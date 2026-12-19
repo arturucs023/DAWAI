@@ -54,6 +54,7 @@ Value effectData(const EffectDef& e) {
     j.set("id", Value::integer(e.id));
     j.set("kind", Value::str(e.kind));
     j.set("enabled", Value::boolean(e.enabled));
+    if (!e.fxGridId.empty()) j.set("fxGridId", Value::str(e.fxGridId));
     if (!e.pluginPath.empty()) j.set("pluginPath", Value::str(e.pluginPath));
     if (!e.pluginClassId.empty()) j.set("pluginClassId", Value::str(e.pluginClassId));
     if (!e.pluginStateBase64.empty()) j.set("pluginStateBase64", Value::str(e.pluginStateBase64));
@@ -435,6 +436,150 @@ void diffRoutingGraph(const RoutingGraph& before, const RoutingGraph& after, Pro
     }
 }
 
+Value fxNodeChangeData(const daw::graph::NodeInstance& n) {
+    Value j = Value::object();
+    j.set("nodeId", Value::str(n.nodeId));
+    j.set("typeId", Value::str(n.typeId));
+    j.set("typeVersion", Value::integer(n.typeVersion));
+    j.set("name", Value::str(n.name));
+    j.set("bypass", Value::boolean(n.bypass));
+    Value params = Value::object();
+    for (const auto& kv : n.parameters) params.set(kv.first, daw::graph::paramValueToJson(kv.second));
+    j.set("parameters", std::move(params));
+    if (n.metadata.isObject() && !n.metadata.asObject().empty()) j.set("metadata", n.metadata);
+    if (n.typeId == "fx.plugin") {
+        Value st = Value::object();
+        for (const char* k : {"pluginFormat", "pluginPath", "pluginClassId"}) {
+            if (const Value* v = n.state.find(k); v && v->isString()) st.set(k, *v);
+        }
+        j.set("plugin", std::move(st));
+    }
+    return j;
+}
+
+Value fxEdgeChangeData(const daw::graph::Connection& c) {
+    Value j = Value::object();
+    j.set("edgeId", Value::str(c.edgeId));
+    j.set("fromNode", Value::str(c.from.nodeId));
+    j.set("fromPort", Value::str(c.from.portId));
+    j.set("toNode", Value::str(c.to.nodeId));
+    j.set("toPort", Value::str(c.to.portId));
+    j.set("feedback", Value::boolean(c.feedback));
+    j.set("feedbackGain", Value::number(c.feedbackGain));
+    return j;
+}
+
+void diffFxGrids(const std::vector<FxGridInstance>& before, const std::vector<FxGridInstance>& after,
+                 ProjectDiffResult& out) {
+    std::map<std::string, const FxGridInstance*> mb, ma;
+    for (const auto& fx : before) mb[fx.id] = &fx;
+    for (const auto& fx : after) ma[fx.id] = &fx;
+    auto fxChange = [&](const std::string& entity, const std::string& kind, const std::string& instanceId,
+                        const std::string& entityId, const std::string& fieldName, Value data) {
+        Value ch = makeChange("fxgrid", entity, kind, 0);
+        ch.set("instanceId", Value::str(instanceId));
+        ch.set("fxgridId", Value::str(entityId));
+        ch.set("fxgridEntityType", Value::str(entity));
+        ch.set(fieldName, Value::str(entityId));
+        ch.set("data", std::move(data));
+        pushChange(out, std::move(ch));
+    };
+    for (const auto& kv : ma) {
+        const FxGridInstance& a = *kv.second;
+        auto it = mb.find(kv.first);
+        if (it == mb.end()) {
+            Value data = Value::object();
+            data.set("id", Value::str(a.id));
+            data.set("name", Value::str(a.name));
+            data.set("presetId", Value::str(a.presetId));
+            data.set("bypass", Value::boolean(a.bypass));
+            data.set("nodeCount", Value::integer(static_cast<int64_t>(a.graph.graph.nodes.size())));
+            data.set("connectionCount", Value::integer(static_cast<int64_t>(a.graph.graph.connections.size())));
+            data.set("macros", fxMacrosToJson(a.macros));
+            fxChange("fxgrid_device", "created", a.id, a.id, "instanceId", std::move(data));
+            for (const auto& n : a.graph.graph.nodes)
+                fxChange("fxgrid_node", "created", a.id, n.nodeId, "nodeId", fxNodeChangeData(n));
+            for (const auto& c : a.graph.graph.connections)
+                fxChange("fxgrid_connection", "created", a.id, c.edgeId, "edgeId", fxEdgeChangeData(c));
+            for (const auto& m : a.macros)
+                fxChange("fxgrid_macro", "created", a.id, m.id, "macroId",
+                         fxMacrosToJson({m}).asArray().front());
+            continue;
+        }
+        // a = instancia despues; b = instancia antes.
+        const FxGridInstance& b = *it->second;
+        if (a.name != b.name || a.bypass != b.bypass || a.presetId != b.presetId ||
+            json::stringify(a.metadata) != json::stringify(b.metadata)) {
+            Value data = Value::object();
+            data.set("id", Value::str(a.id));
+            data.set("name", Value::str(a.name));
+            data.set("presetId", Value::str(a.presetId));
+            data.set("bypass", Value::boolean(a.bypass));
+            fxChange("fxgrid_device", "updated", a.id, a.id, "instanceId", std::move(data));
+        }
+        // Nodos
+        std::map<std::string, const daw::graph::NodeInstance*> beforeNodes, afterNodes;
+        for (const auto& n : b.graph.graph.nodes) beforeNodes[n.nodeId] = &n;
+        for (const auto& n : a.graph.graph.nodes) afterNodes[n.nodeId] = &n;
+        for (const auto& nkv : afterNodes) {
+            auto nit = beforeNodes.find(nkv.first);
+            if (nit == beforeNodes.end()) {
+                fxChange("fxgrid_node", "created", a.id, nkv.first, "nodeId", fxNodeChangeData(*nkv.second));
+            } else if (json::stringify(fxNodeChangeData(*nit->second)) != json::stringify(fxNodeChangeData(*nkv.second))) {
+                fxChange("fxgrid_node", "updated", a.id, nkv.first, "nodeId", fxNodeChangeData(*nkv.second));
+            }
+        }
+        for (const auto& nkv : beforeNodes) {
+            if (afterNodes.count(nkv.first)) continue;
+            fxChange("fxgrid_node", "deleted", a.id, nkv.first, "nodeId", fxNodeChangeData(*nkv.second));
+        }
+        // Conexiones
+        std::map<std::string, const daw::graph::Connection*> beforeEdges, afterEdges;
+        for (const auto& c : b.graph.graph.connections) beforeEdges[c.edgeId] = &c;
+        for (const auto& c : a.graph.graph.connections) afterEdges[c.edgeId] = &c;
+        for (const auto& ekv : afterEdges) {
+            auto eit = beforeEdges.find(ekv.first);
+            if (eit == beforeEdges.end()) {
+                fxChange("fxgrid_connection", "created", a.id, ekv.first, "edgeId", fxEdgeChangeData(*ekv.second));
+            } else if (json::stringify(fxEdgeChangeData(*eit->second)) != json::stringify(fxEdgeChangeData(*ekv.second))) {
+                fxChange("fxgrid_connection", "updated", a.id, ekv.first, "edgeId", fxEdgeChangeData(*ekv.second));
+            }
+        }
+        for (const auto& ekv : beforeEdges) {
+            if (afterEdges.count(ekv.first)) continue;
+            fxChange("fxgrid_connection", "deleted", a.id, ekv.first, "edgeId", fxEdgeChangeData(*ekv.second));
+        }
+        // Macros y mapeos (si cambio la estructura del macro o su valor)
+        std::map<std::string, const FxMacro*> beforeMacros, afterMacros;
+        for (const auto& m : b.macros) beforeMacros[m.id] = &m;
+        for (const auto& m : a.macros) afterMacros[m.id] = &m;
+        for (const auto& mkv : afterMacros) {
+            auto mit = beforeMacros.find(mkv.first);
+            if (mit == beforeMacros.end()) {
+                fxChange("fxgrid_macro", "created", a.id, mkv.first, "macroId",
+                         fxMacrosToJson({*mkv.second}).asArray().front());
+            } else if (std::fabs(mit->second->value - mkv.second->value) > 1e-12 ||
+                       json::stringify(fxMacrosToJson({*mit->second})) != json::stringify(fxMacrosToJson({*mkv.second}))) {
+                fxChange("fxgrid_macro", "updated", a.id, mkv.first, "macroId",
+                         fxMacrosToJson({*mkv.second}).asArray().front());
+            }
+        }
+        for (const auto& mkv : beforeMacros) {
+            if (afterMacros.count(mkv.first)) continue;
+            fxChange("fxgrid_macro", "deleted", a.id, mkv.first, "macroId",
+                     fxMacrosToJson({*mkv.second}).asArray().front());
+        }
+    }
+    for (const auto& kv : mb) {
+        if (ma.count(kv.first)) continue;
+        const FxGridInstance& b = *kv.second;
+        Value data = Value::object();
+        data.set("id", Value::str(b.id));
+        data.set("name", Value::str(b.name));
+        fxChange("fxgrid_device", "deleted", b.id, b.id, "instanceId", std::move(data));
+    }
+}
+
 } // namespace
 
 ProjectDiffResult diffProjects(const Project& before, const Project& after, size_t maxNoteChanges) {
@@ -483,6 +628,7 @@ ProjectDiffResult diffProjects(const Project& before, const Project& after, size
         lj.set("id", Value::integer(l.id)); lj.set("trackId", Value::integer(l.trackId));
         lj.set("target", Value::str(l.target)); lj.set("effectId", Value::integer(l.effectId));
         lj.set("paramId", Value::integer(l.paramId));
+        if (!l.key.empty()) lj.set("key", Value::str(l.key));
         Value pts = Value::array();
         for (const auto& p : l.points) {
             Value pj = Value::object(); pj.set("id", Value::integer(p.id)); pj.set("tick", Value::integer(p.tick));
@@ -495,6 +641,7 @@ ProjectDiffResult diffProjects(const Project& before, const Project& after, size
         lj.set("id", Value::integer(l.id)); lj.set("trackId", Value::integer(l.trackId));
         lj.set("target", Value::str(l.target)); lj.set("effectId", Value::integer(l.effectId));
         lj.set("paramId", Value::integer(l.paramId));
+        if (!l.key.empty()) lj.set("key", Value::str(l.key));
         Value pts = Value::array();
         for (const auto& p : l.points) {
             Value pj = Value::object(); pj.set("id", Value::integer(p.id)); pj.set("tick", Value::integer(p.tick));
@@ -581,6 +728,7 @@ ProjectDiffResult diffProjects(const Project& before, const Project& after, size
     if (out.changes.asArray().size() > 8192) out.requiresRefresh = true;
     if (out.topics.empty() && out.changeCount > 0) out.topics.push_back("project");
     diffRoutingGraph(before.routing, after.routing, out);
+    diffFxGrids(before.fxGrids, after.fxGrids, out);
     return out;
 }
 

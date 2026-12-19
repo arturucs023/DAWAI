@@ -1,5 +1,7 @@
 # MODULAR_DSP_ARCHITECTURE — Infraestructura DSP compartida (Fase 2B.4)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fecha:** 2026-12-18
 - **Estado:** base mínima `dawdsp` implementada y usada por los nodos nativos de `dawgraph`. **No** se han migrado los 18 efectos internos, `EffectChain`, los instrumentos nativos ni los hosts VST3/CLAP. La suite nativa profesional y Vocal Tune son líneas futuras (Fase 10).
 - **Código:** `src/dsp/DspPrimitives.{hpp,cpp}`, consumido por `src/graph/BuiltinNodes.cpp`.
@@ -61,3 +63,11 @@ La Fase 2B.4 necesitaba validar el motor de grafos con DSP real sin reescribir e
 - Añadir primitivas de oversampling/PolyBLEP/filtros de estado variable para Sound Grid (2B.7).
 - Implementar analizadores completos (FFT, LUFS, true peak, estéreo, pitch, transients) en `dawdsp`/módulos de análisis fuera de RT; en 2B.4 solo existe Peak/RMS ligero del analyzer passthrough y se reutiliza `Analysis`/`Loudness`/`Wav` existentes para la evidencia.
 - No se ha copiado ni reimplementado ningún algoritmo propietario; la futura Native Plugin Suite se inspirará funcionalmente sin copiar código, marcas ni activos (ver `NATIVE_PLUGIN_SUITE_FUTURE.md`).
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+Los 18 efectos legacy fueron migrados a `dawdsp` (`src/dsp/EffectsDsp.*`) y son usados por `EffectChain` y por los nodos `fx.*`; paridad numerica verificada en `tests/tst_fxgrid.cpp`.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

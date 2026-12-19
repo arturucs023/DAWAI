@@ -16,16 +16,17 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QVector>
+#include <memory>
 #include <QtQml/qqmlregistration.h>
 
-#include "ui/app/RoutingController.hpp"
-
 namespace daw::ui {
+
+class GraphControllerProxy;
 
 class GraphCanvasItem : public QQuickItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(GraphCanvasItem)
-    Q_PROPERTY(daw::ui::RoutingController* controller READ controller WRITE setController NOTIFY controllerChanged)
+    Q_PROPERTY(QObject* controller READ controller WRITE setController NOTIFY controllerChanged)
     Q_PROPERTY(QString selectedNodeId READ selectedNodeId NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedConnectionId READ selectedConnectionId NOTIFY selectionChanged)
     Q_PROPERTY(QString hoveredNodeId READ hoveredNodeId NOTIFY hoverChanged)
@@ -56,8 +57,8 @@ public:
     explicit GraphCanvasItem(QQuickItem* parent = nullptr);
     ~GraphCanvasItem() override;
 
-    RoutingController* controller() const { return m_controller; }
-    void setController(RoutingController* c);
+    QObject* controller() const { return m_controller; }
+    void setController(QObject* c);
     QString selectedNodeId() const;
     QString selectedConnectionId() const;
     QString hoveredNodeId() const { return m_hoverNode; }
@@ -141,14 +142,24 @@ protected:
     void hoverLeaveEvent(QHoverEvent* event) override;
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
 
+private slots:
+    void onRoutingChanged();
+    void onSelectionChanged();
+    void onLevelsChanged();
+    void onHighlightsChanged();
+    void onActionFinished(bool ok, const QString& code, const QString& msg);
+
 private:
     struct Node {
         QString id, kind, type, name, trackKind, instrumentKind, instrumentPreset;
+        QString inputPortId = QStringLiteral("in");
+        QString outputPortId = QStringLiteral("out");
         qint64 trackId = 0;
         QColor color;
         double x = 0, y = 0, w = 190, h = 80;
         double gainDb = 0, pan = 0;
         bool mute = false, solo = false;
+        bool hasInput = true, hasOutput = true;
         QList<qint64> compressorEffectIds;
     };
     struct Edge {
@@ -166,10 +177,6 @@ private:
     struct DragNodeOverride { double x = 0, y = 0; };
 
     void syncFromController();
-    void onRoutingChanged();
-    void onSelectionChanged();
-    void onLevelsChanged();
-    void onHighlightsChanged();
     void clearOverrides();
     QPointF worldToScreen(const QPointF& w) const;
     QPointF screenToWorld(const QPointF& s) const { return QPointF((s.x() - m_pan.x()) / m_zoom, (s.y() - m_pan.y()) / m_zoom); }
@@ -193,7 +200,8 @@ private:
     bool isDimmedBySearch(const Node& n) const;
     QColor highlightColor(const QVariantMap& hl) const;
 
-    RoutingController* m_controller = nullptr;
+    QObject* m_controller = nullptr;
+    std::unique_ptr<GraphControllerProxy> m_proxy;
     QList<Node> m_nodes;
     QList<Edge> m_edges;
     QHash<QString, int> m_nodeIndex;

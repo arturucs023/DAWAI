@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.parallel_compressor",
+  "name": "Parallel Compressor",
+  "description": "Compresor en paralelo con rama seca y rama comprimida (macro Compression).",
+  "category": "Dynamics",
+  "tags": [
+    "fxgrid",
+    "2b6",
+    "parallel_compressor"
+  ],
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "fxgrid.parallel_compressor",
+    "name": "Preset Parallel Compressor",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "typeVersion": 1,
+        "name": "Audio Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "typeVersion": 1,
+        "name": "Audio Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "split",
+        "typeId": "fx.splitter",
+        "typeVersion": 1,
+        "name": "Splitter",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 260.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "dry",
+        "typeId": "fx.gain",
+        "typeVersion": 1,
+        "name": "Dry",
+        "bypass": false,
+        "parameters": {
+          "gainDb": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 500.0,
+            "y": 90.0
+          }
+        }
+      },
+      {
+        "nodeId": "comp",
+        "typeId": "fx.compressor",
+        "typeVersion": 1,
+        "name": "Compressor",
+        "bypass": false,
+        "parameters": {
+          "thresholdDb": -25.0,
+          "ratio": 6.0,
+          "attackMs": 5.0,
+          "releaseMs": 120.0,
+          "kneeDb": 6.0,
+          "makeupDb": 6.0,
+          "lookaheadMs": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 500.0,
+            "y": 270.0
+          }
+        }
+      },
+      {
+        "nodeId": "mix",
+        "typeId": "fx.mixer",
+        "typeVersion": 1,
+        "name": "Parallel Mix",
+        "bypass": false,
+        "parameters": {
+          "gain1Db": 0.0,
+          "gain2Db": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 760.0,
+            "y": 180.0
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e.1",
+        "from": {
+          "nodeId": "in",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "split",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.2",
+        "from": {
+          "nodeId": "split",
+          "portId": "a"
+        },
+        "to": {
+          "nodeId": "dry",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.3",
+        "from": {
+          "nodeId": "split",
+          "portId": "b"
+        },
+        "to": {
+          "nodeId": "comp",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.4",
+        "from": {
+          "nodeId": "dry",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "mix",
+          "portId": "in1"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.5",
+        "from": {
+          "nodeId": "comp",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "mix",
+          "portId": "in2"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.6",
+        "from": {
+          "nodeId": "mix",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {}
+  },
+  "macros": [
+    {
+      "id": "macro.compression",
+      "name": "Compression",
+      "value": 0.5,
+      "minValue": 0.0,
+      "maxValue": 1.0,
+      "defaultValue": 0.0,
+      "mappings": [
+        {
+          "nodeId": "comp",
+          "paramId": "thresholdDb",
+          "minValue": -40.0,
+          "maxValue": -10.0,
+          "invert": false,
+          "curve": 1.0
+        },
+        {
+          "nodeId": "comp",
+          "paramId": "makeupDb",
+          "minValue": 0.0,
+          "maxValue": 12.0,
+          "invert": false,
+          "curve": 1.0
+        }
+      ]
+    }
+  ],
+  "metadata": {},
+  "dependencies": [],
+  "compatibility": {
+    "minProjectFormat": 8,
+    "graphSchemaVersion": 1,
+    "fxGridSchemaVersion": 1
+  }
+}

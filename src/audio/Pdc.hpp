@@ -36,10 +36,13 @@ struct PdcInfo {
 
 PdcInfo computePdc(const daw::core::Project& project, int sampleRate, int64_t onlyTrackId = -1);
 
-// Latencia de una cadena definida en el modelo, a una frecuencia dada.
-int64_t chainLatencySamples(const std::vector<daw::core::EffectDef>& defs, int sampleRate);
+// Latencia de una cadena definida en el modelo. `project` permite resolver
+// dispositivos FX Grid (kind="fxgrid"); sin el, los fxgrid aportan 0.
+int64_t chainLatencySamples(const std::vector<daw::core::EffectDef>& defs, int sampleRate,
+                            const daw::core::Project* project = nullptr);
 // Latencia total de una pista (instrumento + cadena de efectos), usada por el
 // compilador de routing (RoutingPlan/dawgraph) y por pdc.get.
-int64_t trackLatencySamples(const daw::core::Track& track, int sampleRate);
+int64_t trackLatencySamples(const daw::core::Track& track, int sampleRate,
+                            const daw::core::Project* project = nullptr);
 
 } // namespace daw::audio

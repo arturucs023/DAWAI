@@ -20,10 +20,14 @@ target_include_directories(dawjson PUBLIC src)
 
 add_library(dawlib STATIC
     src/core/Project.cpp
+    src/core/FxGridModel.cpp
     src/core/RoutingGraphModel.cpp
     src/core/RoutingGraph.cpp
     src/core/Commands.cpp
+    src/core/FxCommands.cpp
     src/audio/RoutingPlan.cpp
+    src/audio/FxGridRuntime.cpp
+    src/audio/FxPluginBridge.cpp
     src/core/session/PathGrants.cpp
     src/core/session/ProjectFileGuard.cpp
     src/core/session/ChangeSet.cpp
@@ -63,6 +67,7 @@ target_link_libraries(dawlib PUBLIC dawjson dawgraph dawdsp ole32 avrt uuid mfpl
 # C++20 puro, sin Qt y sin enlazar dawlib (solo dawjson/dawdsp).
 add_library(dawdsp STATIC
     src/dsp/DspPrimitives.cpp
+    src/dsp/EffectsDsp.cpp
 )
 target_include_directories(dawdsp PUBLIC src)
 
@@ -71,6 +76,7 @@ add_library(dawgraph STATIC
     src/graph/NodeRegistry.cpp
     src/graph/BuiltinNodes.cpp
     src/graph/RoutingNodes.cpp
+    src/graph/FxNodes.cpp
     src/graph/GraphValidation.cpp
     src/graph/GraphCompiler.cpp
     src/graph/GraphRuntime.cpp
@@ -179,6 +185,11 @@ add_executable(tst_routing_live tests/tst_routing_live.cpp)
 target_link_libraries(tst_routing_live PRIVATE dawlib)
 add_test(NAME tst_routing_live COMMAND tst_routing_live)
 
+# Fase 2B.6: pruebas del FX Grid (modelo, comandos, audio, PDC, presets, RT).
+add_executable(tst_fxgrid tests/tst_fxgrid.cpp)
+target_link_libraries(tst_fxgrid PRIVATE dawlib)
+add_test(NAME tst_fxgrid COMMAND tst_fxgrid)
+
 add_executable(dawgraph-demo src/graph/GraphDemoMain.cpp)
 target_link_libraries(dawgraph-demo PRIVATE dawgraph dawlib)
 
@@ -196,6 +207,9 @@ if(Python3_FOUND)
                 --exe-dir $<TARGET_FILE_DIR:dawai-core>)
     add_test(NAME tst_python_routing
         COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_routing_sdk.py
+                --exe-dir $<TARGET_FILE_DIR:dawai-core>)
+    add_test(NAME tst_python_fxgrid
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_fxgrid_sdk.py
                 --exe-dir $<TARGET_FILE_DIR:dawai-core>)
 endif()
 
@@ -263,6 +277,7 @@ if(DAWAI_QT_UI_ENABLED)
         Main.qml
         FollowValidationSurface.qml
         RoutingGridSurface.qml
+        FxGridSurface.qml
         components/GraphCanvas.qml
         theme/Theme.qml
         components/DButton.qml
@@ -328,6 +343,7 @@ if(DAWAI_QT_UI_ENABLED)
         src/ui/app/SemanticNavigation.cpp
         src/ui/app/AgentActivityController.cpp
         src/ui/app/RoutingController.cpp
+        src/ui/app/FxGridController.cpp
         src/ui/app/AppController.cpp
         src/ui/models/TrackListModel.cpp
         src/ui/models/ClipListModel.cpp
@@ -459,6 +475,14 @@ if(DAWAI_QT_UI_ENABLED)
     set_target_properties(tst_routing_ui PROPERTIES WIN32_EXECUTABLE FALSE)
     add_test(NAME tst_routing_ui COMMAND tst_routing_ui)
 
+    qt_add_executable(tst_fxgrid_ui tests/qt/tst_fxgrid_ui.cpp)
+    target_link_libraries(tst_fxgrid_ui PRIVATE
+        dawai_studio_ui dawai_studio_uiplugin
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test
+    )
+    set_target_properties(tst_fxgrid_ui PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME tst_fxgrid_ui COMMAND tst_fxgrid_ui)
+
     if(Python3_FOUND)
         add_test(NAME tst_python_live_follow_studio
             COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_live_follow_studio.py
@@ -493,9 +517,9 @@ if(DAWAI_QT_UI_ENABLED)
     add_test(NAME dawai_studio_smoke COMMAND dawai-studio --smoke-test)
 
     # Los tests son aplicaciones de consola para que CTest capture la salida de Qt Test.
-    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui tst_routing_ui PROPERTIES WIN32_EXECUTABLE FALSE)
+    set_target_properties(tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui tst_routing_ui tst_fxgrid_ui PROPERTIES WIN32_EXECUTABLE FALSE)
 
-    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui tst_routing_ui dawai_studio_smoke)
+    foreach(_t tst_studio_smoke tst_qml_shell tst_bridge tst_models tst_shared_session tst_live_follow tst_live_follow_ui tst_routing_ui tst_fxgrid_ui dawai_studio_smoke)
         set_tests_properties(${_t} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"

@@ -1,0 +1,56 @@
+$ ctest --test-dir build/qt-debug -C Debug --output-on-failure
+Test project C:/Users/artur/Documents/projects/DAW/build/qt-debug
+      Start  1: daw_tests
+ 1/24 Test  #1: daw_tests ........................   Passed   61.94 sec
+      Start  2: tst_daemon
+ 2/24 Test  #2: tst_daemon .......................   Passed   20.13 sec
+      Start  3: tst_sync
+ 3/24 Test  #3: tst_sync .........................   Passed   31.61 sec
+      Start  4: tst_graph
+ 4/24 Test  #4: tst_graph ........................   Passed    0.66 sec
+      Start  5: tst_routing
+ 5/24 Test  #5: tst_routing ......................   Passed    4.62 sec
+      Start  6: tst_routing_live
+ 6/24 Test  #6: tst_routing_live .................   Passed    1.19 sec
+      Start  7: tst_fxgrid
+ 7/24 Test  #7: tst_fxgrid .......................   Passed   22.20 sec
+      Start  8: tst_python_sdk
+ 8/24 Test  #8: tst_python_sdk ...................   Passed    0.47 sec
+      Start  9: tst_python_live_follow
+ 9/24 Test  #9: tst_python_live_follow ...........   Passed    0.39 sec
+      Start 10: tst_python_routing
+10/24 Test #10: tst_python_routing ...............   Passed    1.08 sec
+      Start 11: tst_python_fxgrid
+11/24 Test #11: tst_python_fxgrid ................   Passed    7.48 sec
+      Start 12: tst_live_follow
+12/24 Test #12: tst_live_follow ..................   Passed    2.02 sec
+      Start 13: tst_live_follow_ui
+13/24 Test #13: tst_live_follow_ui ...............   Passed    2.07 sec
+      Start 14: tst_routing_ui
+14/24 Test #14: tst_routing_ui ...................   Passed    4.83 sec
+      Start 15: tst_fxgrid_ui
+15/24 Test #15: tst_fxgrid_ui ....................   Passed   13.80 sec
+      Start 16: tst_python_live_follow_studio
+16/24 Test #16: tst_python_live_follow_studio ....   Passed    5.34 sec
+      Start 17: tst_studio_smoke
+17/24 Test #17: tst_studio_smoke .................   Passed    2.31 sec
+      Start 18: tst_qml_shell
+18/24 Test #18: tst_qml_shell ....................   Passed    1.34 sec
+      Start 19: tst_bridge
+19/24 Test #19: tst_bridge .......................   Passed    1.79 sec
+      Start 20: tst_models
+20/24 Test #20: tst_models .......................   Passed    2.09 sec
+      Start 21: tst_shared_session
+21/24 Test #21: tst_shared_session ...............   Passed    6.20 sec
+      Start 22: dawai_studio_smoke
+22/24 Test #22: dawai_studio_smoke ...............   Passed    2.05 sec
+      Start 23: tst_design_preview_controller
+23/24 Test #23: tst_design_preview_controller ....   Passed    0.28 sec
+      Start 24: tst_design_preview_ui
+24/24 Test #24: tst_design_preview_ui ............   Passed   82.61 sec
+
+100% tests passed out of 24
+
+Total Test time (real) = 278.52 sec
+
+[exit=0 wall=278.8s]

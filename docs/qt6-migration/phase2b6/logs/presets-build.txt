@@ -1,0 +1,13 @@
+$ C:\Users\artur\AppData\Local\Programs\Python\Python312\python.exe scripts/phase2b6_presets.py --exe-dir C:\Users\artur\Documents\projects\DAW\build\core-release\Release --out-dir C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b6\presets
+preset parallel_compressor: valid=True nodes=6 conns=6 macros=1 latency=0 bytes=5142
+preset stereo_delay: valid=True nodes=3 conns=2 macros=1 latency=0 bytes=2966
+preset warm_saturation: valid=True nodes=5 conns=4 macros=1 latency=0 bytes=4172
+preset vocal_processing_chain: valid=True nodes=7 conns=6 macros=1 latency=0 bytes=5844
+preset modulated_filter: valid=True nodes=4 conns=3 macros=1 latency=0 bytes=3530
+preset mid_side_processing: valid=True nodes=4 conns=3 macros=1 latency=0 bytes=3324
+preset dry_wet_reverb: valid=True nodes=5 conns=5 macros=1 latency=960 bytes=4460
+preset sidechain_dynamics: valid=True nodes=5 conns=4 macros=1 latency=0 bytes=4315
+OK presets=8 dir=C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b6\presets
+[daw-serve] API local JSONL lista en stdin/stdout.
+
+[exit=0 wall=1.2s]

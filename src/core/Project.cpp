@@ -149,7 +149,7 @@ const std::vector<EffectParamSpec>& effectParamSpecs(const std::string& kind) {
 }
 
 bool isKnownEffectKind(const std::string& kind) {
-    return kind == "eq" || kind == "compressor" || kind == "delay" || kind == "vst3" || kind == "clap" ||
+    return kind == "fxgrid" || kind == "eq" || kind == "compressor" || kind == "delay" || kind == "vst3" || kind == "clap" ||
            kind == "limiter" || kind == "gate" || kind == "chorus" || kind == "flanger" || kind == "phaser" ||
            kind == "reverb" || kind == "saturation" || kind == "distortion" || kind == "clipper" ||
            kind == "stereo-imager" || kind == "transient-shaper" || kind == "multiband-compressor" ||
@@ -160,6 +160,15 @@ namespace {
 std::optional<Error> validateEffect(const EffectDef& e) {
     if (!isKnownEffectKind(e.kind))
         return validationError("VALIDATION_OUT_OF_RANGE", "kind de efecto no soportado: " + e.kind, "kind");
+    if (e.kind == "fxgrid") {
+        if (!daw::graph::isValidIdentifier(e.fxGridId))
+            return validationError("VALIDATION_MISSING_FIELD", "efecto fxgrid requiere fxGridId valido", "fxGridId");
+        if (!e.params.empty())
+            return validationError("VALIDATION_UNKNOWN_FIELD", "efecto fxgrid no usa params (use fxgrid.set_parameter)", "params");
+        return std::nullopt;
+    }
+    if (!e.fxGridId.empty())
+        return validationError("VALIDATION_UNKNOWN_FIELD", "fxGridId solo aplica a kind=fxgrid", "fxGridId");
     if (e.kind == "vst3" || e.kind == "clap") {
         if (e.pluginPath.empty())
             return validationError("VALIDATION_MISSING_FIELD", "efecto plugin sin pluginPath", "pluginPath");
@@ -273,13 +282,14 @@ std::optional<Error> validate(const Project& p) {
         }
     }
     for (const auto& lane : p.automationLanes) {
-        if (lane.target == "masterGainDb") {
+        if (lane.target == "masterGainDb" || ((lane.target == "fxgridParam" || lane.target == "fxgridMacro") && lane.trackId == kInvalidId)) {
             if (lane.trackId != kInvalidId)
-                return validationError("CONFLICT", "la lane masterGainDb debe tener trackId 0", "trackId");
+                return validationError("CONFLICT", "la lane master debe tener trackId 0", "trackId");
         } else if (!p.findTrack(lane.trackId))
             return validationError("CONFLICT", "automatización hacia pista inexistente", "trackId");
         if (lane.target != "gainDb" && lane.target != "pan" && lane.target != "fxParam" &&
-            lane.target != "masterGainDb" && lane.target != "sendDb")
+            lane.target != "masterGainDb" && lane.target != "sendDb" &&
+            lane.target != "fxgridParam" && lane.target != "fxgridMacro")
             return validationError("VALIDATION_OUT_OF_RANGE", "target de automatización no soportado: " + lane.target, "target");
         if (lane.target == "sendDb") {
             const Track* bus = p.findTrack(lane.effectId);
@@ -292,6 +302,22 @@ std::optional<Error> validate(const Project& p) {
             if (lt) for (const auto& e : lt->effects) if (e.id == lane.effectId) exists = true;
             if (!exists)
                 return validationError("CONFLICT", "fxParam referencia un efecto inexistente en la pista", "effectId");
+        }
+        if (lane.target == "fxgridParam" || lane.target == "fxgridMacro") {
+            bool exists = false;
+            if (lane.effectId != kInvalidId) {
+                if (lane.trackId == kInvalidId) {
+                    for (const auto& e : p.masterEffects)
+                        if (e.id == lane.effectId && e.kind == "fxgrid") exists = true;
+                } else if (const Track* lt = p.findTrack(lane.trackId)) {
+                    for (const auto& e : lt->effects)
+                        if (e.id == lane.effectId && e.kind == "fxgrid") exists = true;
+                }
+            }
+            if (!exists)
+                return validationError("CONFLICT", lane.target + " referencia un dispositivo FX Grid inexistente", "effectId");
+            if (lane.key.empty() || lane.key.size() > 160)
+                return validationError("VALIDATION_OUT_OF_RANGE", lane.target + " requiere key (nodeId/paramId o macroId)", "key");
         }
         int64_t prevTick = -1;
         for (const auto& pt : lane.points) {
@@ -307,8 +333,9 @@ std::optional<Error> validate(const Project& p) {
                 return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -60..12", "value");
             if (lane.target == "pan" && !(pt.value >= -1.0 && pt.value <= 1.0))
                 return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatización fuera de -1..1", "value");
-            if (lane.target == "fxParam" && !(pt.value >= 0.0 && pt.value <= 1.0))
-                return validationError("VALIDATION_OUT_OF_RANGE", "valor fxParam normalizado fuera de 0..1", "value");
+            if ((lane.target == "fxParam" || lane.target == "fxgridParam" || lane.target == "fxgridMacro") &&
+                !(pt.value >= 0.0 && pt.value <= 1.0))
+                return validationError("VALIDATION_OUT_OF_RANGE", "valor de automatizacion normalizado fuera de 0..1", "value");
         }
     }
     for (const auto& r : p.regions) {
@@ -339,6 +366,20 @@ std::optional<Error> validate(const Project& p) {
             return out;
         }
     }
+    {
+        FxGridValidationResult fv = validateFxGrids(p);
+        if (!fv.valid) {
+            const auto& e = fv.errors.front();
+            Error out;
+            out.code = e.code;
+            out.message = e.message;
+            out.field = e.field;
+            if (e.details.isObject() && !e.details.asObject().empty()) out.details = e.details;
+            return out;
+        }
+    }
+    for (const auto& e : p.masterEffects)
+        if (auto ve = validateEffect(e)) return ve;
     return std::nullopt;
 }
 
@@ -385,6 +426,7 @@ Value trackToJson(const Track& t, bool includeLegacyRouting) {
             ej.set("id", Value::integer(e.id));
             ej.set("kind", Value::str(e.kind));
             ej.set("enabled", Value::boolean(e.enabled));
+            if (!e.fxGridId.empty()) ej.set("fxGridId", Value::str(e.fxGridId));
             if (!e.pluginPath.empty()) ej.set("pluginPath", Value::str(e.pluginPath));
             if (!e.pluginStateBase64.empty()) ej.set("pluginStateBase64", Value::str(e.pluginStateBase64));
             if (!e.pluginClassId.empty()) ej.set("pluginClassId", Value::str(e.pluginClassId));
@@ -555,11 +597,12 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
         if (const Value* effs = tj.find("effects")) {
             if (!effs->isArray()) { err = validationError("PARSE_ERROR", "effects no es array", "effects"); return false; }
             for (const auto& ej : effs->asArray()) {
-                if (!checkKeys(ej, {"id","kind","enabled","pluginPath","pluginClassId","pluginStateBase64","pluginParams","params"}, err, "effect")) return false;
+                if (!checkKeys(ej, {"id","kind","enabled","fxGridId","pluginPath","pluginClassId","pluginStateBase64","pluginParams","params"}, err, "effect")) return false;
                 EffectDef e; int64_t eid = 0;
                 if (!reqInt(ej, "id", eid, err) || !reqStr(ej, "kind", e.kind, err)) return false;
                 e.id = eid;
                 if (!optBool(ej, "enabled", e.enabled, err)) return false;
+                if (!optStr(ej, "fxGridId", e.fxGridId, err)) return false;
                 if (!optStr(ej, "pluginPath", e.pluginPath, err) || !optStr(ej, "pluginClassId", e.pluginClassId, err) ||
                     !optStr(ej, "pluginStateBase64", e.pluginStateBase64, err)) return false;
                 if (const Value* pps = ej.find("pluginParams")) {
@@ -637,7 +680,8 @@ bool parseTrack(const Value& tj, Project& p, Track& out, Error& err) {
 } // namespace
 
 namespace {
-json::Value projectBodyToJson(const Project& p, bool includeLegacyRouting, bool includeRouting) {
+json::Value projectBodyToJson(const Project& p, bool includeLegacyRouting, bool includeRouting,
+                              bool includeFxGrid = false) {
     using namespace json;
     Value j = Value::object();
     j.set("id", Value::integer(p.id));
@@ -674,6 +718,7 @@ json::Value projectBodyToJson(const Project& p, bool includeLegacyRouting, bool 
             lj.set("target", Value::str(l.target));
             lj.set("effectId", Value::integer(l.effectId));
             lj.set("paramId", Value::integer(l.paramId));
+            if (!l.key.empty()) lj.set("key", Value::str(l.key));
             Value pts = Value::array();
             for (const auto& pt : l.points) {
                 Value pj2 = Value::object();
@@ -708,6 +753,41 @@ json::Value projectBodyToJson(const Project& p, bool includeLegacyRouting, bool 
         j.set("groups", std::move(groups));
     }
     if (includeRouting) j.set("routing", routingGraphToJson(p.routing));
+    if (includeFxGrid) {
+        if (!p.fxGrids.empty()) {
+            Value fxs = Value::array();
+            for (const auto& fx : p.fxGrids) fxs.push(fxGridToJson(fx));
+            j.set("fxGrids", std::move(fxs));
+        }
+        if (!p.masterEffects.empty()) {
+            Value me = Value::array();
+            for (const auto& e : p.masterEffects) {
+                Value ej = Value::object();
+                ej.set("id", Value::integer(e.id));
+                ej.set("kind", Value::str(e.kind));
+                ej.set("enabled", Value::boolean(e.enabled));
+                if (!e.fxGridId.empty()) ej.set("fxGridId", Value::str(e.fxGridId));
+                if (!e.pluginPath.empty()) ej.set("pluginPath", Value::str(e.pluginPath));
+                if (!e.pluginClassId.empty()) ej.set("pluginClassId", Value::str(e.pluginClassId));
+                if (!e.pluginStateBase64.empty()) ej.set("pluginStateBase64", Value::str(e.pluginStateBase64));
+                if (!e.pluginParams.empty()) {
+                    Value pps = Value::array();
+                    for (const auto& kv : e.pluginParams) {
+                        Value pj3 = Value::object();
+                        pj3.set("id", Value::integer(kv.first));
+                        pj3.set("value", Value::number(kv.second));
+                        pps.push(std::move(pj3));
+                    }
+                    ej.set("pluginParams", std::move(pps));
+                }
+                Value ps = Value::object();
+                for (const auto& kv : e.params) ps.set(kv.first, Value::number(kv.second));
+                ej.set("params", std::move(ps));
+                me.push(std::move(ej));
+            }
+            j.set("masterEffects", std::move(me));
+        }
+    }
     return j;
 }
 } // namespace
@@ -715,7 +795,7 @@ json::Value projectBodyToJson(const Project& p, bool includeLegacyRouting, bool 
 json::Value projectToJson(const Project& p) {
     // Proyeccion de API: routing canonico + campos legacy derivados (sends,
     // sidechainTrackId) para clientes historicos. El documento v8 no duplica.
-    return projectBodyToJson(p, true, true);
+    return projectBodyToJson(p, true, true, true);
 }
 
 std::optional<json::Value> projectDocumentToJsonVersion(const Project& p, int version, Error* error) {
@@ -736,7 +816,7 @@ std::optional<json::Value> projectDocumentToJsonVersion(const Project& p, int ve
     if (version == kFormatVersion) {
         Value doc = Value::object();
         doc.set("formatVersion", Value::integer(kFormatVersion));
-        doc.set("project", projectBodyToJson(p, false, true));
+        doc.set("project", projectBodyToJson(p, false, true, true));
         return doc;
     }
     if (error) *error = validationError("UNSUPPORTED", "formatVersion de escritura no soportada: " + std::to_string(version), "formatVersion");
@@ -762,7 +842,11 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     const Value* pj = doc.find("project");
     if (!pj || !pj->isObject()) return validationError("PARSE_ERROR", "falta project", "project");
     std::vector<std::string> projectKeys = {"id","name","nextId","tempoBpm","timeSignature","sampleRate","ppq","loopEndTick","pdcEnabled","masterGainDb","tracks","markers","automationLanes","regions","groups"};
-    if (docVer >= 8) projectKeys.push_back("routing");
+    if (docVer >= 8) {
+        projectKeys.push_back("routing");
+        projectKeys.push_back("fxGrids");
+        projectKeys.push_back("masterEffects");
+    }
     if (!checkKeys(*pj, projectKeys, err, "project")) return err;
 
     Project tmp;
@@ -806,10 +890,11 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     if (const Value* lanes = pj->find("automationLanes")) {
         if (!lanes->isArray()) return validationError("PARSE_ERROR", "automationLanes no es array", "automationLanes");
         for (const auto& lj : lanes->asArray()) {
-            if (!checkKeys(lj, {"id","trackId","target","effectId","paramId","points"}, err, "automationLane")) return err;
+            if (!checkKeys(lj, {"id","trackId","target","effectId","paramId","key","points"}, err, "automationLane")) return err;
             AutomationLane lane; int64_t lid = 0, ltid = 0, leid = 0, lpid = 0;
             if (!reqInt(lj, "id", lid, err) || !reqInt(lj, "trackId", ltid, err) || !reqStr(lj, "target", lane.target, err)) return err;
             if (!optInt(lj, "effectId", leid, err) || !optInt(lj, "paramId", lpid, err)) return err;
+            if (!optStr(lj, "key", lane.key, err)) return err;
             lane.id = lid; lane.trackId = ltid; lane.effectId = leid; lane.paramId = static_cast<uint32_t>(lpid);
             const Value* pts = lj.find("points");
             if (!pts || !pts->isArray()) return validationError("VALIDATION_MISSING_FIELD", "falta points", "points");
@@ -851,6 +936,46 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
         }
     }
     if (docVer >= 8) {
+        if (const Value* fxs = pj->find("fxGrids")) {
+            if (!fxs->isArray()) return validationError("PARSE_ERROR", "fxGrids debe ser array", "fxGrids");
+            if (fxs->asArray().size() > kMaxFxGrids)
+                return validationError("VALIDATION_OUT_OF_RANGE", "demasiadas instancias FX Grid", "fxGrids");
+            for (const auto& fj : fxs->asArray()) {
+                FxGridInstance fx;
+                if (auto e = fxGridFromJson(fj, fx)) return e;
+                tmp.fxGrids.push_back(std::move(fx));
+            }
+        }
+        if (const Value* mes = pj->find("masterEffects")) {
+            if (!mes->isArray()) return validationError("PARSE_ERROR", "masterEffects debe ser array", "masterEffects");
+            for (const auto& ej : mes->asArray()) {
+                if (!checkKeys(ej, {"id","kind","enabled","fxGridId","pluginPath","pluginClassId","pluginStateBase64","pluginParams","params"}, err, "masterEffect")) return err;
+                EffectDef e; int64_t eid = 0;
+                if (!reqInt(ej, "id", eid, err) || !reqStr(ej, "kind", e.kind, err)) return err;
+                e.id = eid;
+                if (!optBool(ej, "enabled", e.enabled, err)) return err;
+                if (!optStr(ej, "fxGridId", e.fxGridId, err)) return err;
+                if (!optStr(ej, "pluginPath", e.pluginPath, err) || !optStr(ej, "pluginClassId", e.pluginClassId, err) ||
+                    !optStr(ej, "pluginStateBase64", e.pluginStateBase64, err)) return err;
+                if (const Value* pps = ej.find("pluginParams")) {
+                    if (!pps->isArray()) return validationError("PARSE_ERROR", "pluginParams no es array", "pluginParams");
+                    for (const auto& pj3 : pps->asArray()) {
+                        const Value* pid = pj3.find("id");
+                        const Value* pval = pj3.find("value");
+                        if (pid && pval && pid->type() == Value::Type::Int && pval->isNumber())
+                            e.pluginParams.push_back({static_cast<uint32_t>(pid->asInt()), pval->asDouble()});
+                    }
+                }
+                if (const Value* ps = ej.find("params")) {
+                    if (!ps->isObject()) return validationError("PARSE_ERROR", "params de masterEffect no es objeto", "params");
+                    for (const auto& kv : ps->asObject()) {
+                        if (!kv.second.isNumber()) return validationError("PARSE_ERROR", "valor de parametro no numerico", kv.first);
+                        e.params.push_back({kv.first, kv.second.asDouble()});
+                    }
+                }
+                tmp.masterEffects.push_back(std::move(e));
+            }
+        }
         // v8: routing es la unica fuente de verdad; no se aceptan duplicados
         // legacy editables en sends/sidechainTrackId.
         for (const auto& t : tmp.tracks) {
@@ -889,6 +1014,7 @@ std::optional<Error> projectFromDocumentJson(const json::Value& doc, Project& ou
     for (const auto& r : tmp.regions) see(r.id);
     for (const auto& l : tmp.automationLanes) { see(l.id); for (const auto& pt : l.points) see(pt.id); }
     for (const auto& t : tmp.tracks) for (const auto& e : t.effects) see(e.id);
+    for (const auto& e : tmp.masterEffects) see(e.id);
     if (tmp.nextId <= maxId) return validationError("CONFLICT", "nextId no es mayor que los ids existentes", "nextId");
     out = std::move(tmp);
     return std::nullopt;

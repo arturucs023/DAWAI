@@ -35,8 +35,19 @@ using json::Value;
 
 namespace {
 
+void ensureErrorDetails(Error& e) {
+    if (e.details.isObject()) {
+        if (!e.details.find("projectChanged")) e.details.set("projectChanged", Value::boolean(false));
+        if (!e.field.empty() && !e.details.find("field")) e.details.set("field", Value::str(e.field));
+        return;
+    }
+    Value d = Value::object();
+    if (!e.field.empty()) d.set("field", Value::str(e.field));
+    d.set("projectChanged", Value::boolean(false));
+    e.details = std::move(d);
+}
 CommandOutcome okOut(Value v) { CommandOutcome o; o.ok = true; o.result = std::move(v); return o; }
-CommandOutcome errOut(Error e) { CommandOutcome o; o.ok = false; o.error = std::move(e); return o; }
+CommandOutcome errOut(Error e) { ensureErrorDetails(e); CommandOutcome o; o.ok = false; o.error = std::move(e); return o; }
 CommandOutcome errOut(const std::string& code, const std::string& msg, const std::string& field = "") {
     return errOut(validationError(code, msg, field));
 }
@@ -629,9 +640,11 @@ std::vector<CommandSpec> buildSpecs() {
           {P{"command", "string", true, ""}, P{"params", "object", false, ""}}),
         S("automation.list", "Lista lanes de automatización (filtrable por pista).", "read", false, false,
           {P{"trackId", "integer", false, ""}}),
-        S("automation.create", "Crea una lane (gainDb|pan|fxParam|masterGainDb|sendDb).", "edit", false, true,
-          {P{"trackId", "integer", true, "0 si target=masterGainDb"}, P{"target", "string", true, "gainDb|pan|fxParam|masterGainDb|sendDb"},
-           P{"effectId", "integer", false, "fxParam: efecto (0=instrumento); sendDb: busTrackId"}, P{"paramId", "integer", false, "fxParam: id de parametro"}}),
+        S("automation.create", "Crea una lane (gainDb|pan|fxParam|masterGainDb|sendDb|fxgridParam|fxgridMacro).", "edit", false, true,
+          {P{"trackId", "integer", true, "0 si target=masterGainDb o FX Grid en Master"}, P{"target", "string", true, "gainDb|pan|fxParam|masterGainDb|sendDb|fxgridParam|fxgridMacro"},
+           P{"effectId", "integer", false, "fxParam/fxgrid*: efecto (0=instrumento); sendDb: busTrackId"},
+           P{"paramId", "integer", false, "fxParam: id de parametro"},
+           P{"key", "string", false, "fxgridParam: nodeId/paramId; fxgridMacro: macroId"}}),
         S("automation.add_point", "Añade un punto (tick, valor, curva linear|smooth|step).", "edit", false, true,
           {P{"laneId", "integer", true, ""}, P{"tick", "integer", true, ">=0"}, P{"value", "number", true, ""}, P{"curve", "string", false, "linear|smooth|step"}}),
         S("automation.update_point", "Modifica un punto.", "edit", false, true,
@@ -686,6 +699,75 @@ std::vector<CommandSpec> buildSpecs() {
         S("routing.get_latency", "Latencia por nodo/arista, PDC y latencia de salida del RoutingGraph.", "read", false, false,
           {P{"sampleRate", "integer", false, "8000..384000 def project.sampleRate"}}),
         S("routing.get_levels", "Niveles reales de senal por nodo desde telemetria del motor en vivo (o available=false honesto).", "read", false, false, {}),
+        // ---- Fase 2B.6: FX Grid (dispositivo modular de efectos) ----
+        S("fxgrid.create", "Crea un dispositivo FX Grid insertado en una pista/bus/return (trackId>0) o Master (trackId=0).", "edit", false, true,
+          {P{"trackId", "integer", true, ">0 pista; 0 = Master"}, P{"name", "string", false, ""}, P{"instanceId", "string", false, "id estable opcional fxgrid.<n>"}}),
+        S("fxgrid.update", "Actualiza nombre y/o bypass de un dispositivo FX Grid.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"name", "string", false, ""}, P{"bypass", "boolean", false, ""}}),
+        S("fxgrid.remove", "Elimina un dispositivo FX Grid y su instancia (destructivo; confirm requerido).", "delete", true, true,
+          {P{"instanceId", "string", true, ""}}),
+        S("fxgrid.list", "Lista paginada de dispositivos FX Grid del proyecto con adjunto, validacion y latencia.", "read", false, false,
+          {P{"offset", "integer", false, ">=0 def 0"}, P{"limit", "integer", false, "1..256 def 64"}}),
+        S("fxgrid.describe", "Describe un FX Grid (nodos, puertos, parametros con unidades/rangos, conexiones, macros, PDC) paginado.", "read", false, false,
+          {P{"instanceId", "string", true, ""}, P{"nodeId", "string", false, "filtrar nodo"}, P{"includeMetadata", "boolean", false, "def true"},
+           P{"nodeOffset", "integer", false, ">=0 def 0"}, P{"nodeLimit", "integer", false, "1..500 def 256"},
+           P{"connectionOffset", "integer", false, ">=0 def 0"}, P{"connectionLimit", "integer", false, "1..1000 def 512"}}),
+        S("fxgrid.list_node_types", "Catalogo paginado de tipos de nodo FX disponibles (categoria, busqueda y disponibilidad real).", "read", false, false,
+          {P{"category", "string", false, ""}, P{"search", "string", false, ""},
+           P{"offset", "integer", false, ">=0 def 0"}, P{"limit", "integer", false, "1..256 def 64"}}),
+        S("fxgrid.describe_node_type", "Descriptor completo de un tipo de nodo FX (puertos, parametros, unidades, latencia, restricciones).", "read", false, false,
+          {P{"typeId", "string", true, ""}, P{"typeVersion", "integer", false, "def 1"}}),
+        S("fxgrid.add_node", "Anade un nodo al grafo FX Grid (params validados; fx.plugin carga hosts VST3/CLAP existentes).", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"typeId", "string", true, ""}, P{"nodeId", "string", false, ""},
+           P{"name", "string", false, ""}, P{"params", "object", false, "nombre->valor"}, P{"x", "number", false, ""}, P{"y", "number", false, ""},
+           P{"color", "string", false, ""}, P{"pluginFormat", "string", false, "vst3|clap (solo fx.plugin)"},
+           P{"pluginPath", "string", false, "ruta .vst3/.clap (solo fx.plugin)"}, P{"pluginClassId", "string", false, "hex32 VST3 opcional"}}),
+        S("fxgrid.remove_node", "Elimina un nodo y sus conexiones/mapeos; valida el grafo resultante antes de confirmar.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"nodeId", "string", true, ""}}),
+        S("fxgrid.connect", "Conecta dos puertos del FX Grid (feedback causal opcional por bloque con feedbackGain [-1,1]).", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"fromNode", "string", true, ""}, P{"fromPort", "string", true, ""},
+           P{"toNode", "string", true, ""}, P{"toPort", "string", true, ""}, P{"edgeId", "string", false, ""},
+           P{"feedback", "boolean", false, "def false"}, P{"feedbackGain", "number", false, "-1..1 def 1"}}),
+        S("fxgrid.disconnect", "Elimina una conexion del grafo FX Grid validando el resultado.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"edgeId", "string", true, ""}}),
+        S("fxgrid.set_parameter", "Fija un parametro real de un nodo (valida tipo/rango; hot sin recompilar cuando es posible).", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"nodeId", "string", true, ""}, P{"paramId", "string", true, ""}, P{"value", "any", true, "numero|booleano|texto enum"}}),
+        S("fxgrid.get_parameter", "Consulta un parametro: valor real/normalizado, unidad, rango, defecto y capacidades.", "read", false, false,
+          {P{"instanceId", "string", true, ""}, P{"nodeId", "string", true, ""}, P{"paramId", "string", true, ""}}),
+        S("fxgrid.set_bypass", "Activa/desactiva el bypass del dispositivo FX Grid (pass-through; latencia efectiva 0).", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"bypass", "boolean", true, ""}}),
+        S("fxgrid.set_node_bypass", "Activa/desactiva el bypass de un nodo del grafo (si el tipo lo soporta).", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"nodeId", "string", true, ""}, P{"bypass", "boolean", true, ""}}),
+        S("fxgrid.validate", "Valida un FX Grid o todos los FX Grid del proyecto y devuelve errores estructurados.", "read", false, false,
+          {P{"instanceId", "string", false, "vacio = todos"}}),
+        S("fxgrid.inspect", "Inspecciona plan compilado (orden, PDC, memoria, fingerprint) y estado del motor en vivo.", "read", false, false,
+          {P{"instanceId", "string", true, ""}}),
+        S("fxgrid.create_macro", "Crea un macro real (nombre, rango, defecto) en un dispositivo FX Grid.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"macroId", "string", false, ""}, P{"name", "string", false, ""},
+           P{"minValue", "number", false, "def 0"}, P{"maxValue", "number", false, "def 1"}, P{"defaultValue", "number", false, ""}}),
+        S("fxgrid.update_macro", "Renombra un macro y/o actualiza su valor por defecto.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"macroId", "string", true, ""}, P{"name", "string", false, ""},
+           P{"defaultValue", "number", false, ""}}),
+        S("fxgrid.map_macro", "Mapea un macro a un parametro Float/Integer real con rango, inversion y curva.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"macroId", "string", true, ""}, P{"nodeId", "string", true, ""}, P{"paramId", "string", true, ""},
+           P{"minValue", "number", false, "def min del parametro"}, P{"maxValue", "number", false, "def max del parametro"},
+           P{"invert", "boolean", false, "def false"}, P{"curve", "number", false, "0.05..8 def 1"}}),
+        S("fxgrid.set_macro", "Fija el valor real de un macro y aplica sus mapeos a los parametros del grafo.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"macroId", "string", true, ""}, P{"value", "number", true, ""}}),
+        S("fxgrid.save_preset", "Guarda un FX Grid como preset JSON versionado en ruta permitida (no sobrescribe sin overwrite).", "file", false, false,
+          {P{"instanceId", "string", true, ""}, P{"path", "string", true, ""}, P{"presetId", "string", false, ""},
+           P{"name", "string", false, ""}, P{"description", "string", false, ""}, P{"category", "string", false, ""},
+           P{"tags", "array", false, ""}, P{"overwrite", "boolean", false, "def false"}}),
+        S("fxgrid.load_preset", "Carga un preset FX Grid validado: reemplaza instanceId o crea un dispositivo nuevo en trackId.", "file", false, true,
+          {P{"path", "string", true, ""}, P{"instanceId", "string", false, "reemplazar grafo de instancia"}, P{"trackId", "integer", false, "crear dispositivo; 0=Master"},
+           P{"name", "string", false, ""}}),
+        S("fxgrid.get_levels", "Niveles reales por nodo FX Grid (peak/RMS/GR/waveform) desde telemetria del motor; available=false honesto.", "read", false, false,
+          {P{"instanceId", "string", false, "filtrar instancia"}}),
+        S("fxgrid.get_latency", "Latencia declarada/PDC por nodo y arista del FX Grid mas latencia efectiva de salida.", "read", false, false,
+          {P{"instanceId", "string", true, ""}, P{"sampleRate", "integer", false, "8000..384000 def project.sampleRate"}}),
+        S("fxgrid.update_node_metadata", "Actualiza metadatos visuales de un nodo FX Grid (posicion/color/grupo) sin recompilar DSP.", "edit", false, true,
+          {P{"instanceId", "string", true, ""}, P{"nodeId", "string", true, ""}, P{"x", "number", false, ""}, P{"y", "number", false, ""},
+           P{"color", "string", false, ""}, P{"group", "string", false, ""}, P{"collapsed", "boolean", false, ""}}),
         S("marker.create", "Crea un marcador musical.", "edit", false, true,
           {P{"name", "string", true, ""}, P{"tick", "integer", true, ">=0"}}),
         S("marker.list", "Lista marcadores.", "read", false, false, {}),
@@ -966,7 +1048,7 @@ json::Value specToInputSchema(const CommandSpec& spec) {
     Value required = Value::array();
     for (const auto& p : spec.params) {
         Value ps = Value::object();
-        ps.set("type", Value::str(p.type));
+        if (p.type != "any") ps.set("type", Value::str(p.type));
         if (!p.description.empty()) ps.set("description", Value::str(p.description));
         props.set(p.name, std::move(ps));
         if (p.required) required.push(Value::str(p.name));
@@ -1159,18 +1241,52 @@ std::optional<Error> routingInvariantError(const Project& p) {
 }
 
 bool isVisualOnlyMutation(const std::string& command, const json::Value& params) {
-    if (command == "routing.update_node_metadata") return true;
+    auto visualCommand = [](const std::string& c) {
+        return c == "routing.update_node_metadata" || c == "fxgrid.update_node_metadata";
+    };
+    if (visualCommand(command)) return true;
     if (command == "system.batch") {
         const Value* cmds = params.find("commands");
         if (!cmds || !cmds->isArray() || cmds->asArray().empty()) return false;
         for (const auto& it : cmds->asArray()) {
             if (!it.isObject()) return false;
             const Value* c = it.find("command");
-            if (!c || !c->isString() || c->asString() != "routing.update_node_metadata") return false;
+            if (!c || !c->isString() || !visualCommand(c->asString())) return false;
         }
         return true;
     }
     return false;
+}
+
+std::optional<Error> fxGridInvariantError(const Project& p) {
+    // Fast path: proyectos sin FX Grid ni adjuntos fxgrid no pagan la
+    // validacion (evita coste/allocations en Debug tras cada comando).
+    bool hasFx = !p.fxGrids.empty();
+    if (!hasFx) {
+        for (const auto& e : p.masterEffects)
+            if (e.kind == "fxgrid" || !e.fxGridId.empty()) { hasFx = true; break; }
+    }
+    if (!hasFx) {
+        for (const auto& t : p.tracks) {
+            for (const auto& e : t.effects)
+                if (e.kind == "fxgrid" || !e.fxGridId.empty()) { hasFx = true; break; }
+            if (hasFx) break;
+        }
+    }
+    if (!hasFx) return std::nullopt;
+    FxGridValidationResult vr = validateFxGrids(p);
+    if (vr.valid) return std::nullopt;
+    const FxGridValidationIssue& issue = vr.errors.front();
+    Error e = validationError(issue.code, issue.message, issue.field);
+    Value det = issue.details.isObject() ? issue.details : Value::object();
+    if (!det.isObject()) det = Value::object();
+    if (!issue.instanceId.empty()) det.set("instanceId", Value::str(issue.instanceId));
+    if (!issue.nodeId.empty()) det.set("nodeId", Value::str(issue.nodeId));
+    if (!issue.edgeId.empty()) det.set("edgeId", Value::str(issue.edgeId));
+    if (!issue.paramId.empty()) det.set("paramId", Value::str(issue.paramId));
+    det.set("projectChanged", Value::boolean(false));
+    e.details = std::move(det);
+    return e;
 }
 } // namespace
 
@@ -1223,6 +1339,7 @@ json::Value Dispatcher::logEntryToJson(const LogEntry& e) const {
 ExecResult Dispatcher::execute(const std::string& command, const json::Value& params, const CallContext& ctx) {
     auto t0 = std::chrono::steady_clock::now();
     ExecResult r = executeInternal(command, params, ctx);
+    if (!r.ok) ensureErrorDetails(r.error);
     double durMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     LogEntry e;
     size_t dot = command.find('.');
@@ -1279,6 +1396,10 @@ ExecResult Dispatcher::executeNested(const std::string& command, const json::Val
     // tambien dentro de un system.batch antes del siguiente subcomando.
     syncLegacyProjectionsFromRouting(project_);
     if (auto inv = routingInvariantError(project_)) {
+        res.error = std::move(*inv);
+        return res;
+    }
+    if (auto inv = fxGridInvariantError(project_)) {
         res.error = std::move(*inv);
         return res;
     }
@@ -1396,6 +1517,11 @@ ExecResult Dispatcher::executeInternal(const std::string& command, const json::V
     }
     syncLegacyProjectionsFromRouting(project_);
     if (auto inv = routingInvariantError(project_)) {
+        rollback();
+        res.error = std::move(*inv);
+        return res;
+    }
+    if (auto inv = fxGridInvariantError(project_)) {
         rollback();
         res.error = std::move(*inv);
         return res;
@@ -2924,6 +3050,7 @@ Dispatcher::Outcome Dispatcher::dispatchCommand(const std::string& name, const j
     if (!spec) return errOut("UNSUPPORTED", "comando no disponible: " + name);
     if (auto e = checkUnknown(params, *spec)) return errOut(*e);
     if (name.rfind("routing.", 0) == 0) return handleRouting(name, params, ctx);
+    if (name.rfind("fxgrid.", 0) == 0) return handleFxGrid(name, params, ctx);
     if (name.rfind("library.", 0) == 0) return handleLibrary(name, params, ctx);
     if (name.rfind("extensions.", 0) == 0) return handleExtensions(name, params, ctx);
     if (name.rfind("learn.", 0) == 0 || name.rfind("tutor.", 0) == 0) return handleLearning(name, params, ctx);
@@ -3864,9 +3991,28 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         for (size_t i = 0; i < p.tracks.size(); ++i) {
             if (p.tracks[i].id == tid) {
+                std::vector<std::string> removedFxIds;
+                std::vector<Id> removedFxEffects;
+                for (const auto& e : p.tracks[i].effects) {
+                    if (e.kind == "fxgrid" && !e.fxGridId.empty()) {
+                        removedFxIds.push_back(e.fxGridId);
+                        removedFxEffects.push_back(e.id);
+                    }
+                }
                 const RoutingNode* rn = findRoutingNodeByTrackId(p.routing, tid);
                 const std::string nodeId = rn ? rn->id : std::string();
                 p.tracks.erase(p.tracks.begin() + static_cast<long>(i));
+                for (const auto& fxid : removedFxIds)
+                    p.fxGrids.erase(std::remove_if(p.fxGrids.begin(), p.fxGrids.end(),
+                                                   [&](const FxGridInstance& fx) { return fx.id == fxid; }),
+                                    p.fxGrids.end());
+                if (!removedFxEffects.empty()) {
+                    p.automationLanes.erase(std::remove_if(p.automationLanes.begin(), p.automationLanes.end(),
+                        [&](const AutomationLane& l) {
+                            if (l.target != "fxgridParam" && l.target != "fxgridMacro") return false;
+                            return std::find(removedFxEffects.begin(), removedFxEffects.end(), l.effectId) != removedFxEffects.end();
+                        }), p.automationLanes.end());
+                }
                 if (!nodeId.empty()) {
                     p.routing.nodes.erase(std::remove_if(p.routing.nodes.begin(), p.routing.nodes.end(),
                                                          [&](const RoutingNode& n) { return n.id == nodeId; }),
@@ -3899,6 +4045,20 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         Track copy = *src;
         copy.id = p.allocId();
         copy.name = src->name + " copia";
+        // FX Grid: cada copia recibe su propia instancia/estado DSP independiente.
+        for (auto& e : copy.effects) {
+            if (e.kind == "fxgrid" && !e.fxGridId.empty()) {
+                const FxGridInstance* oldFx = findFxGrid(p, e.fxGridId);
+                if (oldFx) {
+                    std::string nid = nextFxGridId(p);
+                    FxGridInstance nf = *oldFx;
+                    nf.id = nid;
+                    nf.graph.graphId = nid;
+                    p.fxGrids.push_back(std::move(nf));
+                    e.fxGridId = nid;
+                }
+            }
+        }
         for (auto& c : copy.midiClips) {
             c.id = p.allocId();
             for (auto& n : c.notes) n.id = p.allocId();
@@ -4624,13 +4784,11 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             float g = static_cast<float>(dbToGain(gainDb));
             for (auto& smp : rr.samples) smp *= g;
         }
-        // Limiter de techo true-peak (misma clase que la cadena de efectos).
+        // Limiter de techo true-peak (algoritmo compartido dawdsp).
         {
-            daw::core::EffectDef ldef;
-            ldef.kind = "limiter";
-            ldef.params = {{"thresholdDb", ceilingDbTp}, {"ceilingDb", ceilingDbTp}, {"releaseMs", 30.0}, {"makeupDb", 0.0}};
-            audio::LimiterProcessor limiter(ldef, sr);
-            limiter.process(rr.samples.data(), static_cast<int>(rr.stats.frames), 2);
+            auto limiter = daw::dsp::createEffectProcessor("limiter", sr, 2,
+                {{"thresholdDb", ceilingDbTp}, {"ceilingDb", ceilingDbTp}, {"releaseMs", 30.0}, {"makeupDb", 0.0}});
+            if (limiter) limiter->process(rr.samples.data(), static_cast<int>(rr.stats.frames), 2);
         }
         audio::LoudnessResult after = audio::measureLoudness(rr.samples.data(), rr.stats.frames, 2, sr);
         // Dither triangular (TPDF) antes de cuantizar, salvo float32.
@@ -4887,6 +5045,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         j.set("target", Value::str(l.target));
         j.set("effectId", Value::integer(l.effectId));
         j.set("paramId", Value::integer(l.paramId));
+        if (!l.key.empty()) j.set("key", Value::str(l.key));
         Value pts = Value::array();
         for (const auto& pt : l.points) {
             Value pj3 = Value::object();
@@ -4908,8 +5067,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             return errOut("VALIDATION_OUT_OF_RANGE", "valor gainDb fuera de -60..24", "value");
         if (target == "pan" && !(v >= -1.0 && v <= 1.0))
             return errOut("VALIDATION_OUT_OF_RANGE", "valor pan fuera de -1..1", "value");
-        if (target == "fxParam" && !(v >= 0.0 && v <= 1.0))
-            return errOut("VALIDATION_OUT_OF_RANGE", "valor fxParam normalizado fuera de 0..1", "value");
+        if ((target == "fxParam" || target == "fxgridParam" || target == "fxgridMacro") && !(v >= 0.0 && v <= 1.0))
+            return errOut("VALIDATION_OUT_OF_RANGE", "valor normalizado fuera de 0..1", "value");
         if ((target == "masterGainDb" || target == "sendDb") && !(v >= -60.0 && v <= 12.0))
             return errOut("VALIDATION_OUT_OF_RANGE", "valor fuera de -60..12", "value");
         return std::nullopt;
@@ -4928,15 +5087,18 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (auto e = reqInt(params, "trackId", tid, *spec)) return errOut(*e);
         if (auto e = reqStr(params, "target", target)) return errOut(*e);
         Track* t = nullptr;
-        if (!(tid == 0 && target == "masterGainDb")) {
+        if (!(tid == 0 && (target == "masterGainDb" || target == "fxgridParam" || target == "fxgridMacro"))) {
             if (auto o = needTrack(tid, t)) return *o;
         }
         if (target != "gainDb" && target != "pan" && target != "fxParam" &&
-            target != "masterGainDb" && target != "sendDb")
-            return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser gainDb|pan|fxParam|masterGainDb|sendDb", "target");
+            target != "masterGainDb" && target != "sendDb" &&
+            target != "fxgridParam" && target != "fxgridMacro")
+            return errOut("VALIDATION_OUT_OF_RANGE", "target debe ser gainDb|pan|fxParam|masterGainDb|sendDb|fxgridParam|fxgridMacro", "target");
         int64_t effId = 0, prmId = 0;
         if (auto e = optInt(params, "effectId", effId)) return errOut(*e);
         if (auto e = optInt(params, "paramId", prmId)) return errOut(*e);
+        std::string key;
+        if (auto e = optStr(params, "key", key)) return errOut(*e);
         if (target == "sendDb") {
             const Track* bus = p.findTrack(effId);
             if (!bus) return errOut("NOT_FOUND", "bus no encontrado", "effectId");
@@ -4958,11 +5120,43 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
             }
             if (prmId < 0) return errOut("VALIDATION_OUT_OF_RANGE", "paramId negativo", "paramId");
         }
+        if (target == "fxgridParam" || target == "fxgridMacro") {
+            if (effId == 0) return errOut("VALIDATION_MISSING_FIELD", "fxgrid* requiere effectId del dispositivo", "effectId");
+            const EffectDef* dev = nullptr;
+            if (tid == 0) {
+                for (const auto& e : p.masterEffects) if (e.id == effId) dev = &e;
+            } else if (t) {
+                for (const auto& e : t->effects) if (e.id == effId) dev = &e;
+            }
+            if (!dev || dev->kind != "fxgrid")
+                return errOut("CONFLICT", "effectId debe referenciar un dispositivo FX Grid", "effectId");
+            if (key.empty()) return errOut("VALIDATION_MISSING_FIELD", "fxgrid* requiere key", "key");
+            const FxGridInstance* fx = findFxGrid(p, dev->fxGridId);
+            if (!fx) return errOut("CONFLICT", "instancia FX Grid inexistente", "effectId");
+            if (target == "fxgridMacro") {
+                if (!findFxMacro(*fx, key)) return errOut("NOT_FOUND", "macro no encontrado: " + key, "key");
+            } else {
+                const daw::graph::NodeInstance* node = nullptr;
+                std::string nid = key, pid;
+                const size_t slash = key.find('/');
+                if (slash == std::string::npos || slash == 0 || slash + 1 >= key.size())
+                    return errOut("VALIDATION_OUT_OF_RANGE", "key debe ser nodeId/paramId", "key");
+                nid = key.substr(0, slash); pid = key.substr(slash + 1);
+                node = daw::graph::findNode(fx->graph.graph, nid);
+                if (!node) return errOut("NOT_FOUND", "nodo no encontrado: " + nid, "key");
+                daw::graph::NodeRegistry registry;
+                const daw::graph::NodeDescriptor* d = registry.find(node->typeId, node->typeVersion);
+                if (!d || !d->findParam(pid)) return errOut("NOT_FOUND", "parametro no encontrado: " + pid, "key");
+            }
+        }
         for (const auto& l : p.automationLanes) {
             if (l.trackId != tid || l.target != target) continue;
             if (target == "fxParam" || target == "sendDb") {
                 if (l.effectId == effId && l.paramId == static_cast<uint32_t>(prmId))
                     return errOut("CONFLICT", "ya existe una lane para ese efecto/parametro/bus");
+            } else if (target == "fxgridParam" || target == "fxgridMacro") {
+                if (l.effectId == effId && l.key == key)
+                    return errOut("CONFLICT", "ya existe una lane para ese dispositivo/clave");
             } else {
                 return errOut("CONFLICT", "ya existe una lane para esta pista/target");
             }
@@ -4971,6 +5165,7 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         lane.id = p.allocId(); lane.trackId = tid; lane.target = target;
         lane.effectId = effId;
         lane.paramId = static_cast<uint32_t>(prmId);
+        lane.key = key;
         p.automationLanes.push_back(std::move(lane));
         return okOut(laneJson(p.automationLanes.back()));
     }
@@ -6508,6 +6703,8 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         if (name == "effects.add") {
             std::string kind;
             if (auto e = reqStr(params, "kind", kind)) return errOut(*e);
+            if (kind == "fxgrid")
+                return errOut("INVALID_OPERATION", "usa fxgrid.create o fxgrid.load_preset para dispositivos FX Grid", "kind");
             if (kind == "vst3" || kind == "clap")
                 return errOut("VALIDATION_OUT_OF_RANGE", "usa effects.add_plugin para efectos de plugin", "kind");
             if (!isKnownEffectKind(kind))
@@ -6527,7 +6724,19 @@ Dispatcher::Outcome Dispatcher::handle(const std::string& name, const json::Valu
         EffectDef* found = nullptr;
         for (auto& e : t->effects) if (e.id == eid) found = &e;
         if (!found) return errOut("NOT_FOUND", "efecto no encontrado en la pista", "effectId");
+        if (found->kind == "fxgrid" && (name == "effects.update" || name == "effects.response"))
+            return errOut("INVALID_OPERATION", "use los comandos fxgrid.* para editar dispositivos FX Grid", "effectId");
         if (name == "effects.remove") {
+            if (found->kind == "fxgrid") {
+                const std::string fxid = found->fxGridId;
+                p.fxGrids.erase(std::remove_if(p.fxGrids.begin(), p.fxGrids.end(),
+                                               [&](const FxGridInstance& fx) { return fx.id == fxid; }),
+                                p.fxGrids.end());
+                p.automationLanes.erase(std::remove_if(p.automationLanes.begin(), p.automationLanes.end(),
+                    [&](const AutomationLane& l) {
+                        return (l.target == "fxgridParam" || l.target == "fxgridMacro") && l.effectId == eid;
+                    }), p.automationLanes.end());
+            }
             t->effects.erase(std::remove_if(t->effects.begin(), t->effects.end(),
                                              [&](const EffectDef& e) { return e.id == eid; }),
                              t->effects.end());

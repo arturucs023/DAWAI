@@ -35,6 +35,7 @@ Rectangle {
         { key: "mixer", label: "Mixer" },
         { key: "automation", label: "Automatizacion" },
         { key: "routing_grid", label: "Routing Grid" },
+        { key: "fx_grid", label: "FX Grid" },
         { key: "overview", label: "Overview" }
     ]
 
@@ -547,7 +548,7 @@ Rectangle {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: "Routing Grid disponible (2B.5) ? FX/Sound Grid y AI Producer: contratos futuros"
+                        text: "Routing Grid (2B.5) y FX Grid (2B.6) disponibles; Sound Grid y AI Producer: contratos futuros"
                         color: Theme.textDisabled
                         font.family: Theme.fontFamily
                         font.pixelSize: 9
@@ -1129,6 +1130,67 @@ Rectangle {
                             }
                         }
                     }
+                    Rectangle {
+                        visible: app.project.selectedTrackId !== 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 96
+                        radius: Theme.radiusCard
+                        color: Theme.bg1
+                        border.color: Theme.line
+                        border.width: 1
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                DSectionHeader { Layout.fillWidth: true; text: "FX Grid"; meta: app.fxGrid.instances.length + " dispositivos" }
+                                DButton {
+                                    text: "Abrir FX Grid"
+                                    compact: true
+                                    variant: "primary"
+                                    tooltip: "Abrir el editor modular FX Grid (Fase 2B.6)"
+                                    onClicked: {
+                                        app.agentActivity.notifyManualInteraction("abrir fx grid")
+                                        app.agentActivity.openEditor("fx_grid")
+                                    }
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: app.fxGrid.instances.length > 0
+                                      ? ("Dispositivos: " + app.fxGrid.instances.map(function(i) { return i.name }).join(", "))
+                                      : "Sin dispositivos FX Grid. Crea uno desde Master o desde una pista via fxgrid.create o FX Grid > Crear Master FX."
+                                color: Theme.textSecondary
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSizeMicro
+                                elide: Text.ElideRight
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                DButton {
+                                    text: "Crear en pista seleccionada"
+                                    compact: true
+                                    enabled: app.project.selectedTrackId !== 0
+                                    onClicked: {
+                                        app.agentActivity.notifyManualInteraction("crear fx grid")
+                                        app.fxGrid.createInstance(app.project.selectedTrackId, "FX Grid")
+                                        app.agentActivity.openEditor("fx_grid")
+                                    }
+                                }
+                                DButton {
+                                    text: "Crear en Master"
+                                    compact: true
+                                    onClicked: {
+                                        app.agentActivity.notifyManualInteraction("crear fx grid master")
+                                        app.fxGrid.createInstance(0, "FX Grid Master")
+                                        app.agentActivity.openEditor("fx_grid")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Item { Layout.fillHeight: true }
                 }
             }
@@ -1355,6 +1417,11 @@ Rectangle {
 
             // ============================ ROUTING GRID ============================
             RoutingGridSurface {
+                anchors.fill: parent
+            }
+
+            // ============================ FX GRID ============================
+            FxGridSurface {
                 anchors.fill: parent
             }
 

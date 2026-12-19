@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.sidechain_dynamics",
+  "name": "Sidechain Dynamics",
+  "description": "Compresor con entrada sidechain interna y limitador de seguridad.",
+  "category": "Dynamics",
+  "tags": [
+    "fxgrid",
+    "2b6",
+    "sidechain_dynamics"
+  ],
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "fxgrid.sidechain_dynamics",
+    "name": "Preset Sidechain Dynamics",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "typeVersion": 1,
+        "name": "Audio Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "typeVersion": 1,
+        "name": "Audio Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "sci",
+        "typeId": "fx.sidechain_input",
+        "typeVersion": 1,
+        "name": "Sidechain Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 260.0,
+            "y": 320.0
+          }
+        }
+      },
+      {
+        "nodeId": "comp",
+        "typeId": "fx.compressor",
+        "typeVersion": 1,
+        "name": "Ducking Comp",
+        "bypass": false,
+        "parameters": {
+          "thresholdDb": -20.0,
+          "ratio": 11.0,
+          "attackMs": 3.0,
+          "releaseMs": 120.0,
+          "kneeDb": 6.0,
+          "makeupDb": 3.0,
+          "lookaheadMs": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 500.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "lim",
+        "typeId": "fx.limiter",
+        "typeVersion": 1,
+        "name": "Safety Limiter",
+        "bypass": false,
+        "parameters": {
+          "thresholdDb": -1.0,
+          "ceilingDb": -0.29999999999999999,
+          "releaseMs": 60.0,
+          "makeupDb": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 740.0,
+            "y": 180.0
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e.1",
+        "from": {
+          "nodeId": "sci",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "comp",
+          "portId": "sidechain"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.2",
+        "from": {
+          "nodeId": "in",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "comp",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.3",
+        "from": {
+          "nodeId": "comp",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "lim",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.4",
+        "from": {
+          "nodeId": "lim",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {}
+  },
+  "macros": [
+    {
+      "id": "macro.duck",
+      "name": "Duck",
+      "value": 0.5,
+      "minValue": 0.0,
+      "maxValue": 1.0,
+      "defaultValue": 0.0,
+      "mappings": [
+        {
+          "nodeId": "comp",
+          "paramId": "thresholdDb",
+          "minValue": -40.0,
+          "maxValue": 0.0,
+          "invert": false,
+          "curve": 1.0
+        },
+        {
+          "nodeId": "comp",
+          "paramId": "ratio",
+          "minValue": 2.0,
+          "maxValue": 20.0,
+          "invert": false,
+          "curve": 1.0
+        }
+      ]
+    }
+  ],
+  "metadata": {},
+  "dependencies": [],
+  "compatibility": {
+    "minProjectFormat": 8,
+    "graphSchemaVersion": 1,
+    "fxGridSchemaVersion": 1
+  }
+}

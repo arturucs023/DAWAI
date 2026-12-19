@@ -1,0 +1,4 @@
+$ C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_fxgrid.exe
+RESULTADO fxgrid: 592 ok, 0 fallos
+
+[exit=0 wall=0.9s]

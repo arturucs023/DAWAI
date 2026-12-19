@@ -501,8 +501,10 @@ CompileResult compileGraph(const GraphDocument& doc, const NodeRegistry& registr
             cn.outputPorts.push_back(std::move(cp));
         }
         cn.inputs.assign(cn.inputPorts.size(), CompiledInputBinding{});
-        cn.declaredLatencySamples = descriptorLatencySamples(d, effective, src.bypass);
-        cn.isAudioOutput = (src.typeId == "io.audio_output" || src.typeId == "routing.master");
+        cn.declaredLatencySamples = descriptorLatencySamples(d, effective, src.bypass, options.sampleRate);
+        cn.state = src.state;
+        cn.isAudioOutput = (src.typeId == "io.audio_output" || src.typeId == "routing.master" ||
+                            src.typeId == "fx.audio_output");
         if (cn.declaredLatencySamples > options.maxLatencySamples) {
             fail(makeGraphError("GRAPH_LATENCY_LIMIT_EXCEEDED", "latencia declarada excede maxLatencySamples", nodeId));
             return result;
@@ -528,6 +530,7 @@ CompileResult compileGraph(const GraphDocument& doc, const NodeRegistry& registr
         hasher.str(cn.typeId);
         hasher.u64(static_cast<uint64_t>(cn.typeVersion));
         hasher.u64(cn.bypass ? 1 : 0);
+        if (cn.state.isObject() && !cn.state.asObject().empty()) hasher.str(json::stringify(cn.state));
         for (const auto& p : cn.params) {
             hasher.str(p.id);
             hasher.str(json::stringify(paramValueToJson(p.initialValue)));

@@ -1,0 +1,99 @@
+[2b6-demo] PASO 01: Arrancar daemon real con WASAPI, Studio (OpenGL) y clientes MCP/SDK
+[2b6-demo]   ok: daemon token y proceso vivo
+[2b6-demo]   ok: motor de audio WASAPI de sesion activo
+[2b6-demo]   ok: dispositivo real: Headphone (Realtek(R) Audio)
+[2b6-demo]   ok: MCP tools/list expone 206+ herramientas y fxgrid.*
+[2b6-demo] PASO 02: Crear pistas MIDI reales y cargar los 8 presets FX Grid como dispositivos insertados
+[2b6-demo]   ok: preset parallel_compressor cargado como dispositivo
+[2b6-demo]   ok: preset stereo_delay cargado como dispositivo
+[2b6-demo]   ok: preset warm_saturation cargado como dispositivo
+[2b6-demo]   ok: preset vocal_processing_chain cargado como dispositivo
+[2b6-demo]   ok: preset modulated_filter cargado como dispositivo
+[2b6-demo]   ok: preset mid_side_processing cargado como dispositivo
+[2b6-demo]   ok: preset dry_wet_reverb cargado como dispositivo
+[2b6-demo]   ok: preset sidechain_dynamics cargado como dispositivo
+[2b6-demo]   ok: batch de layout visual = 1 revision
+[2b6-demo]   ok: 9 dispositivos FX Grid (actual 9)
+[2b6-demo]   ok: validate parallel_compressor
+[2b6-demo]   ok: validate stereo_delay
+[2b6-demo]   ok: validate warm_saturation
+[2b6-demo]   ok: validate vocal_processing_chain
+[2b6-demo]   ok: validate modulated_filter
+[2b6-demo]   ok: validate mid_side_processing
+[2b6-demo]   ok: validate dry_wet_reverb
+[2b6-demo]   ok: validate sidechain_dynamics
+[2b6-demo]   ok: validate meters
+[2b6-demo]   ok: PDC reverb predelay 20ms = 960 muestras
+[2b6-demo]   ok: compensacion PDC de 960 en rama paralela
+[2b6-demo]   ok: inspect plan paralelo 6 nodos
+[2b6-demo] PASO 03: Studio sincroniza FX Grid (Live Follow) y capturas base multi-resolucion
+[2b6-demo]   ok: Live Follow abrio FX Grid
+[2b6-demo]   ok: followContext.target = fx_grid
+[2b6-demo]   captura fxgrid_1920x1080_parallel_compressor.png (369541 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_1280x720_parallel_compressor.png (266257 bytes, [1280, 720])
+[2b6-demo]   ok: captura 1280x720 exacta
+[2b6-demo]   captura fxgrid_2560x1440_parallel_compressor.png (466354 bytes, [2560, 1440])
+[2b6-demo]   ok: captura 2560x1440 exacta
+[2b6-demo] PASO 04: Recorrer los 8 presets y capturar editor, inspector y macros
+[2b6-demo]   captura fxgrid_vocal_processing_chain.png (371395 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_vocal_compressor_inspector.png (394367 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_vocal_compressor_inspector.png (351566 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_vocal_compressor_inspector.png (394227 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_vocal_eq_inspector.png (351574 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_vocal_eq_inspector.png (384743 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_modulated_filter_lfo.png (381069 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_mid_side_processing.png (377829 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_dry_wet_reverb.png (376871 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_sidechain_dynamics.png (394616 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_stereo_delay.png (386965 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_warm_saturation.png (386781 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_meters_oscilloscope_offline.png (371983 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_vocal_eq_inspector.png (387642 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_macros_panel.png (405578 bytes, [1920, 1080])
+[2b6-demo] PASO 05: Preset save/load real y bypass de dispositivo
+[2b6-demo]   ok: preset guardado durante demo
+[2b6-demo]   captura fxgrid_bypass_active.png (353213 bytes, [1920, 1080])
+[2b6-demo] PASO 06: Reproduccion WASAPI real: medidores por nodo, osciloscopio y hot params
+[2b6-demo]   ok: posicion real avanza
+[2b6-demo]   ok: get_levels real disponible
+[2b6-demo]   ok: peak real por nodo > 0
+[2b6-demo]   ok: telemetria estereo/clipping por nodo
+[2b6-demo]   captura fxgrid_playback_meters.png (396389 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_playback_oscilloscope.png (374900 bytes, [1920, 1080])
+[2b6-demo]   ok: waveform real de 256 muestras en osciloscopio
+[2b6-demo]   ok: hot param FX Grid no incrementa fullPublications
+[2b6-demo]   ok: hot updates contabilizadas por el motor
+[2b6-demo] PASO 07: Live Follow FX Grid: nodo nuevo por MCP, pausa visual y reanudar
+[2b6-demo]   ok: Live Follow permanece en FX Grid
+[2b6-demo]   ok: navegacion semantica aplicada
+[2b6-demo]   captura fxgrid_live_follow_node.png (382241 bytes, [1920, 1080])
+[2b6-demo]   ok: pausa conserva contexto
+[2b6-demo]   ok: pausa no navega
+[2b6-demo]   captura fxgrid_follow_paused.png (387328 bytes, [1920, 1080])
+[2b6-demo] PASO 08: Device Rack entry y captura DPI 150% con segundo Studio real
+[2b6-demo]   captura fxgrid_device_rack_entry.png (277488 bytes, [1920, 1080])
+[2b6-demo]   captura fxgrid_dpi150.png (518721 bytes, [1920, 1080])
+[2b6-demo]   ok: captura HiDPI 150% fisica
+[2b6-demo]   ok: Studio HiDPI cierre ordenado
+[2b6-demo] PASO 09: Errores estructurados, undo/redo, guardado v8, rechazo v7 y render offline
+[2b6-demo]   ok: error estructurado con details.projectChanged=false
+[2b6-demo]   ok: error no incrementa revision
+[2b6-demo]   ok: undo restaura parametro real del preset
+[2b6-demo]   ok: redo reaplica drive 18 dB
+[2b6-demo]   ok: project.save elige v8
+[2b6-demo]   ok: v8 contiene 9 fxGrids sin duplicar en masterEffects
+[2b6-demo]   ok: v8 persiste adjuntos fxGridId en pistas
+[2b6-demo]   ok: v7 forzado con FX Grid rechazado UNSUPPORTED
+[2b6-demo]   ok: WAV offline real generado
+[2b6-demo]   ok: render offline con senal real
+[2b6-demo] PASO 10: Reapertura v8 en sesion nueva y resync/reconnect de Studio
+[2b6-demo]   ok: reapertura v8 conserva 9 FX Grid
+[2b6-demo]   ok: reapertura describe paralelo valido
+[2b6-demo]   ok: PDC reverb 960 tras reabrir
+[2b6-demo]   ok: FX Grid valido tras resync
+[2b6-demo]   ok: Studio reconectado a misma sesion
+[2b6-demo] PASO 11: Estado final, cierre ordenado y copia de scripts
+[2b6-demo]   ok: Studio cierre ordenado
+[2b6-demo]   ok: daemon apagado
+[2b6-demo]   ok: capturas reales generadas >= 20 (actual 21)
+[2b6-demo] RESULTADO: OK checks=62 fallos=0 capturas=21

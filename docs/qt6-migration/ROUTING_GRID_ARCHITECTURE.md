@@ -1,5 +1,7 @@
 # Arquitectura del Routing Grid (Qt 6 / QML — Fase 2B.5)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Controlador C++:** `src/ui/app/RoutingController.hpp/.cpp`
 - **Canvas Scene Graph:** `src/ui/items/GraphCanvasItem.hpp/.cpp`
 - **Componente QML reutilizable:** `src/ui/qml/components/GraphCanvas.qml`
@@ -113,3 +115,11 @@ Superficie de validación/editor real del Routing Grid dentro de `Main.qml` (pes
 - No hay mini-mapa ni edición de automatización/efectos en Routing Grid (efectos se editan en Device Rack/Mixer; Routing Grid muestra cadena/compresores y permite sidechain).
 - El backend software de Qt no dibuja nodos `QSGGeometryNode` personalizados: para capturas/uso real se usa RHI OpenGL en plataforma Windows (por defecto en `src/ui/main.cpp`); en `offscreen` (tests/CI headless) las pruebas verifican controlador/modelo/estructura, no píxeles del canvas.
 - No se implementa animación de señal decorativa; cuando no hay motor en vivo, los medidores muestran estado no disponible en lugar de valores inventados.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+`GraphCanvasItem`/`GraphCanvas.qml` se generalizaron con un proxy sobre controlador QObject para reutilizarse en FX Grid; puertos, medidores y fallback honesto se comparten entre ambos editores.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

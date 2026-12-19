@@ -196,6 +196,64 @@ std::string WasapiEngine::routingEngineInfoJson() const {
     return json::stringify(j);
 }
 
+std::string WasapiEngine::fxGridEngineInfoJson() const {
+    using json::Value;
+    Value j = Value::object();
+    std::string body;
+    {
+        std::lock_guard<std::mutex> lk(apiMutex_);
+        if (apiRenderer_) body = apiRenderer_->fxGridEngineJson();
+    }
+    if (!body.empty()) {
+        auto parsed = json::parse(body);
+        if (parsed.value && parsed.value->isObject()) j = *parsed.value;
+    }
+    j.set("audioReady", Value::boolean(ready_.load(std::memory_order_acquire)));
+    j.set("playing", Value::boolean(playing_.load(std::memory_order_acquire)));
+    const int sr = sampleRate_.load(std::memory_order_acquire);
+    std::string device;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        device = deviceName_;
+    }
+    j.set("sampleRate", Value::integer(sr));
+    j.set("deviceName", Value::str(device));
+    j.set("hotParameterUpdates", Value::integer(static_cast<int64_t>(hotParameterUpdates_.load(std::memory_order_acquire))));
+    j.set("fullPublications", Value::integer(static_cast<int64_t>(fullPublications_.load(std::memory_order_acquire))));
+    j.set("topologyTransitions", Value::integer(static_cast<int64_t>(topologyTransitions_.load(std::memory_order_acquire))));
+    j.set("callbacks", Value::integer(static_cast<int64_t>(callbacks_.load(std::memory_order_acquire))));
+    j.set("callbackOverruns", Value::integer(static_cast<int64_t>(callbackOverruns_.load(std::memory_order_acquire))));
+    j.set("maxCallbackUs", Value::number(maxCallbackUs_.load(std::memory_order_acquire)));
+    j.set("transitionPolicy", Value::str("hot_params_preserve_dsp_state; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"));
+    return json::stringify(j);
+}
+
+std::string WasapiEngine::fxGridLevelsJson() {
+    using json::Value;
+    Value j = Value::object();
+    const bool ready = ready_.load(std::memory_order_acquire);
+    std::string body;
+    {
+        std::lock_guard<std::mutex> lk(apiMutex_);
+        if (apiRenderer_) body = apiRenderer_->fxGridLevelsJson();
+    }
+    if (!body.empty()) {
+        auto parsed = json::parse(body);
+        if (parsed.value && parsed.value->isObject()) j = *parsed.value;
+    }
+    j.set("playing", Value::boolean(ready && playing_.load(std::memory_order_acquire)));
+    j.set("audioReady", Value::boolean(ready));
+    j.set("sampleRate", Value::integer(sampleRate_.load(std::memory_order_acquire)));
+    if (!ready) {
+        j.set("available", Value::boolean(false));
+        j.set("reason", Value::str("motor WASAPI no disponible en esta sesion/modo"));
+        if (!j.find("levels")) j.set("levels", Value::array());
+    } else if (!j.find("levels")) {
+        j.set("levels", Value::array());
+    }
+    return json::stringify(j);
+}
+
 std::string WasapiEngine::routingLevelsJson() {
     using json::Value;
     auto levels = routingLevelsSnapshot();
@@ -334,6 +392,10 @@ bool WasapiEngine::publishHotParameters(const daw::core::Project& project) {
         op.value = ch.value;
         if (ch.kind == LiveParamOp::EdgeGainDb || ch.kind == LiveParamOp::EdgeSendMode) {
             const int idx = apiRenderer_->findRoutingEdgeIndex(ch.edgeId);
+            if (idx < 0) return false;
+            op.index = idx;
+        } else if (ch.kind == LiveParamOp::FxGridParam) {
+            const int idx = apiRenderer_->findFxGridParamBinding(ch.trackId, ch.effectId, ch.nodeId, ch.paramId);
             if (idx < 0) return false;
             op.index = idx;
         } else if (ch.kind == LiveParamOp::MasterGainDb) {

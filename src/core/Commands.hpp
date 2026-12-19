@@ -82,6 +82,9 @@ struct TransportHooks {
     // reales por nodo. Vacios en modo offline/headless sin motor en vivo.
     std::function<std::string()> routingEngineInfo;
     std::function<std::string()> routingLevels;
+    // Fase 2B.6: telemetria real FX Grid.
+    std::function<std::string()> fxGridEngineInfo;
+    std::function<std::string()> fxGridLevels;
 };
 
 struct CommandOutcome {
@@ -167,6 +170,7 @@ private:
     Outcome handle(const std::string& name, const json::Value& params, const CallContext& ctx);
     Outcome handleBatch(const json::Value& params, const CallContext& ctx);
     Outcome handleRouting(const std::string& name, const json::Value& params, const CallContext& ctx);
+    Outcome handleFxGrid(const std::string& name, const json::Value& params, const CallContext& ctx);
     Outcome handleLibrary(const std::string& name, const json::Value& params, const CallContext& ctx);
     Outcome handleExtensions(const std::string& name, const json::Value& params, const CallContext& ctx);
     Outcome handleLearning(const std::string& name, const json::Value& params, const CallContext& ctx);

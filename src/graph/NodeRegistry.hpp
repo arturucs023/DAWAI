@@ -80,6 +80,7 @@ struct ParamDescriptor {
     bool requiresRecompile = false;
     double modulationDepth = 0.0; // unidades reales sumadas por modulación [-1,1]
     double smoothingMs = 0.0;
+    std::string description; // efecto funcional sobre el audio/control
 };
 
 double clampParamReal(const ParamDescriptor& d, double real);
@@ -109,6 +110,8 @@ struct NodeDescriptor {
     std::string latencyMode = "fixed_zero";
     std::string latencyParamId;
     int64_t fixedLatencySamples = 0;
+    double fixedLatencyMs = 0.0;              // latencia fija dependiente del sample rate
+    bool latencyParamIsMilliseconds = false;  // el parǭmetro se expresa en ms y se convierte a muestras
     std::vector<std::string> requirements;
     std::vector<std::string> restrictions;
     bool runtimeAvailable = false; // true solo para tipos con implementación C++ real
@@ -117,7 +120,8 @@ struct NodeDescriptor {
     const ParamDescriptor* findParam(const std::string& paramId) const;
 };
 
-int64_t descriptorLatencySamples(const NodeDescriptor& d, const NodeInstance& node, bool bypass);
+int64_t descriptorLatencySamples(const NodeDescriptor& d, const NodeInstance& node, bool bypass,
+                                 int sampleRate = 48000);
 
 json::Value nodeDescriptorToJson(const NodeDescriptor& d);
 

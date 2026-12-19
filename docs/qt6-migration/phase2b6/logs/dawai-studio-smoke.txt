@@ -1,0 +1,4 @@
+$ C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\dawai-studio.exe --smoke-test
+SMOKE OK DAWAI Studio 0.1.0 (Qt 6.12.1, modulo QML Dawai.Studio, puente listo, shell Fase 2)
+
+[exit=0 wall=0.3s]

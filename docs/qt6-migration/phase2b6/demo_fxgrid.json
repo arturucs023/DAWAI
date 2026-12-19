@@ -1,0 +1,473 @@
+{
+  "device": {
+    "name": "Headphone (Realtek(R) Audio)",
+    "audioReady": true
+  },
+  "clients": {
+    "mcpActor": "client:cli_6a9a20d1c56d02f2",
+    "sdkActor": "client:cli_6873cd633cfbe3d4",
+    "sessionId": "ses_e75a5b0cc27e4ca7"
+  },
+  "presetsLoaded": {
+    "instances": {
+      "parallel_compressor": "fxgrid.1",
+      "stereo_delay": "fxgrid.2",
+      "warm_saturation": "fxgrid.3",
+      "vocal_processing_chain": "fxgrid.4",
+      "modulated_filter": "fxgrid.5",
+      "mid_side_processing": "fxgrid.6",
+      "dry_wet_reverb": "fxgrid.7",
+      "sidechain_dynamics": "fxgrid.8",
+      "meters": "fxgrid.meters"
+    },
+    "tracks": {
+      "parallel_compressor": 2,
+      "stereo_delay": 6,
+      "warm_saturation": 10,
+      "vocal_processing_chain": 14,
+      "modulated_filter": 18,
+      "mid_side_processing": 22,
+      "dry_wet_reverb": 26,
+      "sidechain_dynamics": 30
+    },
+    "reverbLatencySamples": 960
+  },
+  "playbackLevels": {
+    "parallel": {
+      "in": {
+        "instanceId": "fxgrid.1",
+        "effectId": 5,
+        "trackId": 2,
+        "scope": "track",
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "name": "Audio Input",
+        "available": true,
+        "peak": 0.2893700897693634,
+        "peakL": 0.2893700897693634,
+        "peakR": 0.2893700897693634,
+        "rms": 0.20451555914535485,
+        "samples": 3840,
+        "clipped": false,
+        "gainReductionDb": 0.0,
+        "active": true
+      },
+      "split": {
+        "instanceId": "fxgrid.1",
+        "effectId": 5,
+        "trackId": 2,
+        "scope": "track",
+        "nodeId": "split",
+        "typeId": "fx.splitter",
+        "name": "Splitter",
+        "available": true,
+        "peak": 0.2893700897693634,
+        "peakL": 0.2893700897693634,
+        "peakR": 0.2893700897693634,
+        "rms": 0.20451555914535485,
+        "samples": 3840,
+        "clipped": false,
+        "gainReductionDb": 0.0,
+        "active": true
+      },
+      "comp": {
+        "instanceId": "fxgrid.1",
+        "effectId": 5,
+        "trackId": 2,
+        "scope": "track",
+        "nodeId": "comp",
+        "typeId": "fx.compressor",
+        "name": "Compressor",
+        "available": true,
+        "peak": 0.2130085527896881,
+        "peakL": 0.2130085527896881,
+        "peakR": 0.2130085527896881,
+        "rms": 0.1505651640571481,
+        "samples": 3840,
+        "clipped": false,
+        "gainReductionDb": 8.684225764484584,
+        "active": true
+      },
+      "dry": {
+        "instanceId": "fxgrid.1",
+        "effectId": 5,
+        "trackId": 2,
+        "scope": "track",
+        "nodeId": "dry",
+        "typeId": "fx.gain",
+        "name": "Dry",
+        "available": true,
+        "peak": 0.2893700897693634,
+        "peakL": 0.2893700897693634,
+        "peakR": 0.2893700897693634,
+        "rms": 0.20451555914535485,
+        "samples": 3840,
+        "clipped": false,
+        "gainReductionDb": 0.0,
+        "active": true
+      },
+      "mix": {
+        "instanceId": "fxgrid.1",
+        "effectId": 5,
+        "trackId": 2,
+        "scope": "track",
+        "nodeId": "mix",
+        "typeId": "fx.mixer",
+        "name": "Parallel Mix",
+        "available": true,
+        "peak": 0.5023714900016785,
+        "peakL": 0.5023714900016785,
+        "peakR": 0.5023714900016785,
+        "rms": 0.3550804963189544,
+        "samples": 3840,
+        "clipped": false,
+        "gainReductionDb": 0.0,
+        "active": true
+      },
+      "out": {
+        "instanceId": "fxgrid.1",
+        "effectId": 5,
+        "trackId": 2,
+        "scope": "track",
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "name": "Audio Output",
+        "available": true,
+        "peak": 0.5023714900016785,
+        "peakL": 0.5023714900016785,
+        "peakR": 0.5023714900016785,
+        "rms": 0.3550804963189544,
+        "samples": 3840,
+        "clipped": false,
+        "gainReductionDb": 0.0,
+        "active": true
+      }
+    },
+    "engine": {
+      "audioReady": true,
+      "available": true,
+      "callbackOverruns": 0,
+      "callbacks": 7,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "devices": 9,
+      "fullPublications": 45,
+      "hotParameterUpdates": 0,
+      "latencySamples": 960,
+      "maxCallbackUs": 550,
+      "nodes": 43,
+      "playing": true,
+      "sampleRate": 48000,
+      "topologyTransitions": 45,
+      "transitionPolicy": "hot_params_preserve_dsp_state; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    }
+  },
+  "hotParams": {
+    "before": {
+      "audioReady": true,
+      "available": true,
+      "callbackOverruns": 0,
+      "callbacks": 457,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "devices": 9,
+      "fullPublications": 45,
+      "hotParameterUpdates": 0,
+      "latencySamples": 960,
+      "maxCallbackUs": 1903.9,
+      "nodes": 43,
+      "playing": true,
+      "sampleRate": 48000,
+      "topologyTransitions": 45,
+      "transitionPolicy": "hot_params_preserve_dsp_state; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    },
+    "after": {
+      "audioReady": true,
+      "available": true,
+      "callbackOverruns": 0,
+      "callbacks": 531,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "devices": 9,
+      "fullPublications": 45,
+      "hotParameterUpdates": 1,
+      "latencySamples": 960,
+      "maxCallbackUs": 1903.9,
+      "nodes": 43,
+      "playing": true,
+      "sampleRate": 48000,
+      "topologyTransitions": 45,
+      "transitionPolicy": "hot_params_preserve_dsp_state; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    }
+  },
+  "save": {
+    "formatVersion": 8,
+    "bytes": 60805,
+    "v7Rejected": {
+      "code": "UNSUPPORTED",
+      "message": "proyecto no representable en v7 sin perdida: FX Grid y masterEffects no son representables en v7",
+      "field": "formatVersion",
+      "retryable": false,
+      "revision": 60,
+      "eventSeq": 588,
+      "details": {
+        "field": "formatVersion",
+        "projectChanged": false
+      }
+    },
+    "offlineStats": {
+      "peak": 1.9988034963607788,
+      "rms": 0.631318723755539,
+      "frames": 96000,
+      "durationSeconds": 2.0,
+      "sampleRate": 48000,
+      "channels": 2,
+      "silent": false
+    }
+  },
+  "resyncReconnect": {
+    "resyncCount": 2,
+    "sessionId": "ses_e75a5b0cc27e4ca7"
+  },
+  "finalState": {
+    "connectedMode": true,
+    "connectionState": "connected",
+    "sessionId": "ses_e75a5b0cc27e4ca7",
+    "revision": 60,
+    "fxGridInstanceCount": 9,
+    "fxGridCurrentInstanceId": "fxgrid.1",
+    "fxGridEngine": {
+      "audioReady": true,
+      "available": true,
+      "callbackOverruns": 0,
+      "callbacks": 1312,
+      "deviceName": "Headphone (Realtek(R) Audio)",
+      "devices": 9,
+      "fullPublications": 48,
+      "hotParameterUpdates": 5,
+      "latencySamples": 960,
+      "maxCallbackUs": 1903.9,
+      "nodes": 44,
+      "playing": false,
+      "sampleRate": 48000,
+      "topologyTransitions": 48,
+      "transitionPolicy": "hot_params_preserve_dsp_state; topology_equal_power_crossfade_10ms; no_state_transfer_between_plans"
+    }
+  },
+  "checks": 62,
+  "failures": [],
+  "ok": true,
+  "steps": [
+    {
+      "step": 1,
+      "title": "Arrancar daemon real con WASAPI, Studio (OpenGL) y clientes MCP/SDK"
+    },
+    {
+      "step": 2,
+      "title": "Crear pistas MIDI reales y cargar los 8 presets FX Grid como dispositivos insertados"
+    },
+    {
+      "step": 3,
+      "title": "Studio sincroniza FX Grid (Live Follow) y capturas base multi-resolucion"
+    },
+    {
+      "step": 4,
+      "title": "Recorrer los 8 presets y capturar editor, inspector y macros"
+    },
+    {
+      "step": 5,
+      "title": "Preset save/load real y bypass de dispositivo"
+    },
+    {
+      "step": 6,
+      "title": "Reproduccion WASAPI real: medidores por nodo, osciloscopio y hot params"
+    },
+    {
+      "step": 7,
+      "title": "Live Follow FX Grid: nodo nuevo por MCP, pausa visual y reanudar"
+    },
+    {
+      "step": 8,
+      "title": "Device Rack entry y captura DPI 150% con segundo Studio real"
+    },
+    {
+      "step": 9,
+      "title": "Errores estructurados, undo/redo, guardado v8, rechazo v7 y render offline"
+    },
+    {
+      "step": 10,
+      "title": "Reapertura v8 en sesion nueva y resync/reconnect de Studio"
+    },
+    {
+      "step": 11,
+      "title": "Estado final, cierre ordenado y copia de scripts"
+    }
+  ],
+  "screenshots": {
+    "fxgrid_1920x1080_parallel_compressor.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_1920x1080_parallel_compressor.png",
+      "bytes": 369541,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_1280x720_parallel_compressor.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_1280x720_parallel_compressor.png",
+      "bytes": 266257,
+      "size": [
+        1280,
+        720
+      ]
+    },
+    "fxgrid_2560x1440_parallel_compressor.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_2560x1440_parallel_compressor.png",
+      "bytes": 466354,
+      "size": [
+        2560,
+        1440
+      ]
+    },
+    "fxgrid_vocal_processing_chain.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_vocal_processing_chain.png",
+      "bytes": 371395,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_vocal_compressor_inspector.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_vocal_compressor_inspector.png",
+      "bytes": 394227,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_vocal_eq_inspector.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_vocal_eq_inspector.png",
+      "bytes": 387642,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_modulated_filter_lfo.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_modulated_filter_lfo.png",
+      "bytes": 381069,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_mid_side_processing.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_mid_side_processing.png",
+      "bytes": 377829,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_dry_wet_reverb.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_dry_wet_reverb.png",
+      "bytes": 376871,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_sidechain_dynamics.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_sidechain_dynamics.png",
+      "bytes": 394616,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_stereo_delay.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_stereo_delay.png",
+      "bytes": 386965,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_warm_saturation.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_warm_saturation.png",
+      "bytes": 386781,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_meters_oscilloscope_offline.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_meters_oscilloscope_offline.png",
+      "bytes": 371983,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_macros_panel.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_macros_panel.png",
+      "bytes": 405578,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_bypass_active.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_bypass_active.png",
+      "bytes": 353213,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_playback_meters.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_playback_meters.png",
+      "bytes": 396389,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_playback_oscilloscope.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_playback_oscilloscope.png",
+      "bytes": 374900,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_live_follow_node.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_live_follow_node.png",
+      "bytes": 382241,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_follow_paused.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_follow_paused.png",
+      "bytes": 387328,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_device_rack_entry.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_device_rack_entry.png",
+      "bytes": 277488,
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    "fxgrid_dpi150.png": {
+      "path": "docs/qt6-migration/phase2b6/fxgrid_dpi150.png",
+      "bytes": 518721,
+      "size": [
+        1920,
+        1080
+      ]
+    }
+  }
+}

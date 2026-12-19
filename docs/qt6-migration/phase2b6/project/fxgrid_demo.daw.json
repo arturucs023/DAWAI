@@ -1,0 +1,2342 @@
+{
+  "formatVersion": 8,
+  "project": {
+    "id": 1,
+    "name": "Untitled",
+    "nextId": 38,
+    "tempoBpm": 120.0,
+    "timeSignature": {
+      "numerator": 4,
+      "denominator": 4
+    },
+    "sampleRate": 48000,
+    "ppq": 960,
+    "loopEndTick": 0,
+    "pdcEnabled": true,
+    "masterGainDb": 0.0,
+    "tracks": [
+      {
+        "id": 2,
+        "kind": "midi",
+        "name": "Parallel Compressor",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 5,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.1",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 3,
+            "name": "parallel_compressor",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 4,
+                "pitch": 60,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 105,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 6,
+        "kind": "midi",
+        "name": "Stereo Delay",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 9,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.2",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 7,
+            "name": "stereo_delay",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 8,
+                "pitch": 64,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 96,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 10,
+        "kind": "midi",
+        "name": "Warm Saturation",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 13,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.3",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 11,
+            "name": "warm_saturation",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 12,
+                "pitch": 67,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 100,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 14,
+        "kind": "midi",
+        "name": "Vocal Processing Chain",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 17,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.4",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 15,
+            "name": "vocal_processing_chain",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 16,
+                "pitch": 69,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 112,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 18,
+        "kind": "midi",
+        "name": "Modulated Filter",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 21,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.5",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 19,
+            "name": "modulated_filter",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 20,
+                "pitch": 72,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 98,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 22,
+        "kind": "midi",
+        "name": "Mid Side Processing",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 25,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.6",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 23,
+            "name": "mid_side_processing",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 24,
+                "pitch": 65,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 94,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 26,
+        "kind": "midi",
+        "name": "Dry Wet Reverb",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 29,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.7",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 27,
+            "name": "dry_wet_reverb",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 28,
+                "pitch": 57,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 90,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 30,
+        "kind": "midi",
+        "name": "Sidechain Dynamics",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 33,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.8",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 31,
+            "name": "sidechain_dynamics",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 32,
+                "pitch": 48,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 110,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      },
+      {
+        "id": 34,
+        "kind": "midi",
+        "name": "Meter Track",
+        "gainDb": 0.0,
+        "pan": 0.0,
+        "mute": false,
+        "solo": false,
+        "color": "",
+        "instrument": {
+          "kind": "builtin.synth",
+          "preset": "sine"
+        },
+        "groupId": 0,
+        "monitor": false,
+        "effects": [
+          {
+            "id": 37,
+            "kind": "fxgrid",
+            "enabled": true,
+            "fxGridId": "fxgrid.meters",
+            "params": {}
+          }
+        ],
+        "midiClips": [
+          {
+            "id": 35,
+            "name": "Clip MIDI",
+            "startTick": 0,
+            "lengthTicks": 38400,
+            "notes": [
+              {
+                "id": 36,
+                "pitch": 69,
+                "startTick": 0,
+                "lengthTicks": 38400,
+                "velocity": 110,
+                "channel": 0,
+                "probability": 100
+              }
+            ]
+          }
+        ],
+        "audioClips": []
+      }
+    ],
+    "markers": [],
+    "automationLanes": [],
+    "regions": [],
+    "groups": [],
+    "routing": {
+      "schemaVersion": 1,
+      "graphId": "project.routing",
+      "nodes": [
+        {
+          "id": "master",
+          "kind": "master",
+          "trackId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "track.2",
+          "kind": "track",
+          "trackId": 2,
+          "metadata": {}
+        },
+        {
+          "id": "track.6",
+          "kind": "track",
+          "trackId": 6,
+          "metadata": {}
+        },
+        {
+          "id": "track.10",
+          "kind": "track",
+          "trackId": 10,
+          "metadata": {}
+        },
+        {
+          "id": "track.14",
+          "kind": "track",
+          "trackId": 14,
+          "metadata": {}
+        },
+        {
+          "id": "track.18",
+          "kind": "track",
+          "trackId": 18,
+          "metadata": {}
+        },
+        {
+          "id": "track.22",
+          "kind": "track",
+          "trackId": 22,
+          "metadata": {}
+        },
+        {
+          "id": "track.26",
+          "kind": "track",
+          "trackId": 26,
+          "metadata": {}
+        },
+        {
+          "id": "track.30",
+          "kind": "track",
+          "trackId": 30,
+          "metadata": {}
+        },
+        {
+          "id": "track.34",
+          "kind": "track",
+          "trackId": 34,
+          "metadata": {}
+        }
+      ],
+      "connections": [
+        {
+          "id": "direct.2",
+          "source": "track.2",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.6",
+          "source": "track.6",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.10",
+          "source": "track.10",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.14",
+          "source": "track.14",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.18",
+          "source": "track.18",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.22",
+          "source": "track.22",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.26",
+          "source": "track.26",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.30",
+          "source": "track.30",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        },
+        {
+          "id": "direct.34",
+          "source": "track.34",
+          "target": "master",
+          "kind": "direct",
+          "gainDb": 0.0,
+          "enabled": true,
+          "sendMode": "post_fader",
+          "targetEffectId": 0,
+          "metadata": {}
+        }
+      ],
+      "nextConnectionSeq": 1
+    },
+    "fxGrids": [
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.1",
+        "name": "Parallel Compressor",
+        "presetId": "preset.parallel_compressor",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.1",
+          "name": "Parallel Compressor",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 40.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 1010.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "split",
+              "typeId": "fx.splitter",
+              "typeVersion": 1,
+              "name": "Splitter",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 280.0,
+                  "y": 150.0,
+                  "color": "#7A8CA8"
+                }
+              }
+            },
+            {
+              "nodeId": "dry",
+              "typeId": "fx.gain",
+              "typeVersion": 1,
+              "name": "Dry",
+              "bypass": false,
+              "parameters": {
+                "gainDb": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 520.0,
+                  "y": 70.0,
+                  "color": "#60CD78"
+                }
+              }
+            },
+            {
+              "nodeId": "comp",
+              "typeId": "fx.compressor",
+              "typeVersion": 1,
+              "name": "Compressor",
+              "bypass": false,
+              "parameters": {
+                "thresholdDb": -18.0,
+                "ratio": 6.0,
+                "attackMs": 5.0,
+                "releaseMs": 120.0,
+                "kneeDb": 6.0,
+                "makeupDb": 6.0,
+                "lookaheadMs": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 520.0,
+                  "y": 230.0,
+                  "color": "#FF8F2B"
+                }
+              }
+            },
+            {
+              "nodeId": "mix",
+              "typeId": "fx.mixer",
+              "typeVersion": 1,
+              "name": "Parallel Mix",
+              "bypass": false,
+              "parameters": {
+                "gain1Db": 0.0,
+                "gain2Db": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 780.0,
+                  "y": 150.0,
+                  "color": "#7A8CA8"
+                }
+              }
+            },
+            {
+              "nodeId": "live_gain",
+              "typeId": "fx.gain",
+              "typeVersion": 1,
+              "name": "Live Gain",
+              "bypass": false,
+              "parameters": {
+                "gainDb": -4.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 780.0,
+                  "y": 330.0
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "split",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "split",
+                "portId": "a"
+              },
+              "to": {
+                "nodeId": "dry",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "split",
+                "portId": "b"
+              },
+              "to": {
+                "nodeId": "comp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.4",
+              "from": {
+                "nodeId": "dry",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "mix",
+                "portId": "in1"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.5",
+              "from": {
+                "nodeId": "comp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "mix",
+                "portId": "in2"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.6",
+              "from": {
+                "nodeId": "mix",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.compression",
+            "name": "Compression",
+            "value": 0.5,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "comp",
+                "paramId": "thresholdDb",
+                "minValue": -40.0,
+                "maxValue": -10.0,
+                "invert": false,
+                "curve": 1.0
+              },
+              {
+                "nodeId": "comp",
+                "paramId": "makeupDb",
+                "minValue": 0.0,
+                "maxValue": 12.0,
+                "invert": false,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.2",
+        "name": "Stereo Delay",
+        "presetId": "preset.stereo_delay",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.2",
+          "name": "Stereo Delay",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {}
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {}
+            },
+            {
+              "nodeId": "delay",
+              "typeId": "fx.stereo_delay",
+              "typeVersion": 1,
+              "name": "Stereo Delay",
+              "bypass": false,
+              "parameters": {
+                "delayLeftMs": 300.0,
+                "delayRightMs": 450.0,
+                "feedback": 0.29999999999999999,
+                "crossFeedback": 0.20000000000000001,
+                "mix": 0.34999999999999998
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 430.0,
+                  "y": 180.0
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "delay",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "delay",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.echo",
+            "name": "Echo",
+            "value": 0.5,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "delay",
+                "paramId": "mix",
+                "minValue": 0.0,
+                "maxValue": 0.69999999999999996,
+                "invert": false,
+                "curve": 1.0
+              },
+              {
+                "nodeId": "delay",
+                "paramId": "feedback",
+                "minValue": 0.0,
+                "maxValue": 0.59999999999999998,
+                "invert": false,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.3",
+        "name": "Warm Saturation",
+        "presetId": "preset.warm_saturation",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.3",
+          "name": "Warm Saturation",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {}
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {}
+            },
+            {
+              "nodeId": "hp",
+              "typeId": "fx.highpass",
+              "typeVersion": 1,
+              "name": "High-pass",
+              "bypass": false,
+              "parameters": {
+                "cutoffHz": 80.0,
+                "q": 0.70709999999999995
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 250.0,
+                  "y": 180.0
+                }
+              }
+            },
+            {
+              "nodeId": "sat",
+              "typeId": "fx.saturation",
+              "typeVersion": 1,
+              "name": "Saturation",
+              "bypass": false,
+              "parameters": {
+                "driveDb": 18.0,
+                "mode": 0.0,
+                "mix": 0.84999999999999998,
+                "outputDb": -3.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 480.0,
+                  "y": 180.0
+                }
+              }
+            },
+            {
+              "nodeId": "lp",
+              "typeId": "fx.lowpass",
+              "typeVersion": 1,
+              "name": "Tone",
+              "bypass": false,
+              "parameters": {
+                "cutoffHz": 9000.0,
+                "q": 0.70709999999999995
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 710.0,
+                  "y": 180.0
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "hp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "hp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "sat",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "sat",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "lp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.4",
+              "from": {
+                "nodeId": "lp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.warmth",
+            "name": "Warmth",
+            "value": 0.5,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "sat",
+                "paramId": "driveDb",
+                "minValue": 0.0,
+                "maxValue": 24.0,
+                "invert": false,
+                "curve": 1.0
+              },
+              {
+                "nodeId": "sat",
+                "paramId": "outputDb",
+                "minValue": 0.0,
+                "maxValue": -6.0,
+                "invert": false,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.4",
+        "name": "Vocal Processing Chain",
+        "presetId": "preset.vocal_processing_chain",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.4",
+          "name": "Vocal Processing Chain",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 20.0,
+                  "y": 140.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 960.0,
+                  "y": 140.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "hp",
+              "typeId": "fx.highpass",
+              "typeVersion": 1,
+              "name": "High-pass",
+              "bypass": false,
+              "parameters": {
+                "cutoffHz": 90.0,
+                "q": 0.70709999999999995
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 160.0,
+                  "y": 140.0,
+                  "color": "#3EC4C4"
+                }
+              }
+            },
+            {
+              "nodeId": "comp",
+              "typeId": "fx.compressor",
+              "typeVersion": 1,
+              "name": "Compressor",
+              "bypass": false,
+              "parameters": {
+                "thresholdDb": -20.0,
+                "ratio": 3.0,
+                "attackMs": 8.0,
+                "releaseMs": 90.0,
+                "kneeDb": 6.0,
+                "makeupDb": 4.0,
+                "lookaheadMs": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 310.0,
+                  "y": 140.0,
+                  "color": "#FF8F2B"
+                }
+              }
+            },
+            {
+              "nodeId": "eq",
+              "typeId": "fx.eq",
+              "typeVersion": 1,
+              "name": "Tone EQ",
+              "bypass": false,
+              "parameters": {
+                "hpFreq": 0.0,
+                "lpFreq": 0.0,
+                "f1": 250.0,
+                "g1": -2.0,
+                "q1": 1.0,
+                "f2": 3000.0,
+                "g2": 3.0,
+                "q2": 1.0,
+                "f3": 8000.0,
+                "g3": 2.0,
+                "q3": 1.5,
+                "f4": 12000.0,
+                "g4": 0.0,
+                "q4": 1.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 470.0,
+                  "y": 140.0,
+                  "color": "#3EC4C4"
+                }
+              }
+            },
+            {
+              "nodeId": "ds",
+              "typeId": "fx.de_esser",
+              "typeVersion": 1,
+              "name": "De-Esser",
+              "bypass": false,
+              "parameters": {
+                "freqHz": 6500.0,
+                "thresholdDb": -24.100000000000001,
+                "ratio": 6.0,
+                "attackMs": 1.0,
+                "releaseMs": 80.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 640.0,
+                  "y": 140.0,
+                  "color": "#EB78A5"
+                }
+              }
+            },
+            {
+              "nodeId": "lim",
+              "typeId": "fx.limiter",
+              "typeVersion": 1,
+              "name": "Limiter",
+              "bypass": false,
+              "parameters": {
+                "thresholdDb": -3.0,
+                "ceilingDb": -0.5,
+                "releaseMs": 80.0,
+                "makeupDb": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 800.0,
+                  "y": 140.0,
+                  "color": "#FF8F2B"
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "hp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "hp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "comp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "comp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "eq",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.4",
+              "from": {
+                "nodeId": "eq",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "ds",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.5",
+              "from": {
+                "nodeId": "ds",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "lim",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.6",
+              "from": {
+                "nodeId": "lim",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.deess",
+            "name": "De-Ess",
+            "value": 0.53000000000000003,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "ds",
+                "paramId": "thresholdDb",
+                "minValue": -40.0,
+                "maxValue": -10.0,
+                "invert": false,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.5",
+        "name": "Modulated Filter",
+        "presetId": "preset.modulated_filter",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.5",
+          "name": "Modulated Filter",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 60.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 840.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "lfo",
+              "typeId": "fx.lfo",
+              "typeVersion": 1,
+              "name": "LFO",
+              "bypass": false,
+              "parameters": {
+                "rateHz": 4.0250000000000004,
+                "depth": 1.0,
+                "shape": "triangle",
+                "phase": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 320.0,
+                  "y": 280.0,
+                  "color": "#6EDCCD"
+                }
+              }
+            },
+            {
+              "nodeId": "lp",
+              "typeId": "fx.lowpass",
+              "typeVersion": 1,
+              "name": "Low-pass",
+              "bypass": false,
+              "parameters": {
+                "cutoffHz": 2600.0,
+                "q": 2.5
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 560.0,
+                  "y": 150.0,
+                  "color": "#3EC4C4"
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "lp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "lfo",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "lp",
+                "portId": "mod"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "lp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.sweep",
+            "name": "Sweep",
+            "value": 0.5,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "lfo",
+                "paramId": "rateHz",
+                "minValue": 0.050000000000000003,
+                "maxValue": 8.0,
+                "invert": false,
+                "curve": 1.0
+              },
+              {
+                "nodeId": "lp",
+                "paramId": "cutoffHz",
+                "minValue": 200.0,
+                "maxValue": 5000.0,
+                "invert": false,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.6",
+        "name": "Mid Side Processing",
+        "presetId": "preset.mid_side_processing",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.6",
+          "name": "Mid Side Processing",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 60.0,
+                  "y": 160.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 820.0,
+                  "y": 160.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "hp",
+              "typeId": "fx.highpass",
+              "typeVersion": 1,
+              "name": "Mono Low Cut",
+              "bypass": false,
+              "parameters": {
+                "cutoffHz": 30.0,
+                "q": 0.70709999999999995
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 300.0,
+                  "y": 160.0,
+                  "color": "#3EC4C4"
+                }
+              }
+            },
+            {
+              "nodeId": "ms",
+              "typeId": "fx.mid_side",
+              "typeVersion": 1,
+              "name": "Mid/Side",
+              "bypass": false,
+              "parameters": {
+                "width": 1.3999999999999999,
+                "balance": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 540.0,
+                  "y": 160.0,
+                  "color": "#A370E0"
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "hp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "hp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "ms",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "ms",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.width",
+            "name": "Width",
+            "value": 0.69999999999999996,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "ms",
+                "paramId": "width",
+                "minValue": 0.0,
+                "maxValue": 2.0,
+                "invert": false,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.7",
+        "name": "Dry Wet Reverb",
+        "presetId": "preset.dry_wet_reverb",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.7",
+          "name": "Dry Wet Reverb",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 40.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 1000.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "split",
+              "typeId": "fx.splitter",
+              "typeVersion": 1,
+              "name": "Splitter",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 250.0,
+                  "y": 150.0,
+                  "color": "#7A8CA8"
+                }
+              }
+            },
+            {
+              "nodeId": "rev",
+              "typeId": "fx.reverb",
+              "typeVersion": 1,
+              "name": "Reverb",
+              "bypass": false,
+              "parameters": {
+                "size": 0.69999999999999996,
+                "damping": 0.62000000000000011,
+                "predelayMs": 20.0,
+                "wet": 0.59999999999999998,
+                "width": 1.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 500.0,
+                  "y": 250.0,
+                  "color": "#A370E0"
+                }
+              }
+            },
+            {
+              "nodeId": "dw",
+              "typeId": "fx.dry_wet",
+              "typeVersion": 1,
+              "name": "Dry/Wet",
+              "bypass": false,
+              "parameters": {
+                "mix": 0.34999999999999998
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 760.0,
+                  "y": 150.0,
+                  "color": "#7A8CA8"
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "split",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "split",
+                "portId": "a"
+              },
+              "to": {
+                "nodeId": "dw",
+                "portId": "dry"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "split",
+                "portId": "b"
+              },
+              "to": {
+                "nodeId": "rev",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.4",
+              "from": {
+                "nodeId": "rev",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "dw",
+                "portId": "wet"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.5",
+              "from": {
+                "nodeId": "dw",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.space",
+            "name": "Space",
+            "value": 0.34999999999999998,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "dw",
+                "paramId": "mix",
+                "minValue": 0.0,
+                "maxValue": 1.0,
+                "invert": false,
+                "curve": 1.0
+              },
+              {
+                "nodeId": "rev",
+                "paramId": "damping",
+                "minValue": 0.10000000000000001,
+                "maxValue": 0.90000000000000002,
+                "invert": true,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.8",
+        "name": "Sidechain Dynamics",
+        "presetId": "preset.sidechain_dynamics",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.8",
+          "name": "Sidechain Dynamics",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 40.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 960.0,
+                  "y": 150.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "sci",
+              "typeId": "fx.sidechain_input",
+              "typeVersion": 1,
+              "name": "Sidechain Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 260.0,
+                  "y": 280.0,
+                  "color": "#EEC64E"
+                }
+              }
+            },
+            {
+              "nodeId": "comp",
+              "typeId": "fx.compressor",
+              "typeVersion": 1,
+              "name": "Ducking Comp",
+              "bypass": false,
+              "parameters": {
+                "thresholdDb": -20.0,
+                "ratio": 11.0,
+                "attackMs": 3.0,
+                "releaseMs": 120.0,
+                "kneeDb": 6.0,
+                "makeupDb": 3.0,
+                "lookaheadMs": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 480.0,
+                  "y": 150.0,
+                  "color": "#FF8F2B"
+                }
+              }
+            },
+            {
+              "nodeId": "lim",
+              "typeId": "fx.limiter",
+              "typeVersion": 1,
+              "name": "Safety Limiter",
+              "bypass": false,
+              "parameters": {
+                "thresholdDb": -1.0,
+                "ceilingDb": -0.29999999999999999,
+                "releaseMs": 60.0,
+                "makeupDb": 0.0
+              },
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 720.0,
+                  "y": 150.0,
+                  "color": "#FF8F2B"
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "sci",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "comp",
+                "portId": "sidechain"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "comp",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "comp",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "lim",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.4",
+              "from": {
+                "nodeId": "lim",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [
+          {
+            "id": "macro.duck",
+            "name": "Duck",
+            "value": 0.5,
+            "minValue": 0.0,
+            "maxValue": 1.0,
+            "defaultValue": 0.0,
+            "mappings": [
+              {
+                "nodeId": "comp",
+                "paramId": "thresholdDb",
+                "minValue": -40.0,
+                "maxValue": 0.0,
+                "invert": false,
+                "curve": 1.0
+              },
+              {
+                "nodeId": "comp",
+                "paramId": "ratio",
+                "minValue": 2.0,
+                "maxValue": 20.0,
+                "invert": false,
+                "curve": 1.0
+              }
+            ]
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "schemaVersion": 1,
+        "id": "fxgrid.meters",
+        "name": "Meter FX",
+        "bypass": false,
+        "graph": {
+          "schemaVersion": 1,
+          "graphId": "fxgrid.meters",
+          "name": "Meter FX",
+          "graphVersion": 1,
+          "domain": "fx",
+          "processing": {
+            "pdcEnabled": true,
+            "maxBlockFrames": 512,
+            "maxEventsPerBlock": 256
+          },
+          "nodes": [
+            {
+              "nodeId": "in",
+              "typeId": "fx.audio_input",
+              "typeVersion": 1,
+              "name": "Audio Input",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 60.0,
+                  "y": 160.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "out",
+              "typeId": "fx.audio_output",
+              "typeVersion": 1,
+              "name": "Audio Output",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 860.0,
+                  "y": 160.0,
+                  "color": "#52A2F0"
+                }
+              }
+            },
+            {
+              "nodeId": "scope",
+              "typeId": "fx.oscilloscope",
+              "typeVersion": 1,
+              "name": "Oscilloscope",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 320.0,
+                  "y": 160.0,
+                  "color": "#EEC64E"
+                }
+              }
+            },
+            {
+              "nodeId": "peak",
+              "typeId": "fx.peak_meter",
+              "typeVersion": 1,
+              "name": "Peak Meter",
+              "bypass": false,
+              "parameters": {},
+              "state": {},
+              "metadata": {
+                "ui": {
+                  "x": 600.0,
+                  "y": 160.0,
+                  "color": "#EEC64E"
+                }
+              }
+            }
+          ],
+          "connections": [
+            {
+              "edgeId": "e.1",
+              "from": {
+                "nodeId": "in",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "scope",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.2",
+              "from": {
+                "nodeId": "scope",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "peak",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            },
+            {
+              "edgeId": "e.3",
+              "from": {
+                "nodeId": "peak",
+                "portId": "out"
+              },
+              "to": {
+                "nodeId": "out",
+                "portId": "in"
+              },
+              "feedback": false,
+              "feedbackGain": 1.0,
+              "metadata": {}
+            }
+          ],
+          "automation": [],
+          "subgraphs": [],
+          "resources": [],
+          "metadata": {}
+        },
+        "macros": [],
+        "metadata": {}
+      }
+    ]
+  }
+}

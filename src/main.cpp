@@ -226,6 +226,10 @@ std::unique_ptr<daw::audio::WasapiEngine> attachAudio(Dispatcher& d, bool enable
     d.transport.capturePluginState = [eng](int64_t trackId, int64_t effectId, std::string& out, std::string& e) {
         return eng->capturePluginStateFor(trackId, effectId, out, e);
     };
+    d.transport.routingEngineInfo = [eng]() -> std::string { return eng->routingEngineInfoJson(); };
+    d.transport.routingLevels = [eng]() -> std::string { return eng->routingLevelsJson(); };
+    d.transport.fxGridEngineInfo = [eng]() -> std::string { return eng->fxGridEngineInfoJson(); };
+    d.transport.fxGridLevels = [eng]() -> std::string { return eng->fxGridLevelsJson(); };
     std::string err;
     if (!eng->start(-1, err)) {
         std::cerr << "[daw] WASAPI no disponible: " << err << " (se continúa sin reproducción en vivo)\n";

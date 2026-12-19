@@ -1,5 +1,7 @@
 # MCP_SHARED_SESSION_GUIDE - `daw.exe mcp` sobre sesion compartida (Fase 2B.2)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Estado:** implementado en Fase 2B.2 (aprobada, commit `9624806`) y ampliado de forma aditiva en Fase 2B.3 (2026-12-17, pendiente de aprobacion): capability `clients.v1`/RPC `session.clients`, detalle `details.simulate` en eventos `command`, reenvio de eventos reales a Studio para Live Follow. **OpenCode CLI real v2.5.0 se probo end-to-end en 2B.3 en este entorno** usando la configuracion MCP local de la seccion 4: `opencode run --standalone --auto` llamo `session.status` y `track.create`, creo `"OpenCode Track"` y el cliente aparecio en `session.clients` con label `OpenCode Agent`/perfil `editor` (evidencia `phase2b3/opencode_e2e.{json,log}`). Es una prueba puntual de este entorno, no una certificacion de todos los proveedores/modelos; el servidor MCP conectado sigue hablando JSON-RPC 2.0 por stdio (initialize, tools/list, tools/call, ping, notifications/message).
 - **Codigo:** `src/client/ConnectedMcpServer.{hpp,cpp}`, `src/main.cpp` (`runMcpConnected`), `src/ai/McpServer.{hpp,cpp}` (standalone), `src/core/Commands.cpp` (`allCommandSpecs`, `specToInputSchema`).
 
@@ -115,3 +117,11 @@ Pasos reproducibles:
 - La etiqueta (`label`) es un metadato declarado por el cliente; el servidor emite `actor/clientId/profile` y los permisos. Studio sanea/acota la etiqueta para mostrarla y no infiere si el cliente es una IA ni que proveedor/modelo usa.
 - Los eventos `command` llevan `details.simulate` (y `expectedRevision`/`failedIndex` si aplica) para que Studio muestre simulacion/conflicto/error real sin falsos highlights. Los `changeset` no cambian.
 - Un agente que quiera ser observable correctamente debe usar `--label` estable, conservar `resumeToken` (identidad logica), enviar `expectedRevision`/`opId` cuando corresponda y evitar reintentos ciegos tras `OUTCOME_UNKNOWN`; todo sigue igual que en 2B.2. No existe API para controlar la UI de Studio ni para detener agentes (2B.9).
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+MCP expone `fxgrid.*` (tools/list) con los mismos permisos/errores estructurados que el resto; ejemplos: `fxgrid.create`, `fxgrid.add_node`, `fxgrid.load_preset`, `fxgrid.get_latency`, `fxgrid.get_levels`.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

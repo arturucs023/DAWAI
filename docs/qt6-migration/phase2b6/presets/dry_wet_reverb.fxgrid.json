@@ -1,0 +1,210 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.dry_wet_reverb",
+  "name": "Dry/Wet Reverb",
+  "description": "Reverb con predelay (PDC 960 muestras) y mezcla Dry/Wet con macro Space.",
+  "category": "Time",
+  "tags": [
+    "fxgrid",
+    "2b6",
+    "dry_wet_reverb"
+  ],
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "fxgrid.dry_wet_reverb",
+    "name": "Preset Dry Wet Reverb",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "typeVersion": 1,
+        "name": "Audio Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "typeVersion": 1,
+        "name": "Audio Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "split",
+        "typeId": "fx.splitter",
+        "typeVersion": 1,
+        "name": "Splitter",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 240.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "rev",
+        "typeId": "fx.reverb",
+        "typeVersion": 1,
+        "name": "Reverb",
+        "bypass": false,
+        "parameters": {
+          "size": 0.69999999999999996,
+          "damping": 0.62000000000000011,
+          "predelayMs": 20.0,
+          "wet": 0.59999999999999998,
+          "width": 1.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 480.0,
+            "y": 290.0
+          }
+        }
+      },
+      {
+        "nodeId": "dw",
+        "typeId": "fx.dry_wet",
+        "typeVersion": 1,
+        "name": "Dry/Wet",
+        "bypass": false,
+        "parameters": {
+          "mix": 0.34999999999999998
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 740.0,
+            "y": 180.0
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e.1",
+        "from": {
+          "nodeId": "in",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "split",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.2",
+        "from": {
+          "nodeId": "split",
+          "portId": "a"
+        },
+        "to": {
+          "nodeId": "dw",
+          "portId": "dry"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.3",
+        "from": {
+          "nodeId": "split",
+          "portId": "b"
+        },
+        "to": {
+          "nodeId": "rev",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.4",
+        "from": {
+          "nodeId": "rev",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "dw",
+          "portId": "wet"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.5",
+        "from": {
+          "nodeId": "dw",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {}
+  },
+  "macros": [
+    {
+      "id": "macro.space",
+      "name": "Space",
+      "value": 0.34999999999999998,
+      "minValue": 0.0,
+      "maxValue": 1.0,
+      "defaultValue": 0.0,
+      "mappings": [
+        {
+          "nodeId": "dw",
+          "paramId": "mix",
+          "minValue": 0.0,
+          "maxValue": 1.0,
+          "invert": false,
+          "curve": 1.0
+        },
+        {
+          "nodeId": "rev",
+          "paramId": "damping",
+          "minValue": 0.10000000000000001,
+          "maxValue": 0.90000000000000002,
+          "invert": true,
+          "curve": 1.0
+        }
+      ]
+    }
+  ],
+  "metadata": {},
+  "dependencies": [],
+  "compatibility": {
+    "minProjectFormat": 8,
+    "graphSchemaVersion": 1,
+    "fxGridSchemaVersion": 1
+  }
+}

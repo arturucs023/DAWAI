@@ -1,5 +1,7 @@
 # CLIENT_INTEGRATION_GUIDE - GUI, CLI, API, SDK y C++ sobre sesiones compartidas (Fase 2B.2)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Estado:** implementado y probado en Fase 2B.2 (aprobada, commit `9624806`) y ampliado en Fase 2B.3 (2026-12-17, Live Agent Follow, pendiente de aprobacion) con presencia `session.clients` (`clients.v1`), detalle `details.simulate` en eventos `command`, helper SDK `clients()` y prueba real de OpenCode v2.5.0. El contrato de identidad/permisos/confirm se conserva.
 - **Regla comun:** el cliente no elige `actor`/`permissions`/`confirm`; el daemon los deriva del token de sesion. Los tokens se leen de ficheros y no se imprimen en logs. Las operaciones destructivas remotas devuelven `CONFIRMATION_REQUIRED` hasta 2B.9. Los clientes no deben reintentar automaticamente mutaciones con resultado incierto (`OUTCOME_UNKNOWN`).
 
@@ -259,3 +261,11 @@ stream.start("dawai-core", daemonToken, sessionId, sessionToken, c.resumeToken()
 - **Limites de presentacion:** actividad 200 grupos, highlights 256, agrupacion por lotes/ventana temporal (800 ms), historial del journal recuperado acotado (80 eventos) y marcado como historial; no es auditoria permanente ni replay/undo atribuido (2B.9).
 - **OpenCode:** en este entorno se probo OpenCode CLI real v2.5.0 con configuracion MCP local (`opencode.json` con `daw.exe mcp --connect ... --label "OpenCode Agent" --profile editor`): llamo `session.status` y `track.create`, creo `"OpenCode Track"` y aparecio en `session.clients`. Evidencia en `phase2b3/opencode_e2e.{json,log}`; es una prueba puntual, no una certificacion de todos los proveedores/modelos. La configuracion reproducible sigue en `MCP_SHARED_SESSION_GUIDE.md`.
 - **Operaciones musicales futuras:** toda funcionalidad de edicion nueva (Arrangement, fades, ripple, tempo map, freeze, etc.) debera tener equivalente MCP/API/CLI/SDK ademas de UI; ver `ARRANGEMENT_FEATURE_SPECIFICATION.md`. 2B.3 no implementa ninguna.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+Clientes pueden crear/editar dispositivos FX Grid y automatizacion `fxgridParam`/`fxgridMacro`; los clientes GUI reciben ChangeSets `fxgrid` incrementales y el snapshot incluye `fxGrids`/`masterEffects`.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

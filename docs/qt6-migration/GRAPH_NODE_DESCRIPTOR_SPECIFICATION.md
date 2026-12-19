@@ -1,5 +1,7 @@
 # GRAPH_NODE_DESCRIPTOR_SPECIFICATION — Puertos, parámetros y descriptores (Fase 2B.4)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fecha:** 2026-12-18
 - **Estado:** implementado en `src/graph/NodeRegistry.{hpp,cpp}`, `src/graph/BuiltinNodes.cpp` y `src/graph/GraphApi.cpp`.
 - **Regla de seguridad:** los descriptores son **datos puros**. Un JSON de grafo/preset/descriptor nunca registra tipos, no ejecuta código y no carga plugins/librerías. El único punto de registro C++ es `NodeRegistry::registerDescriptor()`; un descriptor externo sin runtime real (`runtimeAvailable=false`) es rechazado por la validación (`GRAPH_RUNTIME_TYPE_UNSUPPORTED`).
@@ -199,3 +201,11 @@ Todas las entradas están registradas con `version=1` y `runtimeAvailable=true`.
 - No hay todavía descriptores para efectos nativos existentes (EQ, compresor, reverb...), plugins VST3/CLAP, sidechain/audio multi, polifonía ni síntesis avanzada. Se incorporarán en 2B.6/2B.7 con implementación real y pruebas; no se publican descriptores vacíos.
 - Los contratos MPE/expresión por nota se preparan con `scope: per_voice` e IDs estables de nodo/puerto/parámetro; no hay soporte MPE completo en 2B.4.
 - Los descriptores JSON de agentes podrán crecer de forma aditiva con nuevos campos versionados; un consumidor debe ignorar campos desconocidos que no comprenda y comprobar `descriptorSchemaVersion`.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+Los descriptores FX incluyen latencia declarada (`fixedLatencyMs`, `latencyParamIsMilliseconds`), `description` semantica por parametro, `enumValues` y `restrictions`; `fxgrid.describe_node_type` los publica completos.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

@@ -1,5 +1,7 @@
 # AGENT_LIVE_FOLLOW_ARCHITECTURE - Live Agent Follow (Fase 2B.3)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Estado:** implementado en Fase 2B.3 (2026-12-17) sobre la base aprobada de 2B.2 (`9624806`). **No es UI final de producto** (Fase 3) ni implementa 2B.4+, 2B.9 ni aprobaciones/control de agentes.
 - **Principio:** la capa de Live Follow es **solo presentacion**. Consume eventos reales de la sesion compartida, identifica clientes por identidades emitidas por el servidor, agrupa actividad, genera highlights temporales y solicitudes de navegacion semantica; **nunca muta el proyecto, nunca ejecuta comandos desde texto mostrado, nunca simula raton/teclado o coordenadas de pantalla y nunca ralentiza artificialmente al agente**.
 - **Model-agnostic:** no existe dependencia obligatoria de LLM, proveedor, OpenCode ni ChatGPT/Claude. Cualquier cliente MCP/API/CLI/SDK que use el daemon es observable; no se infiere si un cliente es una IA ni se afirma compatibilidad de proveedores.
@@ -114,7 +116,7 @@ Superficie (`followSurface`, preferencia persistente):
 ## 4. Navegacion semantica (resumen; contrato completo en `SEMANTIC_NAVIGATION_CONTRACT.md`)
 
 - `SemanticNavigationRequest` contiene `target`, `available`, ids estables (`trackId`, `clipId`, `noteId`, `effectId`), `instrumentId`, `parameter`, rango temporal (`startTick/endTick`), `actor/clientId/revision/eventSeq`, `reason`, `priority`, `batch`, `operation`.
-- Dominios implementados en la superficie de validacion: Arrangement, Overview, Piano Roll, Channel Rack, Mixer, Device Rack, Automation. **Routing Grid, FX Grid, Sound Grid y AI Producer existen solo como contrato futuro** (`editorTargetAvailable=false`; un request a esos destinos se suprime con `EDITOR_NOT_AVAILABLE`).
+- Dominios implementados en la superficie de validacion: Arrangement, Overview, Piano Roll, Channel Rack, Mixer, Device Rack, Automation, Routing Grid (2B.5) y FX Grid (2B.6). **Sound Grid y AI Producer siguen como contrato futuro** (`editorTargetAvailable=false`; un request a esos destinos se suprime con `EDITOR_NOT_AVAILABLE`).
 - Cambios de dominio observados en la demo real: `track.create` → Arrangement; `midi.add_note`/edicion de notas → Piano Roll; `instrument.*`/`effects.*` → Device Rack; `mixer.*` → Mixer; `automation.*` → Automation; metadatos de proyecto/marcadores → Arrangement; `transport.play/stop`, render/jobs/sesion/permisos se registran sin navegar.
 - **Transiciones de dominio:** si la peticion apunta al mismo editor y misma seleccion, no se emite una nueva solicitud ni se anima por cada nota/parametro; esto evita spam en rafagas de cientos/miles de operaciones. `navigationRequested`, `navigationApplied` y `navigationSuppressed(request, reason)` permiten auditar y testear (`SUSPENDED`, `MODE_OVERVIEW`, `MODE_FREE_NAVIGATION`, `SURFACE_HIGHLIGHTS_ONLY`, `SURFACE_ACTIVITY_ONLY`, `EDITOR_NOT_AVAILABLE`, `CLIENT_NOT_FOLLOWED`).
 - No hay coordenadas de pantalla, eventos de raton simulados ni automatizacion de widgets; los editores consumen el contrato por ids/entidades.
@@ -163,3 +165,11 @@ Superficie (`followSurface`, preferencia persistente):
 
 - Nuevos: `src/ui/app/AgentActivityController.{hpp,cpp}`, `src/ui/app/SemanticNavigation.{hpp,cpp}`, `src/ui/models/AgentActivityModels.{hpp,cpp}`, `src/ui/items/MidiPreviewItem.{hpp,cpp}`, `src/ui/qml/FollowValidationSurface.qml`, `tests/qt/tst_live_follow.cpp`, `tests/qt/tst_live_follow_ui.cpp`, `tests/qt/bench_live_follow.cpp`, `tests/python/test_live_follow_core.py`, `tests/python/test_live_follow_studio.py`, `scripts/phase2b3_{live_follow_demo,bench,validate,opencode_check}.py`.
 - Modificados (aditivos/correctivos): `src/core/session/{SessionTypes,SessionManager,ProjectSession}.{hpp,cpp}`, `src/daemon/main.cpp`, `src/client/CoreClient.{hpp,cpp}`, `sdk/python/dawai.py`, `src/ui/bridge/{CommandTransport,IpcTransport,DispatcherClient}.{hpp,cpp}`, `src/ui/app/{AppController,ProjectController}.{hpp,cpp}`, `src/ui/models/{TrackListModel,MidiNoteModel}.{hpp,cpp}`, `src/ui/main.cpp`, `src/ui/qml/Main.qml`, `CMakeLists.txt`.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+`EditorTarget::FxGrid` pasa a estar disponible. ChangeSets topic `fxgrid` generan ActivityKind::FxGrid, highlights `fxgrid_node/connection/macro` y navegacion con `fxGridId/fxGridEntityType`, respetando pausa, superficies, resync y reconnect.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

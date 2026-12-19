@@ -1,0 +1,3 @@
+$ C:\Users\artur\Documents\projects\DAW\build\qt-release\Release\tst_fxgrid_ui.exe -o C:\Users\artur\Documents\projects\DAW\docs\qt6-migration\phase2b6\logs\tst_fxgrid_ui-qtest.txt,txt
+
+[exit=0 wall=1.8s]

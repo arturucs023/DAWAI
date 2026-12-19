@@ -2,6 +2,7 @@
 // Interfaz interna entre GraphRuntime y los nodos nativos. No forma parte de
 // la API pública estable; no se serializa ni se expone a agentes.
 #include "graph/GraphCompiler.hpp"
+#include <array>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -21,10 +22,18 @@ struct EventList {
     void clear() { count = 0; }
 };
 
+inline constexpr int kAnalyzerWaveformCapacity = 256;
+
 struct AnalyzerSlot {
     std::atomic<double> peak{0.0};
+    std::atomic<double> peakL{0.0};
+    std::atomic<double> peakR{0.0};
     std::atomic<double> sumSquares{0.0};
     std::atomic<uint64_t> samples{0};
+    std::atomic<bool> clipped{false};
+    std::atomic<double> gainReductionDb{0.0};
+    std::array<std::atomic<float>, kAnalyzerWaveformCapacity> waveform{};
+    std::atomic<uint32_t> waveformWrite{0};
 };
 
 class NodeProcessContext {
@@ -54,7 +63,9 @@ public:
 
     virtual const float* externalStereoInput() const = 0; // interleaved, o nullptr
     virtual const float* externalMonoInput() const = 0;   // mono, o nullptr
-    virtual float* masterOutput() const = 0;              // estéreo interleaved del bloque
+    virtual const float* externalSidechainInput() const { return nullptr; }
+    virtual float* masterOutput() const = 0;
+    virtual AnalyzerSlot* analyzerSlot() const { return nullptr; }              // estéreo interleaved del bloque
 
     virtual void countEventOverflow(int count = 1) const = 0;
     virtual void countDroppedEvents(int count = 1) const = 0;
@@ -80,6 +91,7 @@ public:
     virtual void process(const NodeProcessContext& ctx) = 0;
     virtual const EventList* capturedEvents() const { return nullptr; }
     virtual uint64_t droppedEvents() const { return 0; }
+    virtual double gainReductionDb() const { return 0.0; }
 };
 
 std::unique_ptr<NodeRuntime> createBuiltinNodeRuntime(const std::string& typeId, std::string& error);

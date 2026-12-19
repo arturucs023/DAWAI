@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.warm_saturation",
+  "name": "Warm Saturation",
+  "description": "Saturacion suave con paso alto/bajo y macro Warmth.",
+  "category": "Distortion",
+  "tags": [
+    "fxgrid",
+    "2b6",
+    "warm_saturation"
+  ],
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "fxgrid.warm_saturation",
+    "name": "Preset Warm Saturation",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "typeVersion": 1,
+        "name": "Audio Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "typeVersion": 1,
+        "name": "Audio Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "hp",
+        "typeId": "fx.highpass",
+        "typeVersion": 1,
+        "name": "High-pass",
+        "bypass": false,
+        "parameters": {
+          "cutoffHz": 80.0,
+          "q": 0.70709999999999995
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 250.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "sat",
+        "typeId": "fx.saturation",
+        "typeVersion": 1,
+        "name": "Saturation",
+        "bypass": false,
+        "parameters": {
+          "driveDb": 12.0,
+          "mode": 0.0,
+          "mix": 0.84999999999999998,
+          "outputDb": -3.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 480.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "lp",
+        "typeId": "fx.lowpass",
+        "typeVersion": 1,
+        "name": "Tone",
+        "bypass": false,
+        "parameters": {
+          "cutoffHz": 9000.0,
+          "q": 0.70709999999999995
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 710.0,
+            "y": 180.0
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e.1",
+        "from": {
+          "nodeId": "in",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "hp",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.2",
+        "from": {
+          "nodeId": "hp",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "sat",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.3",
+        "from": {
+          "nodeId": "sat",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "lp",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.4",
+        "from": {
+          "nodeId": "lp",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {}
+  },
+  "macros": [
+    {
+      "id": "macro.warmth",
+      "name": "Warmth",
+      "value": 0.5,
+      "minValue": 0.0,
+      "maxValue": 1.0,
+      "defaultValue": 0.0,
+      "mappings": [
+        {
+          "nodeId": "sat",
+          "paramId": "driveDb",
+          "minValue": 0.0,
+          "maxValue": 24.0,
+          "invert": false,
+          "curve": 1.0
+        },
+        {
+          "nodeId": "sat",
+          "paramId": "outputDb",
+          "minValue": 0.0,
+          "maxValue": -6.0,
+          "invert": false,
+          "curve": 1.0
+        }
+      ]
+    }
+  ],
+  "metadata": {},
+  "dependencies": [],
+  "compatibility": {
+    "minProjectFormat": 8,
+    "graphSchemaVersion": 1,
+    "fxGridSchemaVersion": 1
+  }
+}

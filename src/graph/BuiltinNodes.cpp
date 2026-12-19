@@ -1,4 +1,5 @@
 #include "graph/BuiltinNodes.hpp"
+#include "graph/FxNodes.hpp"
 #include "graph/NodeRuntimeInternal.hpp"
 #include "dsp/DspPrimitives.hpp"
 #include <algorithm>
@@ -1066,6 +1067,7 @@ size_t estimateBuiltinNodeStateBytes(const std::string& typeId,
                                      int sampleRate, int maxBlockFrames, int maxEventsPerBlock) {
     (void)maxBlockFrames;
     if (sampleRate <= 0) sampleRate = 48000;
+    if (isFxNodeType(typeId)) return estimateFxNodeStateBytes(typeId, effectiveParams, sampleRate, maxBlockFrames, maxEventsPerBlock);
     if (isRoutingNodeType(typeId)) {
         int64_t latency = 0;
         for (const auto& kv : effectiveParams) {
@@ -1112,6 +1114,7 @@ int paramIndexById(const CompiledNode& node, const std::string& paramId) {
 
 std::unique_ptr<NodeRuntime> createBuiltinNodeRuntime(const std::string& typeId, std::string& error) {
     if (isRoutingNodeType(typeId)) return createRoutingNodeRuntime(typeId, error);
+    if (isFxNodeType(typeId)) return createFxNodeRuntime(typeId, error);
     if (typeId == "io.audio_input") return std::make_unique<AudioInputStereoRuntime>();
     if (typeId == "io.audio_input_mono") return std::make_unique<AudioInputMonoRuntime>();
     if (typeId == "io.audio_output") return std::make_unique<AudioOutputRuntime>();

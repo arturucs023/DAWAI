@@ -261,3 +261,10 @@ El prototipo `dawai-design-preview` (secciones anteriores) conserva su persisten
 - El shell Qt de validacion (`src/ui/qml/Main.qml` + `FollowValidationSurface.qml`) incorpora el editor `Routing Grid` como cuarto destino modular junto a Arrangement/Piano Roll/Channel Rack/Device Rack/Mixer/Automation. La superficie `RoutingGridSurface.qml` tiene toolbar compacta, canvas central y un inspector lateral ocultable/adaptativo (232-310 px logicos segun ancho); se toman capturas reales a 1280x720 (sin inspector), 1920x1080 y 2560x1440 (con inspector) y DPI 150 % (ventana logica 1280x720 -> 1920x1080 fisica).
 - `GraphCanvas.qml` + `GraphCanvasItem` (Scene Graph, un `QSGGeometryNode`) se disenan como **base reutilizable** para futuros FX Grid (2B.6) y Sound Grid (2B.7): el dibujo de rejilla/cables/tarjetas/puertos/medidores/marquee es independiente del dominio y se conecta via `RoutingController` como adaptador actual.
 - Requisito tecnico: el canvas no se dibuja con el renderer software de Qt; en escritorio Windows se usa RHI OpenGL (`QSG_RHI_BACKEND=opengl`, fijado por defecto en `main.cpp` si no hay backend explicito). En el prototipo `dawai-design-preview` no se cambia ningun workspace ni layout; el diseno final de workspaces/docking sigue siendo Fase 3.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+- La superficie `FxGridSurface.qml` se integra en el shell de validacion como editor modular junto a Routing Grid, reutilizando `GraphCanvasItem`/`GraphCanvas.qml` mediante un proxy generico de controlador (`RoutingController` y `FxGridController`). Incluye barra superior, selector de instancias, biblioteca de 80 modulos reales, canvas, inspector con parametros/telemetria/macros, guardado/carga de presets y Live Follow `EditorTarget::FxGrid`; Device Rack expone tarjeta FX Grid para abrir/crear dispositivos.
+- El diseno final de workspaces acoplables/docking sigue siendo Fase 3; esta superficie es shell de validacion 2B.6. Evidencia: `FX_GRID_UX.md`, `PHASE_2B6_REPORT.md` y `phase2b6/`.

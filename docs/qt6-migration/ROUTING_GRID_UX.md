@@ -1,5 +1,7 @@
 # UX del Routing Grid (Fase 2B.5)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Identidad visual:** A1 Modular Dark (aprobada en Fase 2A), Inter, iconos Lucide, acento naranja `#FF8F2B`, superficies `#18191E/#23242C/#2B2D37`, líneas `#3A3D4A`, textos `#E9EBF1/#9AA0B2`, semántica verde/azul/rojo/amarillo.
 - **Superficie:** `src/ui/qml/RoutingGridSurface.qml` (shell de validación 2B.5, no UI final de producto).
 - **Evidencia visual real:** `docs/qt6-migration/phase2b5/routing_grid_*.png` (ventana real, `QT_QPA_PLATFORM=windows`, `QSG_RHI_BACKEND=opengl`, sin mockups).
@@ -140,3 +142,11 @@ Ayuda breve, latencia/PDC por nodo (muestras y llegada) y lista de atajos de tec
 - El backend software de Qt no dibuja el canvas (`QSGGeometryNode` personalizado); en entornos sin RHI OpenGL (p. ej. `offscreen` en CI) la UI muestra las etiquetas/paneles pero no la geometría del grafo. En escritorio Windows se usa OpenGL por defecto.
 - El teclado del canvas requiere foco del item; los campos de texto capturan sus propias teclas (atajos deshabilitados mientras se escribe).
 - No se muestra animación de flujo de señal decorativa; la actividad visual depende de niveles reales del motor.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+La UI Routing Grid comparte `GraphCanvasItem` con la nueva superficie FX Grid; el componente comun soporta ambos dominios sin duplicar dibujo Scene Graph.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

@@ -9,6 +9,7 @@
 #include <QString>
 
 #include "ui/app/AgentActivityController.hpp"
+#include "ui/app/FxGridController.hpp"
 #include "ui/app/MeterBridge.hpp"
 #include "ui/app/PluginEditorBridge.hpp"
 #include "ui/app/ProjectController.hpp"
@@ -29,6 +30,7 @@ class AppController : public QObject {
     Q_PROPERTY(daw::ui::WorkspaceState* workspace READ workspace CONSTANT)
     Q_PROPERTY(daw::ui::AgentActivityController* agentActivity READ agentActivity CONSTANT)
     Q_PROPERTY(daw::ui::RoutingController* routing READ routing CONSTANT)
+    Q_PROPERTY(daw::ui::FxGridController* fxGrid READ fxGrid CONSTANT)
     Q_PROPERTY(bool connectedMode READ connectedMode NOTIFY connectedModeChanged)
     Q_PROPERTY(QString authorizedSessionsJson READ authorizedSessionsJson NOTIFY authorizedSessionsChanged)
 
@@ -43,6 +45,7 @@ public:
     WorkspaceState* workspace() const { return m_workspace; }
     AgentActivityController* agentActivity() const { return m_agent; }
     RoutingController* routing() const { return m_routing; }
+    FxGridController* fxGrid() const { return m_fxGrid; }
     MeterBridge* meter() const { return m_meter; }
     PluginEditorBridge* editorBridge() const { return m_editorBridge; }
     bool connectedMode() const { return m_connectedMode; }
@@ -91,6 +94,7 @@ private:
     TransportController* m_transport = nullptr;
     AgentActivityController* m_agent = nullptr;
     RoutingController* m_routing = nullptr;
+    FxGridController* m_fxGrid = nullptr;
     bool m_connectedMode = false;
     QString m_authorizedSessionsJson;
     QString m_lastConnectionState;

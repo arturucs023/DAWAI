@@ -43,6 +43,7 @@ struct CompiledNode {
     std::string name;
     int typeVersion = 1;
     bool bypass = false;
+    json::Value state = json::Value::object();
     std::vector<CompiledPort> inputPorts;
     std::vector<CompiledPort> outputPorts;
     std::vector<CompiledInputBinding> inputs; // misma longitud que inputPorts

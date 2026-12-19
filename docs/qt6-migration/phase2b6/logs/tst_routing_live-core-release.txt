@@ -1,0 +1,5 @@
+$ C:\Users\artur\Documents\projects\DAW\build\core-release\Release\tst_routing_live.exe
+[routing-live] dispositivo: Headphone (Realtek(R) Audio) @ 48000 Hz
+RESULTADO routing live: 43 ok, 0 fallos
+
+[exit=0 wall=1.0s]

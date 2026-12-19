@@ -1,8 +1,10 @@
 # PHASE_2B_IMPLEMENTATION_PLAN — Shared Core, Live AI & Modular Architecture
 
-- **Fecha:** 2026-12-17 (actualizado 2026-12-18 tras Fase 2B.5)
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
+- **Fecha:** 2026-12-17 (actualizado 2026-12-19 tras Fase 2B.6)
 - **Rama:** `feature/qt6-migration` · **Base:** commit `dadaad8` (Fase 2A aprobada; dirección visual A1 Modular Dark por defecto, A2/A3 seleccionables).
-- **Estado:** plan posterior a la auditoria `PHASE_2B_AUDIT.md` (2B.0). **Ejecutadas y aprobadas:** 2B.0, 2B.1 (`ae68003`), 2B.2 (`9624806`), 2B.3 (`67e5e0f`, + ajuste `20b9872`) y 2B.4 (`00817f9`). **Ejecutada y pendiente de aprobacion explicita:** **2B.5 - Routing Grid** (2026-12-18): RoutingGraph autoritativo en `Project` v8, migracion v1..v7 y escritor v7/v8, 16 comandos `routing.*` (180 totales), ejecucion real en `BlockRenderer`/WASAPI con PDC/sidechain/hot params/crossfade, Routing Grid Qt sobre Scene Graph reutilizable, Live Follow, pruebas y evidencia. **No iniciadas:** 2B.6-2B.10 ni Fase 3. El formato de proyecto es **v8** (se escribe v7 si no hay perdida).
+- **Estado:** plan posterior a la auditoria `PHASE_2B_AUDIT.md` (2B.0). **Ejecutadas y aprobadas:** 2B.0, 2B.1 (`ae68003`), 2B.2 (`9624806`), 2B.3 (`67e5e0f`, + ajuste `20b9872`) y 2B.4 (`00817f9`). **Ejecutadas y pendientes de aprobacion explicita:** **2B.5 - Routing Grid** (2026-12-18): RoutingGraph autoritativo en `Project` v8, migracion v1..v7 y escritor v7/v8, 16 comandos `routing.*` (180 totales), ejecucion real en `BlockRenderer`/WASAPI con PDC/sidechain/hot params/crossfade, Routing Grid Qt sobre Scene Graph reutilizable, Live Follow, pruebas y evidencia; **2B.6 - FX Grid** (2026-12-19): `dawdsp` compartido con los 18 efectos y paridad numerica, 80 tipos de nodo FX reales, dispositivo insertable en pistas/buses/returns/Master, PDC interno/global, sidechain, macros/automatizacion, presets v1, 26 comandos `fxgrid.*` (206 totales), editor Qt sobre `GraphCanvas`, Live Follow `EditorTarget::FxGrid`, 8 presets demo y evidencia en `phase2b6/`. **No iniciadas:** 2B.7-2B.10 ni Fase 3. El formato de proyecto es **v8** (se escribe v7 si no hay perdida).
 - **Regla de ejecución:** una subfase = un commit independiente + informe (`PHASE_2Bn_REPORT.md`) + guía de aprendizaje (`LEARNING_GUIDE_PHASE_2Bn.md`) + pruebas y evidencia. No se declara una subfase completada sin compilación Release/Debug/core-only, suite del núcleo y tests nuevos en verde, y sin documentar límites reales.
 - **Criterio rector:** mantener C++20 sin Qt en el núcleo/daemon/grafos, preservar los 164 comandos y los 516 checks actuales, no duplicar lógica musical entre GUI/MCP/API/SDK, no simular capacidades, no romper la GUI Win32 (`daw-gui`) ni los modos standalone/headless.
 
@@ -172,6 +174,8 @@ Conexiones IPC (I/O threads)
 
 ## 4. Plan detallado por subfases
 
+> **Estado tras 2B.6:** 2B.5 - Routing Grid y 2B.6 - FX Grid estan **ejecutadas (2026-12-18 / 2026-12-19) y pendientes de aprobacion explicita**; las subfases 2B.7-2B.10 y Fase 3 siguen sin iniciar y conservan caracter de propuesta. Ver `PHASE_2B5_REPORT.md`, `ROUTING_*_*.md`, `phase2b5/`, `PHASE_2B6_REPORT.md`, `FX_GRID_*.md`, `PLUGIN_GRID_INTEGRATION.md` y `phase2b6/`.
+
 > **Estado tras 2B.5:** 2B.5 - Routing Grid esta **ejecutada (2026-12-18) y pendiente de aprobacion explicita**; las subfases 2B.6-2B.10 y Fase 3 siguen sin iniciar y conservan caracter de propuesta. Ver `PHASE_2B5_REPORT.md`, `ROUTING_*_*.md` y `phase2b5/`.
 
 > **Estado tras 2B.4:** 2B.0, 2B.1, 2B.2 y 2B.3 están ejecutadas y aprobadas; **2B.4 — Modular Graph Engine está ejecutada (2026-12-18) y pendiente de aprobación explícita** (ver `PHASE_2B4_REPORT.md` y `phase2b4/`). Las secciones de 2B.5 a 2B.10 y Fase 3 que siguen conservan su carácter de propuesta pendiente de aprobación; no se ha iniciado ninguna. Cada subfase termina con su propio commit. Roadmap futuro actualizado en `MIGRATION_PLAN.md` (Fases 3–8 interfaz/herramientas, Fase 9 Musical/Sound & Vocal Intelligence, Fase 10 Native Plugin Suite y procesamiento vocal, Fase 11 extensibilidad/SDK, Fase 12 optimización/estabilidad/distribución; ampliaciones futuras registradas: Vocal Pitch Editor, Vocal Alignment, restauración espectral avanzada, comping avanzado, exportación de dispositivos personalizados como plugins).
@@ -274,6 +278,7 @@ Conexiones IPC (I/O threads)
   5. Editor FX Grid real sobre `GraphCanvas` (módulos, cables, inspector de parámetros, búsqueda, bypass/wet-dry, medidores reales si existen, resaltado de agente); sin controles falsos; rendimiento Scene Graph.
   6. Tests: `Input→EQ→Compressor→Output`; paralelo `Splitter→Saturation/Reverb→Mixer→Output`; sidechain `Detector→Compressor`; `LFO→cutoff`; PDC con cadenas paralelas/latencias; bypass/wet-dry; automatización; presets round-trip; paridad con render legacy; swap durante reproducción; UI tests; fixture plugins propios; estrés de grafo.
 - **DoD:** FX Grid ejecuta grafos reales en render offline y en vivo con PDC correcto; presets y comandos funcionan; editor conectado al daemon; cadenas legacy preservadas; tests/documentación; commit independiente.
+- **Resultado (2026-12-19):** FX Grid real insertable con grafo `dawgraph` dominio Fx, 80 tipos de nodo con runtime, 18 efectos migrados a `dawdsp` con paridad numérica, paralelo/serie/dry-wet/sidechain/PDC, hot params SPSC, macros/automatización, presets v1, 26 comandos `fxgrid.*` (206 totales), persistencia v8 y rechazo v7 lossy `UNSUPPORTED`, UI Qt reutilizando `GraphCanvas`, Live Follow `EditorTarget::FxGrid`, 8 presets demo, 21 capturas reales y validación Release/Debug. Pruebas: `tst_fxgrid` 592, `tst_fxgrid_ui` 6, `test_fxgrid_sdk.py` 70; suites históricas preservadas. Evidencia: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_RT_SAFETY.md`, `FX_GRID_UX.md`, `FX_GRID_TESTING_AND_EVIDENCE.md`, `PLUGIN_GRID_INTEGRATION.md` y `phase2b6/`. No iniciar 2B.7 sin aprobación.
 
 ### 2B.7 — Sound Grid
 
@@ -450,3 +455,11 @@ Conexiones IPC (I/O threads)
 - **Riesgo de seguridad:** las correcciones de permisos deben entrar en 2B.1/2B.2 antes de exponer sesiones compartidas; el puente de extensiones no debe quedar abierto más tiempo del necesario.
 - **Riesgo de compatibilidad:** cada cambio de formato/pipeline debe tener test de proyecto v7 y cliente standalone; el camino legacy del renderer se conserva hasta paridad comprobada.
 - **Riesgo de pruebas:** usar backend de audio inyectable/fake para swap/RT y tests deterministas; pruebas con hardware real como complemento opcional, no como único criterio.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+Plan de implementacion: 2B.6 ejecutada. Entregables reales: `dawdsp` compartido, `FxNodes`, `FxGridModel`, `FxGridRuntime`, `fxgrid.*`, `FxGridController`/`FxGridSurface`, 8 presets demo y evidencia en `docs/qt6-migration/phase2b6/`.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

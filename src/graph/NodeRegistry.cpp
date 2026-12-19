@@ -1,5 +1,6 @@
 #include "graph/NodeRegistry.hpp"
 #include "graph/BuiltinNodes.hpp"
+#include "graph/FxNodes.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -300,6 +301,7 @@ json::Value paramDescriptorToJson(const ParamDescriptor& p) {
     o.set("modulationDepth", json::Value::number(p.modulationDepth));
     o.set("smoothingMs", json::Value::number(p.smoothingMs));
     o.set("requiresRecompile", json::Value::boolean(p.requiresRecompile));
+    o.set("description", json::Value::str(p.description));
     return o;
 }
 
@@ -312,7 +314,8 @@ const ParamDescriptor* NodeDescriptor::findParam(const std::string& paramId) con
     return nullptr;
 }
 
-int64_t descriptorLatencySamples(const NodeDescriptor& d, const NodeInstance& node, bool bypass) {
+int64_t descriptorLatencySamples(const NodeDescriptor& d, const NodeInstance& node, bool bypass,
+                                 int sampleRate) {
     if (bypass) {
         if (d.bypassBehavior == "pass_through_zero_latency") return 0;
         if (d.bypassBehavior != "pass_through_primary_input_to_output") return 0;
@@ -323,11 +326,17 @@ int64_t descriptorLatencySamples(const NodeDescriptor& d, const NodeInstance& no
             const ParamValue* v = findNodeParameter(node, d.latencyParamId);
             const ParamValue val = v ? *v : defaultParamValue(*p);
             double real = 0.0;
-            if (paramValueToReal(*p, val, real)) return std::max<int64_t>(0, static_cast<int64_t>(std::llround(real)));
+            if (paramValueToReal(*p, val, real)) {
+                if (d.latencyParamIsMilliseconds) real = real * static_cast<double>(sampleRate > 0 ? sampleRate : 48000) / 1000.0;
+                return std::max<int64_t>(0, static_cast<int64_t>(std::llround(real)));
+            }
         }
         return 0;
     }
-    return std::max<int64_t>(0, d.fixedLatencySamples);
+    if (d.fixedLatencySamples > 0) return d.fixedLatencySamples;
+    if (d.fixedLatencyMs > 0.0)
+        return std::max<int64_t>(0, static_cast<int64_t>(std::llround(d.fixedLatencyMs * static_cast<double>(sampleRate > 0 ? sampleRate : 48000) / 1000.0)));
+    return 0;
 }
 
 json::Value nodeDescriptorToJson(const NodeDescriptor& d) {
@@ -353,6 +362,8 @@ json::Value nodeDescriptorToJson(const NodeDescriptor& d) {
     latency.set("mode", json::Value::str(d.latencyMode));
     latency.set("paramId", json::Value::str(d.latencyParamId));
     latency.set("fixedSamples", json::Value::integer(d.fixedLatencySamples));
+    if (d.fixedLatencyMs > 0.0) latency.set("fixedMs", json::Value::number(d.fixedLatencyMs));
+    if (d.latencyParamIsMilliseconds) latency.set("paramIsMilliseconds", json::Value::boolean(true));
     latency.set("unit", json::Value::str("samples"));
     o.set("latency", std::move(latency));
     json::Value reqs = json::Value::array();
@@ -375,6 +386,7 @@ struct NodeRegistry::Impl {
 NodeRegistry::NodeRegistry() : impl_(new Impl()) {
     registerBuiltinNodeDescriptors(*this);
     registerRoutingNodeDescriptors(*this);
+    registerFxNodeDescriptors(*this);
 }
 NodeRegistry::~NodeRegistry() { delete impl_; }
 NodeRegistry::NodeRegistry(const NodeRegistry& other) : impl_(new Impl(*other.impl_)) {}

@@ -1,5 +1,7 @@
 # COMMUNICATION_DIAGRAM — Comunicación GUI, MCP, API y motor; evaluación del proyecto compartido
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Estado (actualizado tras 2B.5, 2026-12-18):** el proyecto compartido en vivo existe; **2B.1 (`ae68003`), 2B.2 (`9624806`), 2B.3 (`67e5e0f`, + `20b9872`) y 2B.4 (`00817f9`) estan aprobadas/ejecutadas** y **2B.5 (Routing Grid) esta ejecutada y pendiente de aprobacion explicita**: `Project.routing` es la fuente unica de enrutamiento (v8; v7 si no hay perdida), `dawgraph` se integra via `compileRoutingPlan` y el motor lo ejecuta en `BlockRenderer`/WASAPI con PDC, sidechain y niveles reales; 180 comandos (`164` + `16` `routing.*`) y errores con `details` en todas las superficies; Routing Grid Qt sobre Scene Graph y Live Follow con `EditorTarget::RoutingGrid`. **No implementadas:** 2B.6 FX Grid, 2B.7 Sound Grid, 2B.8 MCP/API modular completo, 2B.9 Human & Agent Control, 2B.10 ni Fase 3. Evidencia 2B.5 en `PHASE_2B5_REPORT.md`, `ROUTING_GRAPH_ARCHITECTURE.md`, `ROUTING_GRID_ARCHITECTURE.md`, `ROUTING_RUNTIME_AND_LATENCY.md` y `phase2b5/`.
 - **Regla:** un solo núcleo musical (`dawlib`), un solo `Dispatcher` como única vía de mutación por proyecto, ningún segundo motor ni lógica musical en QML.
 
@@ -334,3 +336,11 @@ flowchart LR
 - **Errores estructurados:** `Error.details` viaja por CoreClient, daemon, MCP, IpcTransport, ControlWorker y `src/main.cpp` (p. ej. `ROUTING_CYCLE_DETECTED` con `cyclePath`, `projectChanged:false`).
 - **Snapshot:** los metadatos canonicos (incluido `routing`) se envian en la primera pagina (`offset==0`) para preservar la paginacion historica y el presupuesto de bytes de `tst_sync`.
 - **Evidencia de comunicacion real:** demo con `dawai-core` + `dawai-studio` (OpenGL) + `daw.exe mcp --connect` + SDK Python; 99 checks, capturas reales, estados convergentes, resync/reconnect; ver `phase2b5/demo_routing.json`.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+Catalogo actualizado a 206 comandos (180 + 26 `fxgrid.*`). Cambios FX Grid viajan como ChangeSets topic `fxgrid` (con `instanceId`, `fxgridId`, entidad y data) y la telemetria `fxgrid.get_levels/get_latency/inspect` se consulta fuera de ChangeSets.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

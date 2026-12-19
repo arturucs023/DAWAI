@@ -356,6 +356,14 @@ void ProjectSession::installAudioHooks() {
         std::lock_guard<std::mutex> lk(engineMutex_);
         return engine_ ? engine_->routingLevelsJson() : std::string();
     };
+    hooks.fxGridEngineInfo = [this]() -> std::string {
+        std::lock_guard<std::mutex> lk(engineMutex_);
+        return engine_ ? engine_->fxGridEngineInfoJson() : std::string();
+    };
+    hooks.fxGridLevels = [this]() -> std::string {
+        std::lock_guard<std::mutex> lk(engineMutex_);
+        return engine_ ? engine_->fxGridLevelsJson() : std::string();
+    };
 }
 
 void ProjectSession::stopAudio() {
@@ -685,7 +693,7 @@ SnapshotResult ProjectSession::handleSnapshot(const QueueTask& task) {
             // La metadata canonica (incluido routing v8) viaja en la primera
             // pagina para no invalidar el presupuesto de paginas pequenas;
             // los clientes paginados fusionan metadata de la pagina 0.
-            if (kv.first == "routing" && offset != 0) continue;
+            if ((kv.first == "routing" || kv.first == "fxGrids" || kv.first == "masterEffects") && offset != 0) continue;
             projectOut.set(kv.first, kv.second);
         }
         json::Value slice = json::Value::array();

@@ -101,14 +101,14 @@ def main():
             time.sleep(0.02)
         check(token_file.exists() and proc.poll() is None, "daemon token y proceso vivo")
 
-        # --- CLI info: 180 comandos (164 historicos + 16 routing.*), v8 ---
+        # --- CLI info: 206 comandos (180 2B.5 + 26 fxgrid.* 2B.6), v8 ---
         info = subprocess.run([str(daw_exe), "info"], capture_output=True, text=True, timeout=20)
         check(info.returncode == 0, "daw info retorna 0")
         inf = json.loads(info.stdout)
         check(inf["info"].get("formatVersion") == 8, "daw info formatVersion=8")
         tools = inf["capabilities"].get("tools", [])
         rtools = {t["name"] for t in tools if str(t.get("name", "")).startswith("routing.")}
-        check(len(tools) == 180, f"catalogo 180 comandos (actual {len(tools)})")
+        check(len(tools) == 206, f"catalogo 206 comandos (actual {len(tools)})")
         check(len(rtools) == 16, f"16 comandos routing.* (actual {len(rtools)})")
         check("routing.connect" in rtools and "routing.get_levels" in rtools,
               "routing.connect/get_levels en catalogo")

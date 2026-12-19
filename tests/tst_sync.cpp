@@ -1025,7 +1025,14 @@ void testGapAndSlowClient() {
         }
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                                    std::chrono::steady_clock::now() - t0).count();
-        mainResponsive = allOk && owner.isConnected() && elapsedMs < 30000;
+        // El objetivo es detectar bloqueo del control thread por un suscriptor lento,
+        // no medir rendimiento: 4600 roundtrips IPC con CRT Debug rozan 30 s en Debug.
+#ifdef _DEBUG
+        constexpr int64_t kSlowSubscriberBudgetMs = 60000;
+#else
+        constexpr int64_t kSlowSubscriberBudgetMs = 30000;
+#endif
+        mainResponsive = allOk && owner.isConnected() && elapsedMs < kSlowSubscriberBudgetMs;
         check(mainResponsive, "slow subscriber no bloquea peticiones del control thread ("
               + std::to_string(elapsedMs) + " ms)");
         // Reanudar lectura: el pump debe detectar eviccion y enviar event.gap.

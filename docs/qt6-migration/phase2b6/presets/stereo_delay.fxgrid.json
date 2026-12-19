@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.stereo_delay",
+  "name": "Stereo Delay",
+  "description": "Delay estereo con tiempos independientes, feedback cruzado y macro Echo.",
+  "category": "Time",
+  "tags": [
+    "fxgrid",
+    "2b6",
+    "stereo_delay"
+  ],
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "fxgrid.stereo_delay",
+    "name": "Preset Stereo Delay",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "typeVersion": 1,
+        "name": "Audio Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "typeVersion": 1,
+        "name": "Audio Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "delay",
+        "typeId": "fx.stereo_delay",
+        "typeVersion": 1,
+        "name": "Stereo Delay",
+        "bypass": false,
+        "parameters": {
+          "delayLeftMs": 300.0,
+          "delayRightMs": 450.0,
+          "feedback": 0.29999999999999999,
+          "crossFeedback": 0.20000000000000001,
+          "mix": 0.34999999999999998
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 430.0,
+            "y": 180.0
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e.1",
+        "from": {
+          "nodeId": "in",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "delay",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.2",
+        "from": {
+          "nodeId": "delay",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {}
+  },
+  "macros": [
+    {
+      "id": "macro.echo",
+      "name": "Echo",
+      "value": 0.5,
+      "minValue": 0.0,
+      "maxValue": 1.0,
+      "defaultValue": 0.0,
+      "mappings": [
+        {
+          "nodeId": "delay",
+          "paramId": "mix",
+          "minValue": 0.0,
+          "maxValue": 0.69999999999999996,
+          "invert": false,
+          "curve": 1.0
+        },
+        {
+          "nodeId": "delay",
+          "paramId": "feedback",
+          "minValue": 0.0,
+          "maxValue": 0.59999999999999998,
+          "invert": false,
+          "curve": 1.0
+        }
+      ]
+    }
+  ],
+  "metadata": {},
+  "dependencies": [],
+  "compatibility": {
+    "minProjectFormat": 8,
+    "graphSchemaVersion": 1,
+    "fxGridSchemaVersion": 1
+  }
+}

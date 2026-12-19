@@ -78,6 +78,11 @@ bool isReadOnlyCommand(const QString& cmd) {
         QStringLiteral("routing.list_nodes"), QStringLiteral("routing.list_connections"),
         QStringLiteral("routing.inspect"), QStringLiteral("routing.get_latency"),
         QStringLiteral("routing.get_levels"),
+        QStringLiteral("fxgrid.list"), QStringLiteral("fxgrid.describe"),
+        QStringLiteral("fxgrid.list_node_types"), QStringLiteral("fxgrid.describe_node_type"),
+        QStringLiteral("fxgrid.validate"), QStringLiteral("fxgrid.inspect"),
+        QStringLiteral("fxgrid.get_parameter"), QStringLiteral("fxgrid.get_levels"),
+        QStringLiteral("fxgrid.get_latency"),
     };
     if (exact.contains(cmd)) return true;
     static const QStringList prefixes = {
@@ -94,6 +99,7 @@ ActivityKind kindForCommand(const QString& cmd) {
     if (startsWith(cmd, QStringLiteral("track."))) return ActivityKind::Track;
     if (startsWith(cmd, QStringLiteral("mixer."))) return ActivityKind::Mixer;
     if (startsWith(cmd, QStringLiteral("routing."))) return ActivityKind::Routing;
+    if (startsWith(cmd, QStringLiteral("fxgrid."))) return ActivityKind::FxGrid;
     if (startsWith(cmd, QStringLiteral("instrument."))) return ActivityKind::Instrument;
     if (startsWith(cmd, QStringLiteral("effects.")) || startsWith(cmd, QStringLiteral("plugin.")))
         return ActivityKind::Effects;
@@ -185,6 +191,16 @@ struct ChangeSummary {
     QSet<QString> createdRoutingConns, updatedRoutingConns, deletedRoutingConns;
     QString firstRoutingId;
     QString firstRoutingEntity;
+    int fxNodeCreated = 0, fxNodeUpdated = 0, fxNodeDeleted = 0;
+    int fxConnCreated = 0, fxConnUpdated = 0, fxConnDeleted = 0;
+    int fxMacroCreated = 0, fxMacroUpdated = 0, fxMacroDeleted = 0;
+    int fxDeviceChanges = 0;
+    QSet<QString> createdFxNodes, updatedFxNodes, deletedFxNodes;
+    QSet<QString> createdFxConns, updatedFxConns, deletedFxConns;
+    QSet<QString> createdFxMacros, updatedFxMacros, deletedFxMacros;
+    QString firstFxGridId;
+    QString firstFxGridEntity;
+    QString firstFxInstanceId;
     qint64 notesClipId = 0, notesTrackId = 0;
     qint64 mainTrackId = 0, mainClipId = 0, mainEffectId = 0, mainProjectId = 0;
     qint64 mixerTrackId = 0;
@@ -281,7 +297,7 @@ QStringList AgentActivityController::followSurfaceKeys() const {
 QStringList AgentActivityController::activityKindFilterKeys() const {
     return {QStringLiteral("all"), activityKindKey(ActivityKind::Track), activityKindKey(ActivityKind::Clip),
             activityKindKey(ActivityKind::Notes), activityKindKey(ActivityKind::Instrument),
-            activityKindKey(ActivityKind::Mixer), activityKindKey(ActivityKind::Routing), activityKindKey(ActivityKind::Effects),
+            activityKindKey(ActivityKind::Mixer), activityKindKey(ActivityKind::Routing), activityKindKey(ActivityKind::FxGrid), activityKindKey(ActivityKind::Effects),
             activityKindKey(ActivityKind::Automation), activityKindKey(ActivityKind::Transport),
             activityKindKey(ActivityKind::Jobs), activityKindKey(ActivityKind::FileExport),
             activityKindKey(ActivityKind::Session), activityKindKey(ActivityKind::Permission),
@@ -318,7 +334,7 @@ QVariantList AgentActivityController::activityKindFilterOptions() const {
     out.append(QVariantMap{{QStringLiteral("value"), QStringLiteral("all")}, {QStringLiteral("label"), QStringLiteral("Todas las operaciones")}});
     const QList<ActivityKind> kinds = {
         ActivityKind::Track, ActivityKind::Clip, ActivityKind::Notes, ActivityKind::Instrument,
-        ActivityKind::Mixer, ActivityKind::Routing, ActivityKind::Effects, ActivityKind::Automation, ActivityKind::Transport,
+        ActivityKind::Mixer, ActivityKind::Routing, ActivityKind::FxGrid, ActivityKind::Effects, ActivityKind::Automation, ActivityKind::Transport,
         ActivityKind::Jobs, ActivityKind::FileExport, ActivityKind::Session, ActivityKind::Permission,
         ActivityKind::Resync, ActivityKind::Project,
     };
@@ -802,12 +818,16 @@ void AgentActivityController::addSelectedHighlight(const SemanticNavigationReque
                !req.routingEntityType.isEmpty() && req.routingEntityType != QStringLiteral("routing")) {
         type = req.routingEntityType;
         id = routingHighlightId(req.routingId);
+    } else if (req.target == EditorTarget::FxGrid && !req.fxGridId.isEmpty()) {
+        type = req.fxGridEntityType.isEmpty() ? QStringLiteral("fxgrid_node") : req.fxGridEntityType;
+        id = routingHighlightId(req.fxGridId);
     }
     if (type.isEmpty()) return;
     HighlightEntry existing;
     if (m_highlights->find(type, id, existing) && existing.kind != HighlightKind::Selected) return;
     const QString label = type == QStringLiteral("clip") ? clipName(id)
-                        : (type == QStringLiteral("track") ? trackName(id) : req.routingId);
+                        : (type == QStringLiteral("track") ? trackName(id)
+                        : (req.target == EditorTarget::FxGrid ? req.fxGridId : req.routingId));
     addHighlight(type, id, trackId, clipId, HighlightKind::Selected, req.actor, req.revision, req.eventSeq,
                  QStringLiteral("Contexto seguido: %1").arg(label), nowValue);
 }
@@ -837,6 +857,10 @@ QVariantMap AgentActivityController::highlightFor(const QString& entityType, qin
 
 QVariantMap AgentActivityController::highlightForRouting(const QString& entityType, const QString& routingId) const {
     return highlightFor(entityType, routingHighlightId(routingId));
+}
+
+QVariantMap AgentActivityController::highlightForFxGrid(const QString& entityType, const QString& fxGridId) const {
+    return highlightFor(entityType, routingHighlightId(fxGridId));
 }
 
 QString AgentActivityController::describeAggregate(const ActivityGroup& g) const {
@@ -1089,6 +1113,35 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
                 }
                 if (sum.mainTrackId == 0 && tid != 0) sum.mainTrackId = tid;
                 addDetailLine(sum.automationDetails, QStringLiteral("routing %1 %2 %3").arg(entity, kind, rid));
+            } else if (topic == QStringLiteral("fxgrid")) {
+                const QString entity = sOf(ch.find("entity"));
+                const QString inst = sOf(ch.find("instanceId"));
+                QString fid = sOf(ch.find("fxgridId"));
+                if (fid.isEmpty() && data && data->isObject()) fid = sOf(data->find("id"));
+                if (fid.isEmpty()) fid = inst;
+                if (sum.firstFxInstanceId.isEmpty()) sum.firstFxInstanceId = inst;
+                if (entity != QStringLiteral("fxgrid_device") && sum.firstFxGridId.isEmpty()) {
+                    const QString etype = entity.isEmpty() ? QStringLiteral("fxgrid_node") : entity;
+                    sum.firstFxGridId = fid;
+                    sum.firstFxGridEntity = etype;
+                }
+                if (entity == QStringLiteral("fxgrid_node")) {
+                    if (kind == QStringLiteral("created")) { ++sum.fxNodeCreated; sum.createdFxNodes.insert(fid); }
+                    else if (kind == QStringLiteral("deleted")) { ++sum.fxNodeDeleted; sum.deletedFxNodes.insert(fid); }
+                    else { ++sum.fxNodeUpdated; sum.updatedFxNodes.insert(fid); }
+                } else if (entity == QStringLiteral("fxgrid_connection")) {
+                    if (kind == QStringLiteral("created")) { ++sum.fxConnCreated; sum.createdFxConns.insert(fid); }
+                    else if (kind == QStringLiteral("deleted")) { ++sum.fxConnDeleted; sum.deletedFxConns.insert(fid); }
+                    else { ++sum.fxConnUpdated; sum.updatedFxConns.insert(fid); }
+                } else if (entity == QStringLiteral("fxgrid_macro")) {
+                    if (kind == QStringLiteral("created")) { ++sum.fxMacroCreated; sum.createdFxMacros.insert(fid); }
+                    else if (kind == QStringLiteral("deleted")) { ++sum.fxMacroDeleted; sum.deletedFxMacros.insert(fid); }
+                    else { ++sum.fxMacroUpdated; sum.updatedFxMacros.insert(fid); }
+                } else if (entity == QStringLiteral("fxgrid_device")) {
+                    ++sum.fxDeviceChanges;
+                    if (kind == QStringLiteral("created") && sum.firstFxInstanceId.isEmpty()) sum.firstFxInstanceId = inst;
+                }
+                addDetailLine(sum.automationDetails, QStringLiteral("fxgrid %1 %2 %3").arg(entity, kind, fid));
             } else if (topic == QStringLiteral("project")) {
                 const QStringList fields = parseFields(ch.find("fields"));
                 if (fields.isEmpty()) {
@@ -1156,6 +1209,10 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
     const bool hasAutomation = sum.automationLanes > 0;
     const bool hasRouting = (sum.routingNodeCreated + sum.routingNodeUpdated + sum.routingNodeDeleted +
                              sum.routingConnCreated + sum.routingConnUpdated + sum.routingConnDeleted) > 0;
+    const bool hasFxGrid = (sum.fxNodeCreated + sum.fxNodeUpdated + sum.fxNodeDeleted +
+                            sum.fxConnCreated + sum.fxConnUpdated + sum.fxConnDeleted +
+                            sum.fxMacroCreated + sum.fxMacroUpdated + sum.fxMacroDeleted +
+                            sum.fxDeviceChanges) > 0;
     const bool hasProjectMeta = sum.projectMeta > 0 || sum.markers > 0 || sum.regions > 0 || sum.groups > 0;
     const bool explicitMixer = startsWith(g.operation, QStringLiteral("mixer."));
     const bool mixerTrackOnly = hasTrack && sum.trackCreated == 0 && sum.trackDeleted == 0 &&
@@ -1181,6 +1238,24 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
         target = EditorTarget::PianoRoll;
         navigate = true;
         navReason = QStringLiteral("notes_changed");
+    } else if (startsWith(g.operation, QStringLiteral("fxgrid.")) && hasFxGrid) {
+        kind = ActivityKind::FxGrid;
+        navTrackId = sum.mainTrackId;
+        target = EditorTarget::FxGrid;
+        navigate = true;
+        navReason = QStringLiteral("fxgrid_changed");
+    } else if (hasFxGrid && startsWith(g.operation, QStringLiteral("history."))) {
+        kind = ActivityKind::FxGrid;
+        navTrackId = sum.mainTrackId;
+        target = EditorTarget::FxGrid;
+        navigate = true;
+        navReason = QStringLiteral("fxgrid_changed");
+    } else if (hasFxGrid) {
+        kind = ActivityKind::FxGrid;
+        navTrackId = sum.mainTrackId;
+        target = EditorTarget::FxGrid;
+        navigate = true;
+        navReason = QStringLiteral("fxgrid_changed");
     } else if (startsWith(g.operation, QStringLiteral("routing.")) && hasRouting) {
         // Un comando routing.* puede tocar proyecciones legacy (track.sends,
         // effects.sidechainTrackId, alta de pista Bus); el dominio seguido es
@@ -1400,6 +1475,21 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
         g.primaryDeleted = sum.routingNodeDeleted + sum.routingConnDeleted;
         g.primaryTrackId = navTrackId;
         g.description = bounded(QStringLiteral("Routing: %1").arg(parts.join(QStringLiteral(", "))), 180);
+    } else if (kind == ActivityKind::FxGrid) {
+        QStringList parts;
+        const int created = sum.fxNodeCreated + sum.fxConnCreated + sum.fxMacroCreated;
+        const int updated = sum.fxNodeUpdated + sum.fxConnUpdated + sum.fxMacroUpdated + sum.fxDeviceChanges;
+        const int deleted = sum.fxNodeDeleted + sum.fxConnDeleted + sum.fxMacroDeleted;
+        if (created > 0) parts << QStringLiteral("%1 creados").arg(created);
+        if (updated > 0) parts << QStringLiteral("%1 actualizados").arg(updated);
+        if (deleted > 0) parts << QStringLiteral("%1 eliminados").arg(deleted);
+        if (parts.isEmpty()) parts << QStringLiteral("actualizado");
+        g.contextName = sum.firstFxInstanceId.isEmpty() ? QStringLiteral("FX Grid") : sum.firstFxInstanceId;
+        g.primaryCreated = created;
+        g.primaryUpdated = updated;
+        g.primaryDeleted = deleted;
+        g.primaryTrackId = navTrackId;
+        g.description = bounded(QStringLiteral("FX Grid: %1").arg(parts.join(QStringLiteral(", "))), 180);
     } else if (kind == ActivityKind::Mixer) {
         g.contextName = sum.mixerTrackId != 0 ? trackName(sum.mixerTrackId) : QStringLiteral("Master");
         g.primaryUpdated = std::max<int>(1, static_cast<int>(sum.updatedTracks.size()) + (sum.masterGain ? 1 : 0));
@@ -1579,6 +1669,26 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
             addRoutingSet(sum.updatedRoutingConns, QStringLiteral("routing_connection"), HighlightKind::Modified, QStringLiteral("Conexion actualizada"));
             addRoutingSet(sum.deletedRoutingConns, QStringLiteral("routing_connection"), HighlightKind::Deleted, QStringLiteral("Conexion eliminada"));
         }
+        if (hasFxGrid) {
+            auto addFxSet = [&](const QSet<QString>& ids, const QString& entity, HighlightKind hk, const QString& label) {
+                QStringList list = ids.values();
+                std::sort(list.begin(), list.end());
+                for (int i = 0; i < list.size() && i < 16; ++i) {
+                    const QString fid = list.at(i);
+                    addHl(entity, routingHighlightId(fid), sum.mainTrackId, 0, hk,
+                          QStringLiteral("%1: %2").arg(label, fid));
+                }
+            };
+            addFxSet(sum.createdFxNodes, QStringLiteral("fxgrid_node"), HighlightKind::Created, QStringLiteral("Nodo FX creado"));
+            addFxSet(sum.updatedFxNodes, QStringLiteral("fxgrid_node"), HighlightKind::Modified, QStringLiteral("Nodo FX actualizado"));
+            addFxSet(sum.deletedFxNodes, QStringLiteral("fxgrid_node"), HighlightKind::Deleted, QStringLiteral("Nodo FX eliminado"));
+            addFxSet(sum.createdFxConns, QStringLiteral("fxgrid_connection"), HighlightKind::Created, QStringLiteral("Conexion FX creada"));
+            addFxSet(sum.updatedFxConns, QStringLiteral("fxgrid_connection"), HighlightKind::Modified, QStringLiteral("Conexion FX actualizada"));
+            addFxSet(sum.deletedFxConns, QStringLiteral("fxgrid_connection"), HighlightKind::Deleted, QStringLiteral("Conexion FX eliminada"));
+            addFxSet(sum.createdFxMacros, QStringLiteral("fxgrid_macro"), HighlightKind::Created, QStringLiteral("Macro FX creado"));
+            addFxSet(sum.updatedFxMacros, QStringLiteral("fxgrid_macro"), HighlightKind::Modified, QStringLiteral("Macro FX actualizado"));
+            addFxSet(sum.deletedFxMacros, QStringLiteral("fxgrid_macro"), HighlightKind::Deleted, QStringLiteral("Macro FX eliminado"));
+        }
         if (hasAutomation) {
             const QList<qint64> laneIds = sortedIds(sum.automationLaneIds);
             const qint64 tid = !sum.automationTrackIds.isEmpty() ? sortedIds(sum.automationTrackIds).first() : 0;
@@ -1622,6 +1732,11 @@ ActivityGroup AgentActivityController::buildChangeSetGroup(const daw::json::Valu
             if (hasRouting) {
                 req.routingId = sum.firstRoutingId;
                 req.routingEntityType = sum.firstRoutingEntity;
+            }
+            if (hasFxGrid) {
+                req.fxGridId = sum.firstFxGridId;
+                req.fxGridEntityType = sum.firstFxGridEntity.isEmpty()
+                                           ? QStringLiteral("fxgrid_node") : sum.firstFxGridEntity;
             }
             *navOut = req;
         }
@@ -1791,6 +1906,8 @@ void AgentActivityController::applyNavigation(const SemanticNavigationRequest& r
                                  prev.value(QStringLiteral("effectId")).toLongLong() == req.effectId &&
                                  prev.value(QStringLiteral("routingId")).toString() == req.routingId &&
                                  prev.value(QStringLiteral("routingEntityType")).toString() == req.routingEntityType &&
+                                 prev.value(QStringLiteral("fxGridId")).toString() == req.fxGridId &&
+                                 prev.value(QStringLiteral("fxGridEntityType")).toString() == req.fxGridEntityType &&
                                  prev.value(QStringLiteral("reason")).toString() == req.reason;
         if (sameContext) return;
         emit navigationRequested(req);
@@ -1821,7 +1938,13 @@ void AgentActivityController::applyNavigation(const SemanticNavigationRequest& r
         routingWillChange = (prevRouting != req.routingId || prevEntity != req.routingEntityType ||
                              m_activeEditor != key);
     }
-    if (!editorWillChange && !trackWillChange && !clipWillChange && !routingWillChange) return;
+    bool fxGridWillChange = false;
+    if (req.target == EditorTarget::FxGrid && !req.fxGridId.isEmpty()) {
+        const QString prevFx = m_followContext.value(QStringLiteral("fxGridId")).toString();
+        const QString prevEntity = m_followContext.value(QStringLiteral("fxGridEntityType")).toString();
+        fxGridWillChange = (prevFx != req.fxGridId || prevEntity != req.fxGridEntityType || m_activeEditor != key);
+    }
+    if (!editorWillChange && !trackWillChange && !clipWillChange && !routingWillChange && !fxGridWillChange) return;
 
     emit navigationRequested(req);
     if (editorWillChange) {

@@ -1,4 +1,6 @@
 #include "audio/Pdc.hpp"
+#include "audio/FxGridRuntime.hpp"
+#include "core/FxGridModel.hpp"
 #include "plugins/ClapHost.hpp"
 #include "plugins/Vst3Host.hpp"
 #include <algorithm>
@@ -34,7 +36,7 @@ int64_t pluginLatencyCached(const std::string& kind, const std::string& path, co
 
 } // namespace
 
-int64_t chainLatencySamples(const std::vector<EffectDef>& defs, int sampleRate) {
+int64_t chainLatencySamples(const std::vector<EffectDef>& defs, int sampleRate, const Project* project) {
     int64_t total = 0;
     for (const auto& d : defs) {
         if (!d.enabled) continue;
@@ -43,14 +45,17 @@ int64_t chainLatencySamples(const std::vector<EffectDef>& defs, int sampleRate) 
             total += static_cast<int64_t>(std::llround(ms * 0.001 * sampleRate));
         } else if (d.kind == "vst3" || d.kind == "clap") {
             total += pluginLatencyCached(d.kind, d.pluginPath, d.pluginClassId, sampleRate);
+        } else if (d.kind == "fxgrid" && project) {
+            if (const FxGridInstance* fx = findFxGrid(*project, d.fxGridId))
+                total += fxGridLatencySamples(*fx, sampleRate);
         }
         // EQ (IIR fase mínima) y delay (vía seca sin retardo): 0 muestras.
     }
     return total;
 }
 
-int64_t trackLatencySamples(const Track& tr, int sampleRate) {
-    int64_t lat = chainLatencySamples(tr.effects, sampleRate);
+int64_t trackLatencySamples(const Track& tr, int sampleRate, const Project* project) {
+    int64_t lat = chainLatencySamples(tr.effects, sampleRate, project);
     if (tr.instrument) {
         if (tr.instrument->kind.rfind("vst3:", 0) == 0)
             lat += pluginLatencyCached("vst3", tr.instrument->kind.substr(5), tr.instrument->pluginClassId, sampleRate);
@@ -85,7 +90,7 @@ PdcInfo computePdc(const Project& project, int sampleRate, int64_t onlyTrackId) 
     }
 
     std::vector<int64_t> trackLat(n, 0);
-    for (size_t i = 0; i < n; ++i) trackLat[i] = trackLatencySamples(project.tracks[i], sampleRate);
+    for (size_t i = 0; i < n; ++i) trackLat[i] = trackLatencySamples(project.tracks[i], sampleRate, &project);
 
     const size_t busCount = busTrackIdxs.size();
     std::vector<int64_t> busInputMax(busCount, 0);

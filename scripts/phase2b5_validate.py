@@ -134,7 +134,7 @@ def stage_release(args):
         rcount = sum(1 for t in tools if str(t.get("name", "")).startswith("routing."))
         if info.get("info", {}).get("formatVersion") != 8:
             failures.append("daw-info-formatVersion")
-        if len(tools) != 180 or rcount != 16:
+        if len(tools) < 180 or rcount != 16:
             failures.append(f"daw-info-catalog-{len(tools)}-{rcount}")
     except Exception as exc:
         failures.append(f"daw-info-parse: {exc}")

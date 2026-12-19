@@ -68,6 +68,7 @@ enum class ActivityKind : int {
     Conflict,
     Resync,
     Routing,
+    FxGrid,
     Unknown,
 };
 
@@ -92,6 +93,9 @@ struct SemanticNavigationRequest {
     // Fase 2B.5: identidad estable de routing (aditiva; no sustituye track/clip ids).
     QString routingId;
     QString routingEntityType;
+    // Fase 2B.6: identidad estable de FX Grid (nodo/conexion/macro/dispositivo).
+    QString fxGridId;
+    QString fxGridEntityType;
     qint64 startTick = -1;
     qint64 endTick = -1;
     QString actor;

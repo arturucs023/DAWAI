@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.modulated_filter",
+  "name": "Modulated Filter",
+  "description": "Filtro paso bajo resonante modulado por LFO real conectado al puerto mod.",
+  "category": "Modulation",
+  "tags": [
+    "fxgrid",
+    "2b6",
+    "modulated_filter"
+  ],
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "fxgrid.modulated_filter",
+    "name": "Preset Modulated Filter",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "typeVersion": 1,
+        "name": "Audio Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "typeVersion": 1,
+        "name": "Audio Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "lfo",
+        "typeId": "fx.lfo",
+        "typeVersion": 1,
+        "name": "LFO",
+        "bypass": false,
+        "parameters": {
+          "rateHz": 4.0250000000000004,
+          "depth": 1.0,
+          "shape": "triangle",
+          "phase": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 260.0,
+            "y": 310.0
+          }
+        }
+      },
+      {
+        "nodeId": "lp",
+        "typeId": "fx.lowpass",
+        "typeVersion": 1,
+        "name": "Low-pass",
+        "bypass": false,
+        "parameters": {
+          "cutoffHz": 2600.0,
+          "q": 2.5
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 520.0,
+            "y": 180.0
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e.1",
+        "from": {
+          "nodeId": "in",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "lp",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.2",
+        "from": {
+          "nodeId": "lfo",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "lp",
+          "portId": "mod"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.3",
+        "from": {
+          "nodeId": "lp",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {}
+  },
+  "macros": [
+    {
+      "id": "macro.sweep",
+      "name": "Sweep",
+      "value": 0.5,
+      "minValue": 0.0,
+      "maxValue": 1.0,
+      "defaultValue": 0.0,
+      "mappings": [
+        {
+          "nodeId": "lfo",
+          "paramId": "rateHz",
+          "minValue": 0.050000000000000003,
+          "maxValue": 8.0,
+          "invert": false,
+          "curve": 1.0
+        },
+        {
+          "nodeId": "lp",
+          "paramId": "cutoffHz",
+          "minValue": 200.0,
+          "maxValue": 5000.0,
+          "invert": false,
+          "curve": 1.0
+        }
+      ]
+    }
+  ],
+  "metadata": {},
+  "dependencies": [],
+  "compatibility": {
+    "minProjectFormat": 8,
+    "graphSchemaVersion": 1,
+    "fxGridSchemaVersion": 1
+  }
+}

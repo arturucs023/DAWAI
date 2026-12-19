@@ -355,6 +355,15 @@ bool routingIsV7Representable(const Project& p, std::string* reason) {
         if (reason) *reason = why;
         return false;
     };
+    if (!p.fxGrids.empty() || !p.masterEffects.empty())
+        return fail("FX Grid y masterEffects no son representables en v7");
+    for (const auto& t : p.tracks)
+        for (const auto& e : t.effects)
+            if (e.kind == "fxgrid" || !e.fxGridId.empty())
+                return fail("dispositivo FX Grid no representable en v7");
+    for (const auto& l : p.automationLanes)
+        if (l.target == "fxgridParam" || l.target == "fxgridMacro" || !l.key.empty())
+            return fail("automatizacion FX Grid no representable en v7");
     if (p.routing.nodes.empty() && p.routing.connections.empty()) return true; // proyecto legacy puro
     if (p.routing.schemaVersion != kRoutingSchemaVersion) return fail("routing.schemaVersion distinto de 1");
     if (p.routing.graphId != "project.routing") return fail("routing.graphId personalizado");
@@ -649,9 +658,9 @@ RoutingValidationResult validateRoutingGraph(const Project& p) {
             if (!dt || c.targetEffectId == 0 || !found) {
                 addIssue(r, "ROUTING_SIDECHAIN_TARGET_NOT_FOUND",
                          "sidechain referencia un efecto inexistente en el destino", c.targetNodeId, c.id, "targetEffectId");
-            } else if (found->kind != "compressor") {
+            } else if (found->kind != "compressor" && found->kind != "fxgrid") {
                 addIssue(r, "ROUTING_SIDECHAIN_UNSUPPORTED_TARGET",
-                         "el efecto destino no soporta sidechain (solo compressor en 2B.5): " + found->kind,
+                         "el efecto destino no soporta sidechain (compressor o dispositivo FX Grid): " + found->kind,
                          c.targetNodeId, c.id, "targetEffectId");
             } else if (c.enabled) {
                 const std::string key = c.targetNodeId + "#" + std::to_string(c.targetEffectId);
@@ -775,7 +784,9 @@ std::optional<daw::graph::GraphDocument> routingGraphToGraphDocument(
         if (n.kind != RoutingNodeKind::Master) {
             auto tit = trackById.find(n.trackId);
             if (tit != trackById.end())
-                latency = daw::audio::trackLatencySamples(*tit->second, sampleRate > 0 ? sampleRate : 48000);
+                latency = daw::audio::trackLatencySamples(*tit->second, sampleRate > 0 ? sampleRate : 48000, &p);
+        } else {
+            latency = daw::audio::chainLatencySamples(p.masterEffects, sampleRate > 0 ? sampleRate : 48000, &p);
         }
         daw::graph::NodeInstance ni;
         ni.nodeId = n.id;

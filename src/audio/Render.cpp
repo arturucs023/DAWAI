@@ -91,6 +91,8 @@ void BlockRenderer::closeAllEditors() {
     for (auto& chain : trackChains)
         for (const auto& entry : chain.entries())
             if (entry.proc) entry.proc->closeEditor();
+    for (const auto& entry : masterChain_.entries())
+        if (entry.proc) entry.proc->closeEditor();
 }
 
 int presetIndex(const std::string& preset) {
@@ -176,8 +178,15 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
     trackChains.resize(proj.tracks.size());
     for (size_t i = 0; i < proj.tracks.size(); ++i) {
         std::string eerr;
-        if (!trackChains[i].init(proj.tracks[i].effects, sr, ch, eerr)) {
+        if (!trackChains[i].init(proj.tracks[i].effects, sr, ch, eerr, &project)) {
             error = "cadena de efectos inválida (" + proj.tracks[i].name + "): " + eerr;
+            return false;
+        }
+    }
+    {
+        std::string merr;
+        if (!masterChain_.init(project.masterEffects, sr, ch, merr, &project)) {
+            error = "cadena de efectos master invalida: " + merr;
             return false;
         }
     }
@@ -186,7 +195,7 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
     for (size_t i = 0; i < proj.tracks.size(); ++i) {
         for (const auto& edef : proj.tracks[i].effects) {
             int src = -1;
-            if (edef.kind == "compressor") {
+            if (edef.kind == "compressor" || edef.kind == "fxgrid") {
                 double sid = edef.paramOr("sidechainTrackId", 0);
                 if (sid != 0) {
                     for (size_t j = 0; j < proj.tracks.size(); ++j)
@@ -458,13 +467,50 @@ bool BlockRenderer::init(const Project& proj, int sr, int ch, const std::string&
         levelRms_[i].store(0.0f, std::memory_order_relaxed);
         levelClipped_[i].store(0u, std::memory_order_relaxed);
     }
+    // Indice de parametros FX Grid para hot updates sin busqueda de strings en RT.
+    fxGridHotBindings_.clear();
+    fxGridBindingByKey_.clear();
+    auto addFxBindings = [&](EffectChain& chain, int trackIdx, int64_t trackId) {
+        const auto& entries = chain.entries();
+        for (size_t ei = 0; ei < entries.size(); ++ei) {
+            const auto& entry = entries[ei];
+            if (!entry.proc || entry.kind != "fxgrid") continue;
+            const daw::graph::CompiledGraph* plan = entry.proc->fxGridPlan();
+            if (!plan) continue;
+            for (size_t ni = 0; ni < plan->nodes.size(); ++ni) {
+                const auto& cn = plan->nodes[ni];
+                for (size_t pi = 0; pi < cn.params.size(); ++pi) {
+                    FxGridHotBinding b;
+                    b.trackIdx = trackIdx;
+                    b.entryIdx = static_cast<int>(ei);
+                    b.nodeIndex = static_cast<int>(ni);
+                    b.paramIndex = static_cast<int>(pi);
+                    const int idx = static_cast<int>(fxGridHotBindings_.size());
+                    fxGridHotBindings_.push_back(b);
+                    fxGridBindingByKey_[std::to_string(trackId) + "|" + std::to_string(entry.id) + "|" +
+                                         cn.nodeId + "|" + cn.params[pi].id] = idx;
+                }
+            }
+        }
+    };
+    for (size_t ti = 0; ti < trackChains.size() && ti < project.tracks.size(); ++ti)
+        addFxBindings(trackChains[ti], static_cast<int>(ti), project.tracks[ti].id);
+    addFxBindings(masterChain_, -1, 0);
     seekSample(0);
     return true;
+}
+
+int BlockRenderer::findFxGridParamBinding(int64_t trackId, int64_t effectId, const std::string& nodeId,
+                                          const std::string& paramId) const {
+    auto it = fxGridBindingByKey_.find(std::to_string(trackId) + "|" + std::to_string(effectId) + "|" +
+                                       nodeId + "|" + paramId);
+    return it == fxGridBindingByKey_.end() ? -1 : it->second;
 }
 
 void BlockRenderer::seekSample(int64_t sampleAbs) {
     for (auto& v : voices) v = Voice{};
     for (auto& c : trackChains) c.reset();
+    masterChain_.reset();
     for (auto& d : directDelays_) d.reset();
     for (auto& row : sendDelays_) for (auto& d : row) d.reset();
     for (auto& d : busDelays_) d.reset();
@@ -572,6 +618,49 @@ void BlockRenderer::resetMeters() {
     }
 }
 
+std::string BlockRenderer::fxGridLevelsJson() const {
+    using json::Value;
+    Value j = Value::object();
+    Value levels = Value::array();
+    auto collect = [&](const EffectChain& chain, int64_t trackId, const std::string& scope) {
+        for (const auto& entry : chain.entries()) {
+            if (!entry.proc || entry.kind != "fxgrid") continue;
+            entry.proc->appendFxGridLevels(levels, entry.id, trackId, scope);
+        }
+    };
+    for (size_t ti = 0; ti < trackChains.size() && ti < project.tracks.size(); ++ti)
+        collect(trackChains[ti], project.tracks[ti].id, "track");
+    collect(masterChain_, 0, "master");
+    bool anyFx = false;
+    for (const auto& t : project.tracks)
+        for (const auto& e : t.effects) if (e.kind == "fxgrid") anyFx = true;
+    for (const auto& e : project.masterEffects) if (e.kind == "fxgrid") anyFx = true;
+    j.set("available", Value::boolean(anyFx));
+    if (!anyFx) j.set("reason", Value::str("no hay dispositivos FX Grid en el renderer activo"));
+    j.set("levels", std::move(levels));
+    return json::stringify(j);
+}
+
+std::string BlockRenderer::fxGridEngineJson() const {
+    using json::Value;
+    Value j = Value::object();
+    size_t fxDevices = 0, fxNodes = 0;
+    auto count = [&](const EffectChain& chain) {
+        for (const auto& e : chain.entries()) {
+            if (!e.proc || e.kind != "fxgrid") continue;
+            ++fxDevices;
+            if (const auto* plan = e.proc->fxGridPlan()) fxNodes += plan->nodes.size();
+        }
+    };
+    for (const auto& c : trackChains) count(c);
+    count(masterChain_);
+    j.set("available", Value::boolean(fxDevices > 0));
+    j.set("devices", Value::integer(static_cast<int64_t>(fxDevices)));
+    j.set("nodes", Value::integer(static_cast<int64_t>(fxNodes)));
+    j.set("latencySamples", Value::integer(outputLatencySamples_));
+    return json::stringify(j);
+}
+
 std::vector<RoutingLevelSnapshot> BlockRenderer::routingLevels() const {
     std::vector<RoutingLevelSnapshot> out;
     out.reserve(levelCount_);
@@ -674,6 +763,20 @@ void BlockRenderer::drainLiveOps() {
                 if (op.index >= 0 && op.index < static_cast<int>(routingEdges_.size()))
                     routingEdges_[static_cast<size_t>(op.index)].sendMode =
                         op.value >= 0.5 ? RoutingSendMode::PreFader : RoutingSendMode::PostFader;
+                break;
+            case LiveParamOp::FxGridParam:
+                if (op.index >= 0 && op.index < static_cast<int>(fxGridHotBindings_.size())) {
+                    const FxGridHotBinding& b = fxGridHotBindings_[static_cast<size_t>(op.index)];
+                    EffectChain* chain = b.trackIdx >= 0 && b.trackIdx < static_cast<int>(trackChains.size())
+                                             ? &trackChains[static_cast<size_t>(b.trackIdx)]
+                                             : &masterChain_;
+                    const auto& entries = chain->entries();
+                    if (b.entryIdx >= 0 && b.entryIdx < static_cast<int>(entries.size()) &&
+                        entries[static_cast<size_t>(b.entryIdx)].proc) {
+                        entries[static_cast<size_t>(b.entryIdx)].proc->stageFxGridParameterByIndex(
+                            b.nodeIndex, b.paramIndex, op.value);
+                    }
+                }
                 break;
         }
         liveOpsApplied_.fetch_add(1, std::memory_order_relaxed);
@@ -1131,10 +1234,16 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
             for (const auto& entry : entries) {
                 if (!entry.proc) continue;
                 entry.proc->setContext(ppqPos, project.tempoBpm, project.timeSigNumerator, project.timeSigDenominator);
+                entry.proc->setBlockTiming(startSampleAbs);
                 for (const auto& lane : project.automationLanes) {
-                    if (lane.target != "fxParam" || lane.trackId != tt.id || lane.effectId != entry.id) continue;
-                    const double v = project.automationLaneValueAt(lane, blkTick, 0.0);
-                    entry.proc->setParamNormalized(lane.paramId, v);
+                    if (lane.trackId != tt.id || lane.effectId != entry.id) continue;
+                    if (lane.target == "fxgridMacro" || lane.target == "fxgridParam") {
+                        const double v = project.automationLaneValueAt(lane, blkTick, 0.0);
+                        entry.proc->setFxGridAutomation(lane.target, lane.key, v);
+                    } else if (lane.target == "fxParam") {
+                        const double v = project.automationLaneValueAt(lane, blkTick, 0.0);
+                        entry.proc->setParamNormalized(lane.paramId, v);
+                    }
                 }
             }
             for (size_t ei = 0; ei < entries.size(); ++ei) {
@@ -1247,8 +1356,26 @@ void BlockRenderer::renderBlock(float* out, int frames, int64_t startSampleAbs) 
         }
     }
 
-    // Master: suma ya alineada por PDC + automatizacion/rampa de masterGainDb.
+    // Master: suma ya alineada por PDC + cadena de efectos master + automatizacion/rampa de masterGainDb.
     float* master = masterMix_.data();
+    if (!masterChain_.entries().empty()) {
+        const double ppqMaster = static_cast<double>(blkTick) / static_cast<double>(kPpq);
+        for (const auto& entry : masterChain_.entries()) {
+            if (!entry.proc) continue;
+            entry.proc->setContext(ppqMaster, project.tempoBpm, project.timeSigNumerator, project.timeSigDenominator);
+            entry.proc->setBlockTiming(startSampleAbs);
+            for (const auto& lane : project.automationLanes) {
+                if (lane.trackId != kInvalidId || lane.effectId != entry.id) continue;
+                if (lane.target == "fxgridMacro" || lane.target == "fxgridParam") {
+                    entry.proc->setFxGridAutomation(lane.target, lane.key,
+                                                   project.automationLaneValueAt(lane, blkTick, 0.0));
+                } else if (lane.target == "fxParam") {
+                    entry.proc->setParamNormalized(lane.paramId, project.automationLaneValueAt(lane, blkTick, 0.0));
+                }
+            }
+        }
+        masterChain_.process(master, frames, 2);
+    }
     const AutomationLane* masterLane = findMasterLane();
     const bool masterRampActive = !masterLane && masterGainRamp_.remaining > 0;
     double masterGainConst = masterLane ? dbToGain(project.automationLaneValueAt(*masterLane, blkTick, project.masterGainDb))

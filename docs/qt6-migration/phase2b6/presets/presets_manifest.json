@@ -1,0 +1,90 @@
+{
+  "parallel_compressor": {
+    "presetId": "preset.parallel_compressor",
+    "name": "Parallel Compressor",
+    "path": "docs/qt6-migration/phase2b6/presets/parallel_compressor.fxgrid.json",
+    "bytes": 5142,
+    "valid": true,
+    "nodeCount": 6,
+    "connectionCount": 6,
+    "macroCount": 1,
+    "latencySamples": 0
+  },
+  "stereo_delay": {
+    "presetId": "preset.stereo_delay",
+    "name": "Stereo Delay",
+    "path": "docs/qt6-migration/phase2b6/presets/stereo_delay.fxgrid.json",
+    "bytes": 2966,
+    "valid": true,
+    "nodeCount": 3,
+    "connectionCount": 2,
+    "macroCount": 1,
+    "latencySamples": 0
+  },
+  "warm_saturation": {
+    "presetId": "preset.warm_saturation",
+    "name": "Warm Saturation",
+    "path": "docs/qt6-migration/phase2b6/presets/warm_saturation.fxgrid.json",
+    "bytes": 4172,
+    "valid": true,
+    "nodeCount": 5,
+    "connectionCount": 4,
+    "macroCount": 1,
+    "latencySamples": 0
+  },
+  "vocal_processing_chain": {
+    "presetId": "preset.vocal_processing_chain",
+    "name": "Vocal Processing Chain",
+    "path": "docs/qt6-migration/phase2b6/presets/vocal_processing_chain.fxgrid.json",
+    "bytes": 5844,
+    "valid": true,
+    "nodeCount": 7,
+    "connectionCount": 6,
+    "macroCount": 1,
+    "latencySamples": 0
+  },
+  "modulated_filter": {
+    "presetId": "preset.modulated_filter",
+    "name": "Modulated Filter",
+    "path": "docs/qt6-migration/phase2b6/presets/modulated_filter.fxgrid.json",
+    "bytes": 3530,
+    "valid": true,
+    "nodeCount": 4,
+    "connectionCount": 3,
+    "macroCount": 1,
+    "latencySamples": 0
+  },
+  "mid_side_processing": {
+    "presetId": "preset.mid_side_processing",
+    "name": "Mid/Side Processing",
+    "path": "docs/qt6-migration/phase2b6/presets/mid_side_processing.fxgrid.json",
+    "bytes": 3324,
+    "valid": true,
+    "nodeCount": 4,
+    "connectionCount": 3,
+    "macroCount": 1,
+    "latencySamples": 0
+  },
+  "dry_wet_reverb": {
+    "presetId": "preset.dry_wet_reverb",
+    "name": "Dry/Wet Reverb",
+    "path": "docs/qt6-migration/phase2b6/presets/dry_wet_reverb.fxgrid.json",
+    "bytes": 4460,
+    "valid": true,
+    "nodeCount": 5,
+    "connectionCount": 5,
+    "macroCount": 1,
+    "latencySamples": 960
+  },
+  "sidechain_dynamics": {
+    "presetId": "preset.sidechain_dynamics",
+    "name": "Sidechain Dynamics",
+    "path": "docs/qt6-migration/phase2b6/presets/sidechain_dynamics.fxgrid.json",
+    "bytes": 4315,
+    "valid": true,
+    "nodeCount": 5,
+    "connectionCount": 4,
+    "macroCount": 1,
+    "latencySamples": 0
+  }
+}

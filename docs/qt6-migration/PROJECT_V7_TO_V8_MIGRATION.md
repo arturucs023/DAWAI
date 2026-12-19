@@ -1,5 +1,7 @@
 # Migración de proyecto v1..v7 → RoutingGraph v8 (en memoria)
 
+> **Actualizacion Fase 2B.6 (2026-12-19):** FX Grid implementado y pendiente de aprobacion explicita: 26 comandos `fxgrid.*` (206 totales), dispositivo insertable con grafo `dawgraph` dominio Fx, 18 efectos migrados a `dawdsp` con paridad, PDC, macros, presets v1, UI Qt reutilizando GraphCanvas, Live Follow `EditorTarget::FxGrid`, evidencia en `PHASE_2B6_REPORT.md`, `FX_GRID_*.md` y `phase2b6/`. Las afirmaciones anteriores de este documento sobre FX Grid como contrato futuro quedan supersedidas por esta addenda. Sound Grid (2B.7), 2B.8-2B.10 y Fase 3 siguen sin iniciar.
+
 - **Fase:** 2B.5 Routing Grid
 - **Implementación:** `projectFromDocumentJson` / `buildRoutingGraphFromLegacy` (`src/core/Project.cpp`, `src/core/RoutingGraph.cpp`)
 - **Objetivo:** todo proyecto histórico v1..v7 se abre de forma determinista con un `RoutingGraph` canónico en memoria; el escritor conserva v7 cuando no hay pérdida y usa v8 cuando el routing avanzado lo requiere.
@@ -108,3 +110,11 @@ Si se fuerza `formatVersion: 7` y alguna condición no se cumple, `project.save`
 - `t19V8RejectsDuplicatedLegacyAndMalformed` (v8 con `sends`/`sidechainTrackId`, claves desconocidas, schema no soportado).
 - `t20PreservesInstrumentEffectsPluginsThroughV8` (plugins/efectos/instrumentos).
 - Demo real: guardado v8, rechazo `UNSUPPORTED` de v7 con pérdida sin archivo, reapertura en sesión nueva con routing/latencia idénticos.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+v1..v7 se siguen leyendo y migrando deterministicamente. Proyectos con FX Grid, masterEffects o automatizacion fxgrid no son representables en v7: el escritor automatico elige v8 y `formatVersion:7` explicito devuelve `UNSUPPORTED` sin escribir archivo.
+
+- Evidencia principal: `PHASE_2B6_REPORT.md`, `PHASE_2B6_INITIAL_AUDIT.md`, `LEARNING_GUIDE_PHASE_2B6.md`, `FX_GRID_ARCHITECTURE.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_RUNTIME_AND_LATENCY.md`, `FX_GRID_DSP_PARITY.md`, `FX_GRID_PRESETS_AND_MACROS.md`, `FX_GRID_NODE_LIBRARY.md`, `FX_GRID_UX.md`, `FX_GRID_RT_SAFETY.md`, `PLUGIN_GRID_INTEGRATION.md`, `FX_GRID_TESTING_AND_EVIDENCE.md` y `phase2b6/`.

@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 1,
+  "presetId": "preset.vocal_processing_chain",
+  "name": "Vocal Processing Chain",
+  "description": "Cadena completa de voz: HPF, compresor, EQ, de-esser y limitador.",
+  "category": "Vocal",
+  "tags": [
+    "fxgrid",
+    "2b6",
+    "vocal_processing_chain"
+  ],
+  "graph": {
+    "schemaVersion": 1,
+    "graphId": "fxgrid.vocal_processing_chain",
+    "name": "Preset Vocal Processing Chain",
+    "graphVersion": 1,
+    "domain": "fx",
+    "processing": {
+      "pdcEnabled": true,
+      "maxBlockFrames": 512,
+      "maxEventsPerBlock": 256
+    },
+    "nodes": [
+      {
+        "nodeId": "in",
+        "typeId": "fx.audio_input",
+        "typeVersion": 1,
+        "name": "Audio Input",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "out",
+        "typeId": "fx.audio_output",
+        "typeVersion": 1,
+        "name": "Audio Output",
+        "bypass": false,
+        "parameters": {},
+        "state": {},
+        "metadata": {}
+      },
+      {
+        "nodeId": "hp",
+        "typeId": "fx.highpass",
+        "typeVersion": 1,
+        "name": "High-pass",
+        "bypass": false,
+        "parameters": {
+          "cutoffHz": 90.0,
+          "q": 0.70709999999999995
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 180.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "comp",
+        "typeId": "fx.compressor",
+        "typeVersion": 1,
+        "name": "Compressor",
+        "bypass": false,
+        "parameters": {
+          "thresholdDb": -20.0,
+          "ratio": 3.0,
+          "attackMs": 8.0,
+          "releaseMs": 90.0,
+          "kneeDb": 6.0,
+          "makeupDb": 4.0,
+          "lookaheadMs": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 360.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "eq",
+        "typeId": "fx.eq",
+        "typeVersion": 1,
+        "name": "Tone EQ",
+        "bypass": false,
+        "parameters": {
+          "hpFreq": 0.0,
+          "lpFreq": 0.0,
+          "f1": 250.0,
+          "g1": -2.0,
+          "q1": 1.0,
+          "f2": 3000.0,
+          "g2": 3.0,
+          "q2": 1.0,
+          "f3": 8000.0,
+          "g3": 2.0,
+          "q3": 1.5,
+          "f4": 12000.0,
+          "g4": 0.0,
+          "q4": 1.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 560.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "ds",
+        "typeId": "fx.de_esser",
+        "typeVersion": 1,
+        "name": "De-Esser",
+        "bypass": false,
+        "parameters": {
+          "freqHz": 6500.0,
+          "thresholdDb": -24.100000000000001,
+          "ratio": 6.0,
+          "attackMs": 1.0,
+          "releaseMs": 80.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 780.0,
+            "y": 180.0
+          }
+        }
+      },
+      {
+        "nodeId": "lim",
+        "typeId": "fx.limiter",
+        "typeVersion": 1,
+        "name": "Limiter",
+        "bypass": false,
+        "parameters": {
+          "thresholdDb": -3.0,
+          "ceilingDb": -0.5,
+          "releaseMs": 80.0,
+          "makeupDb": 0.0
+        },
+        "state": {},
+        "metadata": {
+          "ui": {
+            "x": 980.0,
+            "y": 180.0
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "edgeId": "e.1",
+        "from": {
+          "nodeId": "in",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "hp",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.2",
+        "from": {
+          "nodeId": "hp",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "comp",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.3",
+        "from": {
+          "nodeId": "comp",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "eq",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.4",
+        "from": {
+          "nodeId": "eq",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "ds",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.5",
+        "from": {
+          "nodeId": "ds",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "lim",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      },
+      {
+        "edgeId": "e.6",
+        "from": {
+          "nodeId": "lim",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "out",
+          "portId": "in"
+        },
+        "feedback": false,
+        "feedbackGain": 1.0,
+        "metadata": {}
+      }
+    ],
+    "automation": [],
+    "subgraphs": [],
+    "resources": [],
+    "metadata": {}
+  },
+  "macros": [
+    {
+      "id": "macro.deess",
+      "name": "De-Ess",
+      "value": 0.53000000000000003,
+      "minValue": 0.0,
+      "maxValue": 1.0,
+      "defaultValue": 0.0,
+      "mappings": [
+        {
+          "nodeId": "ds",
+          "paramId": "thresholdDb",
+          "minValue": -40.0,
+          "maxValue": -10.0,
+          "invert": false,
+          "curve": 1.0
+        }
+      ]
+    }
+  ],
+  "metadata": {},
+  "dependencies": [],
+  "compatibility": {
+    "minProjectFormat": 8,
+    "graphSchemaVersion": 1,
+    "fxGridSchemaVersion": 1
+  }
+}

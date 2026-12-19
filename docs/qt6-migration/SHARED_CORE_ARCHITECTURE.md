@@ -269,3 +269,10 @@ $p.WaitForExit(5000) | Out-Null
 - **Propagacion de detalles:** `Error.details` (p. ej. `cyclePath`, `projectChanged`) se conserva en CoreClient, daemon, MCP, `IpcTransport`, `ControlWorker` y `daw.exe`; los clientes MCP/API/SDK reciben el mismo codigo/campo/detalles que la UI.
 - **Sincronizacion:** `ChangeSet::diffRoutingGraph` emite cambios `routing_node`/`routing_connection` y snapshots incluyen el grafo; el snapshot paginado envia metadatos canonicos (incluido `routing`) solo en `trackOffset == 0` para mantener el presupuesto de bytes y la paginacion historica (`tst_sync` 145 ok).
 - **Pruebas:** `tst_routing` 509, `tst_routing_live` 43, `tst_routing_ui` 5, `test_routing_sdk.py` 44; `tst_daemon` 251, `tst_sync` 145, `tst_graph` 309, `daw_tests` 516/37, Python SDK 34, Live Follow core 29; CTest core 9/9 y Qt 21/21 en Release y Debug. Logs en `phase2b5/logs/`.
+
+---
+
+## Actualizacion Fase 2B.6 (2026-12-19)
+
+- El catalogo del Dispatcher crece a **206 comandos** (180 previos + 26 `fxgrid.*`); todos pasan por `ProjectSession`/`Dispatcher` con `expectedRevision`, `opId`, `simulate`, `system.batch`, undo/redo, permisos de servidor, errores estructurados con `details` y ChangeSets topic `fxgrid`. El snapshot incluye `fxGrids` y `masterEffects`; `project.save` mantiene v8 con rechazo `UNSUPPORTED` de v7 con perdida.
+- Evidencia: `PHASE_2B6_REPORT.md`, `FX_GRID_COMMANDS_SPECIFICATION.md`, `FX_GRID_ARCHITECTURE.md` y `phase2b6/`. Las afirmaciones historicas de este documento sobre 180 comandos o FX Grid futuro quedan supersedidas por esta addenda.

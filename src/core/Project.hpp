@@ -2,7 +2,9 @@
 // Project Engine (Fase 1): modelo centralizado, validación e (de)serialización.
 // Ver docs/03-project-format.md. Ninguna entidad se crea sin pasar validación.
 #include "json/Json.hpp"
+#include "core/Error.hpp"
 #include "core/RoutingGraphModel.hpp"
+#include "core/FxGridModel.hpp"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -15,18 +17,6 @@ inline constexpr Id kInvalidId = 0;
 inline constexpr int64_t kPpq = 960;
 inline constexpr int kFormatVersion = 8; // v1..v7 se migran al cargar; se escribe v7 si es representable sin perdida
 inline constexpr int kLegacyFormatVersion = 7;
-
-struct Error {
-    std::string code;
-    std::string message;
-    std::string field;
-    bool retryable = false;
-    json::Value details = json::Value::null();
-};
-
-inline Error validationError(const std::string& code, const std::string& msg, const std::string& field = "") {
-    return Error{code, msg, field, false};
-}
 
 enum class TrackKind { Audio, Midi, Bus };
 std::string toString(TrackKind k);
@@ -86,8 +76,9 @@ struct AutomationPoint {
 struct AutomationLane {
     Id id = kInvalidId;
     Id trackId = kInvalidId;
-    std::string target = "gainDb"; // gainDb | pan | fxParam
+    std::string target = "gainDb"; // gainDb | pan | fxParam | fxgridParam | fxgridMacro
     Id effectId = kInvalidId;      // fxParam: efecto de la cadena (0 = instrumento)
+    std::string key;               // fxgridParam: "nodeId/paramId"; fxgridMacro: macroId
     uint32_t paramId = 0;          // fxParam: id de parámetro del plugin
     std::vector<AutomationPoint> points;
 };
@@ -125,6 +116,9 @@ struct EffectDef {
     std::string pluginClassId;
     std::string pluginStateBase64; // estado VST3 completo (Fase 4 B5)
     std::vector<std::pair<uint32_t, double>> pluginParams; // (paramId, valor normalizado 0..1)
+    // Fase 2B.6: dispositivo FX Grid nativo (kind == "fxgrid") referenciado por
+    // id estable en Project::fxGrids.
+    std::string fxGridId;
     std::vector<std::pair<std::string, double>> params;
     const double* param(const std::string& name) const {
         for (const auto& kv : params) if (kv.first == name) return &kv.second;
@@ -180,6 +174,9 @@ struct Project {
     // derivado deterministamente al cargar v1..v7). Track.sends y el parametro
     // sidechainTrackId son proyecciones en memoria para compatibilidad legacy.
     RoutingGraph routing;
+    // Fase 2B.6: FX Grid (grafo interno + macros + bypass) y cadena master.
+    std::vector<FxGridInstance> fxGrids;
+    std::vector<EffectDef> masterEffects;
     std::string filePath;                       // no serializado; asociación local
 
     // Valor automatizado (o fallback) en un tick: interpola lineal/suave.

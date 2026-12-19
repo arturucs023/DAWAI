@@ -1,0 +1,8 @@
+ctest-core-release 0 21.1s
+ctest-qt-release 0 41.2s
+tst_routing 0 0.3s
+tst_routing_live 0 1.0s
+tst_graph 0 0.1s
+daw-info 2 0.0s
+python-routing-sdk 0 0.2s
+DONE [('ctest-core-release', 0, 21.066025495529175), ('ctest-qt-release', 0, 41.21009111404419), ('tst_routing', 0, 0.2560000419616699), ('tst_routing_live', 0, 0.9704318046569824), ('tst_graph', 0, 0.053891897201538086), ('daw-info', 2, 0.017364025115966797), ('python-routing-sdk', 0, 0.2188725471496582)]

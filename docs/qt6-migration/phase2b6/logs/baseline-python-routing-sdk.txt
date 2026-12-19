@@ -1,0 +1,6 @@
+FASE 2B.5 PYTHON ROUTING OK=44 FAIL=0
+
+[stderr]
+[daw-serve] API local JSONL lista en stdin/stdout.
+
+[exit=0 wall=0.2s]

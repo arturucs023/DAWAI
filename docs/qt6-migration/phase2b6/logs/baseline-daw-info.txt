@@ -1,0 +1,5 @@
+
+[stderr]
+opción no reconocida: --json
+
+[exit=2 wall=0.0s]

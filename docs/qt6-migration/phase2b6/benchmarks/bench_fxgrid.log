@@ -1,0 +1,7 @@
+[2b6-bench] Studio conectado sesion=ses_0e6808dfee91aaa5 device=Headphone (Realtek(R) Audio) audio=True
+[2b6-bench] scale n=16: create=369.55ms validate=3.73ms inspect=11.48ms describe=9.82ms hot=4.7ms render=15.03ms valid=True nodes=16 mem=147456 descPage=16
+[2b6-bench] scale n=64: create=2685.74ms validate=11.21ms inspect=11.4ms describe=35.91ms hot=7.55ms render=47.58ms valid=True nodes=64 mem=196608 descPage=64
+[2b6-bench] scale n=256: create=3709.16ms validate=18.19ms inspect=36.76ms describe=116.62ms hot=20.52ms render=172.46ms valid=True nodes=256 mem=393216 descPage=256
+[2b6-bench] scale n=1024: create=55364.18ms validate=113.91ms inspect=209.59ms describe=309.82ms hot=122.2ms render=782.07ms valid=True nodes=1024 mem=1179648 descPage=500
+[2b6-bench] presets save64=105.84ms loadAvg=354.00ms instances=8
+[2b6-bench] process fps=12.159037289578741 frames=15 levels=6 offline=5593.1ms save=v8

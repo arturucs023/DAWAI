@@ -342,6 +342,7 @@ int main(int argc, char* argv[]) {
             auto* agent = controller.agentActivity();
             auto* project = controller.project();
             auto* routing = controller.routing();
+            auto* fxGrid = controller.fxGrid();
             if (action == QStringLiteral("state")) {
                 QJsonObject a = okAck();
                 a.insert(QStringLiteral("connectedMode"), controller.connectedMode());
@@ -508,6 +509,82 @@ int main(int argc, char* argv[]) {
                     a.insert(QStringLiteral("routingConnections"), rcArr);
                 }
                 {
+                    a.insert(QStringLiteral("fxGridInstances"), QJsonArray::fromVariantList(fxGrid->instances()));
+                    a.insert(QStringLiteral("fxGridCurrentInstanceId"), fxGrid->currentInstanceId());
+                    a.insert(QStringLiteral("fxGridCurrentName"), fxGrid->currentInstanceName());
+                    a.insert(QStringLiteral("fxGridBypass"), fxGrid->currentBypass());
+                    a.insert(QStringLiteral("fxGridNodeCount"), fxGrid->nodeCount());
+                    a.insert(QStringLiteral("fxGridConnectionCount"), fxGrid->connectionCount());
+                    a.insert(QStringLiteral("fxGridMacroCount"), fxGrid->macros().size());
+                    a.insert(QStringLiteral("fxGridValid"), fxGrid->valid());
+                    a.insert(QStringLiteral("fxGridValidationText"), fxGrid->validationText());
+                    a.insert(QStringLiteral("fxGridSelectedNodeId"), fxGrid->selectedNodeId());
+                    a.insert(QStringLiteral("fxGridSelectedConnectionId"), fxGrid->selectedConnectionId());
+                    a.insert(QStringLiteral("fxGridSelectedNode"), QJsonObject::fromVariantMap(fxGrid->selectedNodeInfo()));
+                    a.insert(QStringLiteral("fxGridSelectedConnection"), QJsonObject::fromVariantMap(fxGrid->selectedConnectionInfo()));
+                    a.insert(QStringLiteral("fxGridLatencySamples"), fxGrid->outputLatencySamples());
+                    a.insert(QStringLiteral("fxGridLatencyMs"), fxGrid->outputLatencyMs());
+                    a.insert(QStringLiteral("fxGridEngineSummary"), fxGrid->engineSummary());
+                    a.insert(QStringLiteral("fxGridEngine"), QJsonObject::fromVariantMap(fxGrid->engineInfo()));
+                    a.insert(QStringLiteral("fxGridLevelsAvailable"), fxGrid->levelsAvailable());
+                    a.insert(QStringLiteral("fxGridLevelsRevision"), fxGrid->levelsRevision());
+                    a.insert(QStringLiteral("fxGridPresetId"), fxGrid->presetId());
+                    QJsonArray fxnArr;
+                    const QVariantList fxnodes = fxGrid->nodes();
+                    for (const auto& nv : fxnodes) {
+                        const QVariantMap nm = nv.toMap();
+                        const QString nid = nm.value(QStringLiteral("id")).toString();
+                        QJsonObject no{
+                            {QStringLiteral("id"), nid},
+                            {QStringLiteral("name"), nm.value(QStringLiteral("name")).toString()},
+                            {QStringLiteral("typeId"), nm.value(QStringLiteral("typeId")).toString()},
+                            {QStringLiteral("category"), nm.value(QStringLiteral("category")).toString()},
+                            {QStringLiteral("x"), nm.value(QStringLiteral("x")).toDouble()},
+                            {QStringLiteral("y"), nm.value(QStringLiteral("y")).toDouble()},
+                            {QStringLiteral("width"), nm.value(QStringLiteral("width")).toDouble()},
+                            {QStringLiteral("height"), nm.value(QStringLiteral("height")).toDouble()},
+                            {QStringLiteral("bypass"), nm.value(QStringLiteral("bypass")).toBool()},
+                            {QStringLiteral("latencySamples"), nm.value(QStringLiteral("latencySamples")).toInt()},
+                            {QStringLiteral("controls"), QJsonArray::fromVariantList(nm.value(QStringLiteral("controls")).toList())},
+                            {QStringLiteral("highlight"), QJsonObject::fromVariantMap(fxGrid->highlightForNode(nid))},
+                        };
+                        const QVariantMap lv = fxGrid->levelForNode(nid);
+                        if (lv.value(QStringLiteral("available")).toBool()) {
+                            no.insert(QStringLiteral("level"), QJsonObject{
+                                {QStringLiteral("peakL"), lv.value(QStringLiteral("peakL")).toDouble()},
+                                {QStringLiteral("peakR"), lv.value(QStringLiteral("peakR")).toDouble()},
+                                {QStringLiteral("rms"), lv.value(QStringLiteral("rms")).toDouble()},
+                                {QStringLiteral("peakLDb"), lv.value(QStringLiteral("peakLDb")).toDouble()},
+                                {QStringLiteral("peakRDb"), lv.value(QStringLiteral("peakRDb")).toDouble()},
+                                {QStringLiteral("gainReductionDb"), lv.value(QStringLiteral("gainReductionDb")).toDouble()},
+                                {QStringLiteral("clipped"), lv.value(QStringLiteral("clipped")).toBool()},
+                                {QStringLiteral("hasWaveform"), lv.value(QStringLiteral("waveform")).toList().size() > 0},
+                            });
+                        }
+                        fxnArr.append(no);
+                    }
+                    a.insert(QStringLiteral("fxGridNodes"), fxnArr);
+                    QJsonArray fxcArr;
+                    for (const auto& cv : fxGrid->connections()) {
+                        const QVariantMap cm = cv.toMap();
+                        const QString cid = cm.value(QStringLiteral("id")).toString();
+                        fxcArr.append(QJsonObject{
+                            {QStringLiteral("id"), cid},
+                            {QStringLiteral("source"), cm.value(QStringLiteral("source")).toString()},
+                            {QStringLiteral("target"), cm.value(QStringLiteral("target")).toString()},
+                            {QStringLiteral("fromPort"), cm.value(QStringLiteral("fromPort")).toString()},
+                            {QStringLiteral("toPort"), cm.value(QStringLiteral("toPort")).toString()},
+                            {QStringLiteral("signalType"), cm.value(QStringLiteral("signalType")).toString()},
+                            {QStringLiteral("feedback"), cm.value(QStringLiteral("feedback")).toBool()},
+                            {QStringLiteral("feedbackGain"), cm.value(QStringLiteral("feedbackGain")).toDouble()},
+                            {QStringLiteral("delaySamples"), cm.value(QStringLiteral("delaySamples")).toDouble()},
+                            {QStringLiteral("highlight"), QJsonObject::fromVariantMap(fxGrid->highlightForConnection(cid))},
+                        });
+                    }
+                    a.insert(QStringLiteral("fxGridConnections"), fxcArr);
+                    a.insert(QStringLiteral("fxGridMacros"), QJsonArray::fromVariantList(fxGrid->macros()));
+                }
+                {
                     const double elapsedMs = perfStartNs > 0.0
                         ? static_cast<double>(frameClock.nsecsElapsed() - perfStartNs) / 1e6 : 0.0;
                     std::vector<double> sortedFrames = frameIntervalsMs;
@@ -627,6 +704,67 @@ int main(int argc, char* argv[]) {
                                                                                  : cmd.value(QStringLiteral("id")).toString();
                     invoked = QMetaObject::invokeMethod(graph, "focusRoutingEntity", Q_ARG(QString, et), Q_ARG(QString, eid));
                 } else if (action == QStringLiteral("routing_search")) {
+                    const QString text = cmd.value(QStringLiteral("text")).toString();
+                    graph->setProperty("searchText", text);
+                    invoked = QMetaObject::invokeMethod(graph, "focusSearch", Q_ARG(QString, text));
+                }
+                QJsonObject a = okAck();
+                a.insert(QStringLiteral("invoked"), invoked);
+                writeAck(a);
+            } else if (action == QStringLiteral("fxgrid_select_instance")) {
+                fxGrid->selectInstance(cmd.value(QStringLiteral("instanceId")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_select_node")) {
+                agent->notifyManualInteraction(QStringLiteral("seleccion fx grid"));
+                fxGrid->selectNode(cmd.value(QStringLiteral("nodeId")).toString(cmd.value(QStringLiteral("id")).toString()),
+                                   cmd.value(QStringLiteral("additive")).toBool(false));
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_select_connection")) {
+                agent->notifyManualInteraction(QStringLiteral("seleccion conexion fx grid"));
+                fxGrid->selectConnection(cmd.value(QStringLiteral("connectionId")).toString(cmd.value(QStringLiteral("id")).toString()));
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_clear_selection")) {
+                fxGrid->clearSelection();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_set_inspector")) {
+                QObject* surface = root->findChild<QObject*>(QStringLiteral("fxGridSurface"));
+                if (!surface) { failAck(QStringLiteral("superficie fx grid no encontrada")); return; }
+                surface->setProperty("inspectorVisible", cmd.value(QStringLiteral("visible")).toBool(true));
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_refresh")) {
+                fxGrid->refresh();
+                fxGrid->refreshInstances();
+                fxGrid->refreshNodeTypes();
+                fxGrid->refreshLatency();
+                fxGrid->refreshEngineInfo();
+                fxGrid->refreshLevels();
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_set_preset_path")) {
+                QObject* surface = root->findChild<QObject*>(QStringLiteral("fxGridSurface"));
+                if (!surface) { failAck(QStringLiteral("superficie fx grid no encontrada")); return; }
+                surface->setProperty("presetPath", cmd.value(QStringLiteral("path")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_set_macro_selected")) {
+                QObject* surface = root->findChild<QObject*>(QStringLiteral("fxGridSurface"));
+                if (!surface) { failAck(QStringLiteral("superficie fx grid no encontrada")); return; }
+                surface->setProperty("selectedMacroId", cmd.value(QStringLiteral("macroId")).toString());
+                writeAck(okAck());
+            } else if (action == QStringLiteral("fxgrid_fit") || action == QStringLiteral("fxgrid_fit_selection") ||
+                       action == QStringLiteral("fxgrid_zoom_in") || action == QStringLiteral("fxgrid_zoom_out") ||
+                       action == QStringLiteral("fxgrid_focus_entity") || action == QStringLiteral("fxgrid_search")) {
+                QObject* graph = root->findChild<QObject*>(QStringLiteral("fxGridGraphCanvas"));
+                if (!graph) { failAck(QStringLiteral("canvas fx grid no encontrado")); return; }
+                bool invoked = false;
+                if (action == QStringLiteral("fxgrid_fit")) invoked = QMetaObject::invokeMethod(graph, "fitAll");
+                else if (action == QStringLiteral("fxgrid_fit_selection")) invoked = QMetaObject::invokeMethod(graph, "fitSelection");
+                else if (action == QStringLiteral("fxgrid_zoom_in")) invoked = QMetaObject::invokeMethod(graph, "zoomBy", Q_ARG(qreal, 1.25));
+                else if (action == QStringLiteral("fxgrid_zoom_out")) invoked = QMetaObject::invokeMethod(graph, "zoomBy", Q_ARG(qreal, 0.8));
+                else if (action == QStringLiteral("fxgrid_focus_entity")) {
+                    const QString et = cmd.value(QStringLiteral("entityType")).toString(QStringLiteral("fxgrid_node"));
+                    const QString eid = cmd.contains(QStringLiteral("entityId")) ? cmd.value(QStringLiteral("entityId")).toString()
+                                                                                 : cmd.value(QStringLiteral("id")).toString();
+                    invoked = QMetaObject::invokeMethod(graph, "focusRoutingEntity", Q_ARG(QString, et), Q_ARG(QString, eid));
+                } else if (action == QStringLiteral("fxgrid_search")) {
                     const QString text = cmd.value(QStringLiteral("text")).toString();
                     graph->setProperty("searchText", text);
                     invoked = QMetaObject::invokeMethod(graph, "focusSearch", Q_ARG(QString, text));

@@ -29,6 +29,10 @@ struct HotParamChange {
     int64_t trackId = 0;
     std::string edgeId;
     double value = 0.0;
+    // Fase 2B.6: parametro interno de un dispositivo FX Grid.
+    int64_t effectId = 0;
+    std::string nodeId;
+    std::string paramId;
 };
 
 // True si `after` solo difiere de `before` en parametros actualizables en

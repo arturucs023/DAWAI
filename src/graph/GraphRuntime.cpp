@@ -224,7 +224,12 @@ public:
 
     const float* externalStereoInput() const override { return block_.inputStereo; }
     const float* externalMonoInput() const override { return block_.inputMono; }
+    const float* externalSidechainInput() const override { return block_.sidechainStereo; }
     float* masterOutput() const override { return block_.outputStereo; }
+    internal::AnalyzerSlot* analyzerSlot() const override {
+        if (!rt_.analyzerSlots_ || nodeIndex_ < 0 || nodeIndex_ >= rt_.analyzerSlotCount_) return nullptr;
+        return &rt_.analyzerSlots_[nodeIndex_].slot;
+    }
 
     void countEventOverflow(int count) const override { rt_.eventOverflows_.fetch_add(static_cast<uint64_t>(count), std::memory_order_relaxed); }
     void countDroppedEvents(int count) const override { rt_.droppedEvents_.fetch_add(static_cast<uint64_t>(count), std::memory_order_relaxed); }
@@ -504,8 +509,14 @@ void GraphRuntime::reset() {
     for (auto& holder : runtimeNodes_) if (holder && holder->node) holder->node->reset();
     for (int i = 0; i < analyzerSlotCount_; ++i) {
         analyzerSlots_[i].slot.peak.store(0.0, std::memory_order_relaxed);
+        analyzerSlots_[i].slot.peakL.store(0.0, std::memory_order_relaxed);
+        analyzerSlots_[i].slot.peakR.store(0.0, std::memory_order_relaxed);
         analyzerSlots_[i].slot.sumSquares.store(0.0, std::memory_order_relaxed);
         analyzerSlots_[i].slot.samples.store(0, std::memory_order_relaxed);
+        analyzerSlots_[i].slot.clipped.store(false, std::memory_order_relaxed);
+        analyzerSlots_[i].slot.gainReductionDb.store(0.0, std::memory_order_relaxed);
+        analyzerSlots_[i].slot.waveformWrite.store(0, std::memory_order_relaxed);
+        for (auto& s : analyzerSlots_[i].slot.waveform) s.store(0.0f, std::memory_order_relaxed);
     }
     processCalls_.store(0);
     framesProcessed_.store(0);
@@ -578,6 +589,77 @@ bool GraphRuntime::process(const RuntimeBlockContext& block) {
         }
         Context ctx(*this, static_cast<int>(oi), block);
         if (runtimeNodes_[oi] && runtimeNodes_[oi]->node) runtimeNodes_[oi]->node->process(ctx);
+        // Telemetria real por nodo (sin allocs): mide la primera salida float
+        // disponible o, en sumideros sin salida, la primera entrada conectada.
+        if (analyzerSlots_ && oi < static_cast<size_t>(analyzerSlotCount_) &&
+            plan_->nodes[oi].typeId.rfind("fx.", 0) == 0) {
+            internal::AnalyzerSlot& slot = analyzerSlots_[oi].slot;
+            const float* buf = nullptr;
+            int width = 1;
+            const CompiledNode& cn = plan_->nodes[oi];
+            for (size_t pi = 0; pi < cn.outputPorts.size(); ++pi) {
+                const CompiledPort& cp = cn.outputPorts[pi];
+                if (cp.width > 0 && cp.bufferSlot >= 0 && cp.bufferSlot < static_cast<int>(floatSlots_.size())) {
+                    buf = floatSlots_[static_cast<size_t>(cp.bufferSlot)]->data.get();
+                    width = cp.width;
+                    break;
+                }
+            }
+            if (!buf) {
+                for (size_t pi = 0; pi < cn.inputPorts.size(); ++pi) {
+                    if (cn.inputPorts[pi].width <= 0) continue;
+                    buf = ctx.floatInput(static_cast<int>(pi));
+                    if (buf) { width = cn.inputPorts[pi].width; break; }
+                }
+            }
+            if (buf && width > 0) {
+                const size_t count = static_cast<size_t>(frames) * static_cast<size_t>(width);
+                double peak = 0.0, peakL = 0.0, peakR = 0.0, sumSq = 0.0;
+                bool clipped = false;
+                if (width == 2) {
+                    for (int f = 0; f < frames; ++f) {
+                        const double l = static_cast<double>(buf[static_cast<size_t>(f) * 2u]);
+                        const double r = static_cast<double>(buf[static_cast<size_t>(f) * 2u + 1u]);
+                        const double al = std::fabs(l), ar = std::fabs(r);
+                        if (al > peakL) peakL = al;
+                        if (ar > peakR) peakR = ar;
+                        if (al > 1.0 || ar > 1.0) clipped = true;
+                        sumSq += l * l + r * r;
+                    }
+                    peak = std::max(peakL, peakR);
+                } else {
+                    for (size_t i = 0; i < count; ++i) {
+                        const double v = static_cast<double>(buf[i]);
+                        const double a = std::fabs(v);
+                        if (a > peak) peak = a;
+                        if (a > 1.0) clipped = true;
+                        sumSq += v * v;
+                    }
+                    peakL = peakR = peak;
+                }
+                if (peak > slot.peak.load(std::memory_order_relaxed))
+                    slot.peak.store(peak, std::memory_order_relaxed);
+                if (peakL > slot.peakL.load(std::memory_order_relaxed))
+                    slot.peakL.store(peakL, std::memory_order_relaxed);
+                if (peakR > slot.peakR.load(std::memory_order_relaxed))
+                    slot.peakR.store(peakR, std::memory_order_relaxed);
+                if (clipped) slot.clipped.store(true, std::memory_order_relaxed);
+                slot.sumSquares.fetch_add(sumSq, std::memory_order_relaxed);
+                slot.samples.fetch_add(static_cast<uint64_t>(count), std::memory_order_relaxed);
+                const int cap = internal::kAnalyzerWaveformCapacity;
+                const size_t want = std::min<size_t>(static_cast<size_t>(cap), count);
+                uint32_t wr = slot.waveformWrite.load(std::memory_order_relaxed);
+                for (size_t k = 0; k < want; ++k) {
+                    const size_t idx = want == 1 ? 0 : (k * count) / want;
+                    slot.waveform[(wr + k) % static_cast<uint32_t>(cap)].store(buf[idx], std::memory_order_relaxed);
+                }
+                slot.waveformWrite.store(static_cast<uint32_t>((wr + want) % static_cast<uint32_t>(cap)),
+                                         std::memory_order_relaxed);
+            }
+            double gr = 0.0;
+            if (runtimeNodes_[oi] && runtimeNodes_[oi]->node) gr = runtimeNodes_[oi]->node->gainReductionDb();
+            slot.gainReductionDb.store(gr > 0.0 ? gr : 0.0, std::memory_order_relaxed);
+        }
         // Captura de feedback: el bloque actual se usará como anterior en el siguiente.
         for (int fi : feedbackBySource_[oi]) {
             if (fi < 0 || fi >= static_cast<int>(feedback_.size())) continue;
@@ -693,6 +775,53 @@ bool GraphRuntime::stageParameterChange(const std::string& nodeId, const std::st
     return true;
 }
 
+bool GraphRuntime::stageParameterRealByNodeIndex(int nodeIndex, int paramIndex, double realValue) {
+    if (!prepared_ || !plan_ || !paramQueue_) return false;
+    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(plan_->nodes.size())) return false;
+    const CompiledNode& node = plan_->nodes[static_cast<size_t>(nodeIndex)];
+    if (paramIndex < 0 || paramIndex >= static_cast<int>(node.params.size())) return false;
+    const ParamDescriptor& d = node.params[static_cast<size_t>(paramIndex)].descriptor;
+    double real = clampParamReal(d, std::isfinite(realValue) ? realValue : 0.0);
+    const uint32_t global = static_cast<uint32_t>(nodeParamBase_[static_cast<size_t>(nodeIndex)] + paramIndex);
+    if (!paramQueue_->tryPush(global, real)) {
+        parameterQueueOverflows_.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    return true;
+}
+
+bool GraphRuntime::setParameterRealImmediateByNodeIndex(int nodeIndex, int paramIndex, double realValue) {
+    if (!prepared_ || !plan_) return false;
+    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(plan_->nodes.size())) return false;
+    const CompiledNode& node = plan_->nodes[static_cast<size_t>(nodeIndex)];
+    if (paramIndex < 0 || paramIndex >= static_cast<int>(node.params.size())) return false;
+    const int global = nodeParamBase_[static_cast<size_t>(nodeIndex)] + paramIndex;
+    if (global < 0 || global >= static_cast<int>(paramSlots_.size())) return false;
+    ParamSlot& slot = *paramSlots_[static_cast<size_t>(global)];
+    slot.baseReal = clampParamReal(slot.desc, std::isfinite(realValue) ? realValue : 0.0);
+    return true;
+}
+
+double GraphRuntime::analyzerGainReductionDb(int nodeIndex) const {
+    if (!prepared_ || nodeIndex < 0 || nodeIndex >= analyzerSlotCount_) return 0.0;
+    return analyzerSlots_[nodeIndex].slot.gainReductionDb.load(std::memory_order_relaxed);
+}
+
+std::vector<float> GraphRuntime::analyzerWaveform(int nodeIndex, int maxSamples) const {
+    std::vector<float> out;
+    if (!prepared_ || nodeIndex < 0 || nodeIndex >= analyzerSlotCount_ || maxSamples <= 0) return out;
+    const internal::AnalyzerSlot& s = analyzerSlots_[nodeIndex].slot;
+    const int cap = internal::kAnalyzerWaveformCapacity;
+    const int n = std::min(cap, maxSamples);
+    const uint32_t w = s.waveformWrite.load(std::memory_order_relaxed) % static_cast<uint32_t>(cap);
+    out.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        const uint32_t idx = (w + static_cast<uint32_t>(cap - n + i)) % static_cast<uint32_t>(cap);
+        out.push_back(s.waveform[idx].load(std::memory_order_relaxed));
+    }
+    return out;
+}
+
 RuntimeTelemetry GraphRuntime::telemetry() const {
     RuntimeTelemetry t;
     t.processCalls = processCalls_.load(std::memory_order_relaxed);
@@ -719,8 +848,25 @@ AnalyzerMetrics GraphRuntime::analyzerMetrics(int nodeIndex) const {
     if (!prepared_ || nodeIndex < 0 || nodeIndex >= analyzerSlotCount_) return m;
     const internal::AnalyzerSlot& s = analyzerSlots_[nodeIndex].slot;
     m.peak = s.peak.load(std::memory_order_relaxed);
+    m.peakL = s.peakL.load(std::memory_order_relaxed);
+    m.peakR = s.peakR.load(std::memory_order_relaxed);
+    m.clipped = s.clipped.load(std::memory_order_relaxed);
     const double sum = s.sumSquares.load(std::memory_order_relaxed);
     m.samples = s.samples.load(std::memory_order_relaxed);
+    m.rms = m.samples > 0 ? std::sqrt(std::max(0.0, sum) / static_cast<double>(m.samples)) : 0.0;
+    return m;
+}
+
+AnalyzerMetrics GraphRuntime::takeAnalyzerMetrics(int nodeIndex) {
+    AnalyzerMetrics m;
+    if (!prepared_ || nodeIndex < 0 || nodeIndex >= analyzerSlotCount_) return m;
+    internal::AnalyzerSlot& s = analyzerSlots_[nodeIndex].slot;
+    m.peak = s.peak.exchange(0.0, std::memory_order_relaxed);
+    m.peakL = s.peakL.exchange(0.0, std::memory_order_relaxed);
+    m.peakR = s.peakR.exchange(0.0, std::memory_order_relaxed);
+    m.clipped = s.clipped.exchange(false, std::memory_order_relaxed);
+    const double sum = s.sumSquares.exchange(0.0, std::memory_order_relaxed);
+    m.samples = s.samples.exchange(0, std::memory_order_relaxed);
     m.rms = m.samples > 0 ? std::sqrt(std::max(0.0, sum) / static_cast<double>(m.samples)) : 0.0;
     return m;
 }
